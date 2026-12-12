@@ -98,11 +98,12 @@ type movingHLSOrigin struct {
 
 	mu        sync.Mutex
 	requested map[int]int
+	listings  map[int32]int32 // media playlists served, by head
 }
 
 func startMovingHLSOrigin(t *testing.T, head, window int, ended bool, gate *segGate) *movingHLSOrigin {
 	t.Helper()
-	o := &movingHLSOrigin{window: int32(window), gate: gate, requested: map[int]int{}}
+	o := &movingHLSOrigin{window: int32(window), gate: gate, requested: map[int]int{}, listings: map[int32]int32{}}
 	o.head.Store(int32(head))
 	o.ended.Store(ended)
 	mux := http.NewServeMux()
@@ -124,6 +125,9 @@ func startMovingHLSOrigin(t *testing.T, head, window int, ended bool, gate *segG
 		if o.ended.Load() {
 			b.WriteString("#EXT-X-ENDLIST\n")
 		}
+		o.mu.Lock()
+		o.listings[head]++
+		o.mu.Unlock()
 		fmt.Fprint(w, b.String())
 	})
 	mux.HandleFunc("/media/", func(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +146,14 @@ func startMovingHLSOrigin(t *testing.T, head, window int, ended bool, gate *segG
 	o.srv = httptest.NewServer(mux)
 	t.Cleanup(o.srv.Close)
 	return o
+}
+
+// listed is how many media playlists the origin served while its head was
+// head.
+func (o *movingHLSOrigin) listed(head int) int32 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.listings[int32(head)]
 }
 
 // timesRequested is how many times segment n was requested.
@@ -336,11 +348,14 @@ type liveDASHOrigin struct {
 	head     atomic.Int32 // segments 1 to head exist
 	window   int32
 	requests atomic.Int32
+
+	mu       sync.Mutex
+	listings map[int32]int32 // MPDs served, by head
 }
 
 func startLiveDASHOrigin(t *testing.T, head, window int) *liveDASHOrigin {
 	t.Helper()
-	o := &liveDASHOrigin{window: int32(window)}
+	o := &liveDASHOrigin{window: int32(window), listings: map[int32]int32{}}
 	o.head.Store(int32(head))
 	ast := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	mux := http.NewServeMux()
@@ -351,6 +366,9 @@ func startLiveDASHOrigin(t *testing.T, head, window int) *liveDASHOrigin {
 		for n := first; n <= head; n++ {
 			fmt.Fprintf(&urls, `<SegmentURL media="seg%d.m4s"/>`, n)
 		}
+		o.mu.Lock()
+		o.listings[head]++
+		o.mu.Unlock()
 		w.Header().Set("Content-Type", "application/dash+xml")
 		fmt.Fprintf(w, `<?xml version="1.0"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic" availabilityStartTime="%s" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT3S" minBufferTime="PT2S">
@@ -383,6 +401,13 @@ func startLiveDASHOrigin(t *testing.T, head, window int) *liveDASHOrigin {
 	return o
 }
 
+// listed is how many MPDs the origin served while its head was head.
+func (o *liveDASHOrigin) listed(head int) int32 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.listings[int32(head)]
+}
+
 // segmentNumbers is the numbers of the video segments channel id stored,
 // from the file names under its periods directory.
 func segmentNumbers(t *testing.T, dataDir, id string) []int {
@@ -399,13 +424,23 @@ func segmentNumbers(t *testing.T, dataDir, id string) []int {
 }
 
 // liveHold is what a live channel does across a hold, for either protocol.
-// The origin starts with segments 0 to 2 (numbered from 1 for DASH), the
-// channel stores them, the hold engages, the origin moves on by three
-// segments and then by three more while a window is 3 s long, and the hold
-// ends. The segments of the first step have run out of their window by then,
-// so the channel stores the last three and not those between, and nothing it
-// stores is missing from what it serves.
-func liveHold(t *testing.T, f *fixture, space *diskSpace, playlist string, base int, setHead func(head int), requested func() int32) {
+// The origin starts with segments 0 to 2 (numbered from 1 for DASH), and the
+// channel stores them. The hold engages, and the origin moves on by three
+// segments and then by three more; the channel reads each of those windows
+// while held. A window is 3 s long, and the hold lasts until every task of
+// both has expired and been dropped, so they leave the window during the
+// hold. The origin moves on by three more and the hold ends: the channel
+// stores the last three and not those between, and nothing it stores is
+// missing from what it serves.
+//
+// listed(head) is how many listings the origin served while its head was
+// head. A source reads a listing and queues from it before it requests the
+// next, so a second one means the first was read. The test waits on that and
+// on the queue, not on the clock: a segment a listing still names may be
+// queued again (an HLS hole after the last stored segment is backfilled), and
+// one queued from a listing read just before the origin moved on is fetched
+// while its deadline lasts.
+func liveHold(t *testing.T, f *fixture, space *diskSpace, playlist string, base int, setHead func(head int), requested func() int32, listed func(head int) int32) {
 	t.Helper()
 	f.waitPlaylist(playlist, 3)
 	storedBefore := fmt.Sprint(segmentNumbers(t, f.DataDir, "c"))
@@ -417,15 +452,21 @@ func liveHold(t *testing.T, f *fixture, space *diskSpace, playlist string, base 
 	}
 	setHead(6)
 	requestsAtHold := settled(t, "the requests", 300*time.Millisecond, requested)
-	// The window is 3 s; the hold outlasts it, and what was queued is gone.
-	stays(t, "the held channel to fetch and store nothing", 4*time.Second, func() bool {
-		return requested() == requestsAtHold && fmt.Sprint(segmentNumbers(t, f.DataDir, "c")) == storedBefore
-	})
+	waitFor(t, "the held channel to read the window of the first step", func() bool { return listed(6) >= 2 })
 	setHead(9)
-	time.Sleep(300 * time.Millisecond) // a few polls queue the new window
+	waitFor(t, "the held channel to read the window of the second step", func() bool { return listed(9) >= 2 })
+	// No listing from here on names a segment the channel may queue, so once
+	// the expired tasks are dropped the queue stays empty.
+	f.waitStatus("c", "the held queue to drop the tasks of both windows", func(st ch.ChannelStatus) bool {
+		return st.Progress != nil && st.Progress.QueueDepth == 0
+	})
+	if n, stored := requested(), fmt.Sprint(segmentNumbers(t, f.DataDir, "c")); n != requestsAtHold || stored != storedBefore {
+		t.Fatalf("the held channel made %d segment requests and stored %s; before the hold %d and %s", n, stored, requestsAtHold, storedBefore)
+	}
+	setHead(12)
 	space.set(spaceBack)
 
-	want := []int{base + 0, base + 1, base + 2, base + 6, base + 7, base + 8}
+	want := []int{base + 0, base + 1, base + 2, base + 9, base + 10, base + 11}
 	waitFor(t, "the segments of the new window to be stored", func() bool {
 		return fmt.Sprint(segmentNumbers(t, f.DataDir, "c")) == fmt.Sprint(want)
 	})
@@ -462,8 +503,8 @@ func TestLiveHLSIngestHeldPastItsWindow(t *testing.T) {
 	f, space := holdFixture(t)
 	o := startMovingHLSOrigin(t, 3, 3, false, nil)
 	f.createChannel("c", hlsChannelConfig(o.srv.URL))
-	liveHold(t, f, space, "/v1/channels/c/media/v0.m3u8", 0, func(h int) { o.head.Store(int32(h)) }, o.requests.Load)
-	for n := 3; n <= 5; n++ {
+	liveHold(t, f, space, "/v1/channels/c/media/v0.m3u8", 0, func(h int) { o.head.Store(int32(h)) }, o.requests.Load, o.listed)
+	for n := 3; n <= 8; n++ {
 		if got := o.timesRequested(n); got != 0 {
 			t.Errorf("segment %d, which left the window during the hold, was requested %d times", n, got)
 		}
@@ -471,14 +512,14 @@ func TestLiveHLSIngestHeldPastItsWindow(t *testing.T) {
 }
 
 // The same for a live DASH channel. The hold leaves a hole in what is stored
-// (1 to 3, then 7 to 9), and a client numbers the segments of the manifest by
+// (1 to 3, then 10 to 12), and a client numbers the segments of the manifest by
 // position, so the manifest lists the run at the live edge alone and every
 // segment it lists is served.
 func TestLiveDASHIngestHeldPastItsWindow(t *testing.T) {
 	f, space := holdFixture(t)
 	o := startLiveDASHOrigin(t, 3, 3)
 	f.createChannel("c", ch.Config{SourceURL: o.srv.URL + "/manifest.mpd", Enabled: true})
-	liveHold(t, f, space, "/v1/channels/c/media/v0.m3u8", 1, func(h int) { o.head.Store(int32(h)) }, o.requests.Load)
+	liveHold(t, f, space, "/v1/channels/c/media/v0.m3u8", 1, func(h int) { o.head.Store(int32(h)) }, o.requests.Load, o.listed)
 	code, mpd := f.get("/v1/channels/c/manifest.mpd")
 	if code != http.StatusOK {
 		t.Fatalf("manifest.mpd: %d", code)
@@ -496,7 +537,7 @@ func TestLiveDASHIngestHeldPastItsWindow(t *testing.T) {
 			t.Errorf("the manifest lists segment %d, and %s answers %d", s.number, path, code)
 		}
 	}
-	if want := []uint64{7, 8, 9}; !slices.Equal(numbers, want) {
+	if want := []uint64{10, 11, 12}; !slices.Equal(numbers, want) {
 		t.Errorf("the manifest lists segments %v, want %v", numbers, want)
 	}
 }
