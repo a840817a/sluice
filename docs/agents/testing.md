@@ -243,5 +243,11 @@ release the manager lock before waiting, or every HTTP handler stalls.
   Segment N being served says nothing about the ones before it: wait for each
   segment you assert. To reproduce such a flake, build `go test -race -c` and
   run 16 copies of the one test at once; a lone run rarely fails.
+- Time passing does not move an origin's window. An HLS source queues a
+  missing segment again when it follows a stored one and the origin's
+  playlist still lists it, also after a held pool dropped the expired task.
+  A test that means "these segments left the window" must move the origin's
+  head and wait until the gateway has read the new listing (the hold tests
+  count listings per head with `listed`), not sleep past the window length.
 - `http.FileServer` redirects `/admin/index.html` to `/admin/`; request the
   directory in router tests.
