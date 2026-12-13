@@ -99,8 +99,9 @@ func useBaseMiddleware(r chi.Router) {
 
 // recoveryMiddleware catches a handler's panic, logs it with the request and
 // the stack, and answers 500. A handler that had already sent its status
-// cannot take it back: the client keeps that status and a body cut short,
-// while the request is logged and counted as the 500 it became.
+// cannot take it back: the client keeps that status, with the error text
+// after whatever body it was sent, while the request is logged and counted
+// as the 500 it became.
 func recoveryMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
