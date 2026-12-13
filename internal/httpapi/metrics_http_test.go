@@ -159,10 +159,9 @@ func TestUnmatchedRequestsAreOneRouteValue(t *testing.T) {
 	}
 }
 
-// The wrapper that counts a response must not change what streams out of it:
-// a Range request to a segment is still answered 206 with the bytes asked
-// for, over a real connection.
-func TestRangeRequestsStillWorkThroughTheMetricsWrapper(t *testing.T) {
+// A Range request to a segment over a real connection is answered 206 with
+// the bytes asked for and a matching Content-Range, and is counted under 206.
+func TestRangeRequestIsAnswered206AndCounted(t *testing.T) {
 	origin := startMovingHLSOrigin(t, 3, 0, false, nil)
 	f := newFixture(t)
 	f.createChannel("rng", ch.Config{SourceType: ch.SourceHLS, SourceURL: origin.srv.URL + "/master.m3u8", Enabled: true})

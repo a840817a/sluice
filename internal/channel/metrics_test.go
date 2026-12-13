@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/a840817a/sluice/internal/dashdecrypt"
+	"github.com/a840817a/sluice/internal/export"
 	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/a840817a/sluice/internal/metrics/metricstest"
 	"github.com/a840817a/sluice/internal/progress"
@@ -221,6 +222,44 @@ func TestWithheldSeriesExistForChannelsWithARecord(t *testing.T) {
 	for _, k := range metricstest.Channel(series, "plain") {
 		if strings.HasPrefix(k, "sluice_withheld") {
 			t.Errorf("a channel without a record has %s", k)
+		}
+	}
+}
+
+// The Exports a manager has queued and running are reported under their own
+// states, and fall to zero as they end.
+func TestExportsActiveReportsQueuedAndRunning(t *testing.T) {
+	m, _, _ := bigVOD(t, 20)
+	g := newGate()
+	m.exports.WrapWriter = g.wrap
+	t.Cleanup(g.open)
+	first, err := m.StartExport("c", fullSel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.StartExport("c", fullSel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := m.StartExport("c", fullSel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-g.started
+	series := scrape(t, m)
+	for state, want := range map[string]float64{"queued": 2, "running": 1} {
+		if got := series[key("sluice_exports_active", "state="+state)]; got != want {
+			t.Errorf("exports_active %s = %v, want %v", state, got, want)
+		}
+	}
+	g.open()
+	waitJob(t, m, first.ID, export.StateCompleted)
+	waitJob(t, m, second.ID, export.StateCompleted)
+	waitJob(t, m, third.ID, export.StateCompleted)
+	series = scrape(t, m)
+	for _, state := range metrics.ExportActiveStates {
+		if got := series[key("sluice_exports_active", "state="+state)]; got != 0 {
+			t.Errorf("exports_active %s = %v after both ended, want 0", state, got)
 		}
 	}
 }
