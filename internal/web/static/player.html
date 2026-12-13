@@ -493,7 +493,11 @@ button { font-family: inherit; }
   flex-direction: column;
   z-index: 20;
   box-shadow: 0 6px 24px rgba(0,0,0,.55);
+  /* On a screen too short for its rows, the menu scrolls inside itself. */
+  overflow: hidden auto;
+  overscroll-behavior: contain;
 }
+.pop > * { flex: none; }
 .pop.open { display: flex; }
 #qual-menu {
   min-width: 150px;

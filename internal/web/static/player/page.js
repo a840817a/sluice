@@ -4,6 +4,7 @@ import { createPlayback, SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG } from
 import { positionFraction, bufferFraction, timeAt, labelAt, timeDisplay } from './timeline.mjs';
 import { createSurfaceTaps } from './taps.mjs';
 import { createShortcuts } from './keys.mjs';
+import { fitInViewport } from './menufit.mjs';
 const channelID   = location.pathname.split('/').filter(Boolean).pop();
 const prLicURL    = `/v1/channels/${channelID}/license/playready`;
 const wvLicURL    = `/v1/channels/${channelID}/license/widevine`;
@@ -678,6 +679,22 @@ function setUnmuteHintVisible(visible) {
 // rows are .qi buttons with role menuitemradio, however a menu groups them.
 // One is open at a time. They behave alike with the mouse and the keyboard.
 const popupMenus = [];
+// How far a menu keeps from the screen's edges.
+const MENU_MARGIN = 4;
+
+// Keeps an open menu on screen: a short screen gets a menu that scrolls inside
+// itself, a narrow one moves it sideways. Done when a menu opens or the screen
+// turns, never by the poll; the CSS alone places a menu that fits.
+function fitMenu(menu) {
+  menu.style.maxHeight = '';
+  menu.style.right = '';
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const { maxHeight } = fitInViewport(menu.getBoundingClientRect(), viewport, MENU_MARGIN);
+  if (maxHeight !== null) menu.style.maxHeight = `${maxHeight}px`;
+  // A scrollbar can widen the menu: the sideways move is measured after it.
+  const { shiftX } = fitInViewport(menu.getBoundingClientRect(), viewport, MENU_MARGIN);
+  if (shiftX) menu.style.right = `${-shiftX}px`;
+}
 
 function createPopupMenu({ button, menu }) {
   const rows = () => Array.from(menu.querySelectorAll('.qi'));
@@ -699,6 +716,7 @@ function createPopupMenu({ button, menu }) {
       const wasOpen = popup.isOpen();
       if (open) for (const other of popupMenus) if (other !== popup) other.setOpen(false);
       menu.classList.toggle('open', open);
+      if (open) fitMenu(menu);
       // hideControls skipped the controls while the menu was open; start the timer over.
       if (wasOpen && !open) showControls(false);
       button.setAttribute('aria-expanded', String(open));
@@ -795,6 +813,8 @@ function createPopupMenu({ button, menu }) {
   popupMenus.push(popup);
   return popup;
 }
+
+window.addEventListener('resize', () => { for (const popup of popupMenus) if (popup.isOpen()) fitMenu(popup.menu); });
 
 function anyMenuOpen() { return popupMenus.some(popup => popup.isOpen()); }
 function closeAllMenus() { for (const popup of popupMenus) popup.setOpen(false); }
