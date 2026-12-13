@@ -692,6 +692,11 @@ table.tracks .r { text-align: right; }
   color: var(--text-muted); overflow-wrap: anywhere;
 }
 
+/* One sentence of a card note with its server words below; a note that lists
+ * several (one per decrypt warning) stacks them with a gap. */
+.note-entry { display: block; }
+.note-entry + .note-entry { margin-top: 8px; }
+
 /* ── What the channel list shows in place of cards ──
  * Anything standing in for the cards is .empty, and goes when cards come. On
  * its own it is a line of text: loading, or nothing matches the filter.

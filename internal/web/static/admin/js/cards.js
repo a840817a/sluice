@@ -98,11 +98,37 @@ function patchVariantClass(el, fixed, variant) {
  */
 export function fillError(el, text, detail = '') {
   el.textContent = text;
-  if (!detail) return;
+  if (detail) el.append(detailLine(detail));
+}
+
+/** The server's own words as the smaller second line of a note. */
+function detailLine(detail) {
   const d = document.createElement('span');
   d.className = 'error-detail';
   d.textContent = `技術細節：${detail}`;
-  el.append(d);
+  return d;
+}
+
+/** element → the entries it last drew (as JSON), so a note can be left alone. */
+const drawnEntries = new WeakMap();
+
+/**
+ * Draws a note's entries, each a sentence with the server's words below it. An
+ * element whose entries have not changed is not touched: rebuilding it on every
+ * poll would drop a selection inside it and make a live region announce the
+ * same note again. Text only.
+ */
+function patchEntries(el, entries) {
+  const key = JSON.stringify(entries);
+  if (drawnEntries.get(el) === key) return;
+  drawnEntries.set(el, key);
+  el.replaceChildren();
+  entries.forEach(({ text, details }) => {
+    const entry = document.createElement('span');
+    entry.className = 'note-entry';
+    entry.append(text, ...details.map(detailLine));
+    el.append(entry);
+  });
 }
 
 /** Collects every [data-f] descendant into a lookup, done once per cloned node. */
@@ -217,6 +243,7 @@ export function applyRefs(refs, viewRefs, what) {
     const el = refs[name];
     if (!el) throw new Error(`${what} ref missing: ${name}`);
     if ('text' in v) patchText(el, v.text);
+    if ('entries' in v) patchEntries(el, v.entries);
     if ('hidden' in v) patchHidden(el, v.hidden);
     Object.entries(v.attrs || {}).forEach(([k, value]) => {
       if (value == null) el.removeAttribute(k);

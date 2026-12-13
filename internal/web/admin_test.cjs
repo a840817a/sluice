@@ -462,7 +462,7 @@ function pollerRig({ hidden = false } = {}) {
       return d.promise;
     },
     render: data => renders.push(data),
-    onOutage: (kind, text) => outages.push([kind, text]),
+    onOutage: (kind, text, detail) => outages.push(detail ? [kind, text, detail] : [kind, text]),
     onRecover: () => { rig.recovers++; },
     onHealth: ok => gateway.push(ok),
     isHidden: () => rig.hidden,
@@ -1058,6 +1058,12 @@ test('add-keys form posts the lines and shows the server error on the card', asy
   assert.equal(box.hidden, false);
 });
 
+// What a drawn note holds: per entry, its sentence and then its second lines.
+const noteLines = el => el.children.map(entry => entry.children.map(c => c.textContent));
+
+// The entries a card ref holds, as [sentence, ...second lines] each.
+const entriesOf = ref => ref.entries.map(e => [e.text, ...e.details]);
+
 test('decrypt warnings show on the card in every mode, and only while running', () => {
   let refs;
   const warnings = [
@@ -1066,18 +1072,94 @@ test('decrypt warnings show on the card in every mode, and only while running', 
   ];
   refs = view({ running: true, mode: 'live', decrypt_warnings: warnings });
   assert.equal(refs.decryptWarning.hidden, false);
-  assert.match(refs.decryptWarning.text, /missing_key \(Period —, AdaptationSet 1\): no content key held for these KIDs \[2020\]/);
-  assert.match(refs.decryptWarning.text, /key_unmatched: .*\[3030\]/);
+  assert.deepEqual(entriesOf(refs.decryptWarning), [
+    ['解密警告（Period —、AdaptationSet 1）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在這張卡片的「解密金鑰」新增。（KID：2020）',
+      'no content key held for these KIDs'],
+    ['解密警告：這些金鑰還沒有任何內容用到，請確認 KID 是否正確。（KID：3030）', 'no init segment of this channel uses these keys'],
+  ], 'one entry per warning, the server words on its own line');
   assert.equal(refs.vodWarning.hidden, true, 'decrypt warnings are not VOD warnings');
 
   refs = view({ running: true, mode: 'vod', decrypt_warnings: [warnings[0]] });
   assert.equal(refs.decryptWarning.hidden, false);
-  assert.doesNotMatch(refs.decryptWarning.text, /key_unmatched/);
+  assert.equal(refs.decryptWarning.entries.length, 1);
 
   refs = view({ running: true, mode: 'live' });
   assert.equal(refs.decryptWarning.hidden, true);
   refs = view({ running: false, decrypt_warnings: warnings });
   assert.equal(refs.decryptWarning.hidden, true);
+});
+
+test('each decrypt warning kind says what it means, and an unknown kind says only that it cannot decrypt', () => {
+  const entry = w => entriesOf(view({ running: true, mode: 'live', decrypt_warnings: [{ period: '0', message: 'm', ...w }] }).decryptWarning)[0];
+  for (const [kind, sentence] of [
+    ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在這張卡片的「解密金鑰」新增。'],
+    ['unsupported_scheme', '不支援這種加密方式，內容維持加密。'],
+    ['malformed', '加密資料的格式有問題，無法解密。'],
+    ['key_unmatched', '這些金鑰還沒有任何內容用到，請確認 KID 是否正確。'],
+    ['conversion_failed', '已存的內容沒能轉成明文，仍然維持加密。'],
+    ['hls_closed', '還有內容維持加密，所以這個頻道不提供 HLS。'],
+  ]) assert.deepEqual(entry({ kind }), [`解密警告：${sentence}`, 'm'], kind);
+  assert.deepEqual(entry({ kind: 'brand_new' }), ['解密警告：無法解密。', 'brand_new: m'], 'an unknown kind');
+  assert.deepEqual(entry({ kind: 'constructor' }), ['解密警告：無法解密。', 'constructor: m'], 'a kind that is a property name of Object');
+  assert.deepEqual(entry({ kind: 'malformed', adaptation_set: '2', period: '0', kids: ['aa', 'bb'] }),
+    ['解密警告（Period 0、AdaptationSet 2）：加密資料的格式有問題，無法解密。（KID：aa、bb）', 'm'], 'where and which KIDs');
+  assert.deepEqual(entry({ kind: 'malformed', message: '' }), ['解密警告：加密資料的格式有問題，無法解密。'], 'no server words, no second line');
+});
+
+test('a source error says what failed by stage, and the server message goes below it', () => {
+  const note = (stage, message = 'm') => entriesOf(view({ running: true, mode: 'live', progress: { source_error: { stage, message } } }).sourceError);
+  assert.deepEqual(note('manifest', 'HTTP 404'), [['來源異常：無法讀取來源的 MPD，gateway 會持續重試。', 'HTTP 404']]);
+  assert.deepEqual(note('playlist'), [['來源異常：無法讀取來源的播放清單，gateway 會持續重試。', 'm']]);
+  assert.deepEqual(note('brand_new'), [['來源異常，gateway 會持續重試。', 'm']]);
+  assert.deepEqual(note('toString'), [['來源異常，gateway 會持續重試。', 'm']]);
+  assert.deepEqual(note('manifest', ''), [['來源異常：無法讀取來源的 MPD，gateway 會持續重試。']], 'no message, no second line');
+  assert.equal(view({ running: true, mode: 'live', progress: {} }).sourceError.hidden, true);
+});
+
+test('the last segment error says what failed by stage, and where', () => {
+  const note = err => entriesOf(view({ running: true, mode: 'live', progress: { last_segment_error: { message: 'm', ...err } } }).segError);
+  for (const [stage, what] of [
+    ['fetch', '下載片段失敗'], ['init', '讀取初始化片段失敗'], ['decrypt', '解密片段失敗'],
+    ['validate', '片段內容不正確'], ['write', '片段寫入磁碟失敗'], ['brand_new', '處理片段失敗'],
+  ]) assert.deepEqual(note({ stage, rep_id: 'v1', seg_no: 7 }), [[`最近一次片段錯誤：${what}（v1 #7）`, 'm']], stage);
+  assert.deepEqual(note({ stage: 'fetch' }), [['最近一次片段錯誤：下載片段失敗', 'm']], 'no rep, no parentheses');
+  assert.deepEqual(note({ stage: 'toString', rep_id: 'a', seg_no: 0 }), [['最近一次片段錯誤：處理片段失敗（a #0）', 'm']]);
+});
+
+test('VOD warnings say how many and what they mean, and list each warning below', () => {
+  const note = (mode, vod_warnings) => entriesOf(view({ running: true, mode, vod_warnings }).vodWarning);
+  assert.deepEqual(note('vod_failed', ['a', 'b']), [['轉成 VOD 失敗，過程中有 2 個問題。', 'a', 'b']]);
+  assert.deepEqual(note('vod', ['a']), [['已轉成 VOD，但過程中有 1 個問題，部分內容可能無法播放，或在重啟後遺失。', 'a']]);
+  assert.equal(view({ running: true, mode: 'vod', vod_warnings: [] }).vodWarning.hidden, true);
+});
+
+test('the origin signal reads as live or ended, and an unknown value shows nothing', () => {
+  assert.equal(cardViewModule.sourceLabel({ origin_type: 'dynamic' }), '來源直播中');
+  assert.equal(cardViewModule.sourceLabel({ origin_type: 'static' }), '來源已結束');
+  assert.equal(cardViewModule.sourceLabel({ origin_type: 'brand_new' }), '');
+  assert.equal(cardViewModule.sourceLabel({ origin_type: 'constructor' }), '');
+  assert.equal(cardViewModule.sourceLabel({}), '');
+  assert.equal(cardViewModule.sourceLabel(null), '');
+  assert.equal(cardViewModule.sourceLabel({ poll_targets: 3, ended_targets: 1 }), '已結束 1/3 個播放清單');
+});
+
+test('a note that has not changed is left alone, and one that has is redrawn', () => {
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const nodes = cardTemplates(html);
+  const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
+  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  const list = fakeEl();
+  const data = message => ({ c: { config: { title: 'T' }, status: { running: true, mode: 'live', progress: { source_error: { stage: 'manifest', message } } } } });
+  const note = () => list.children.find(c => c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === 'sourceError');
+
+  cards.renderCards(list, plain(data('HTTP 404')), []);
+  const first = note().children[0];
+  assert.deepEqual(noteLines(note()), [['來源異常：無法讀取來源的 MPD，gateway 會持續重試。', '技術細節：HTTP 404']]);
+  cards.renderCards(list, plain(data('HTTP 404')), []);
+  assert.equal(note().children[0], first, 'the same poll again: the same nodes');
+  cards.renderCards(list, plain(data('HTTP 500')), []);
+  assert.deepEqual(noteLines(note()), [['來源異常：無法讀取來源的 MPD，gateway 會持續重試。', '技術細節：HTTP 500']]);
+  assert.equal(note().children.length, 1, 'redrawn, not appended to');
 });
 
 // ── Export ──────────────────────────────────────────────────────────────────
@@ -1270,7 +1352,8 @@ test('preflight is single-flight: changes made meanwhile cost one more request, 
   assert.deepEqual(h.last().answer.reasons, [], 'the answer to a form that no longer exists is not drawn');
   h.calls[2].resolve(answer({ reasons: [{ code: 'codec_params_differ', detail: 'x', rep_id: 'v2' }], eligible: false }));
   await tick();
-  assert.match(fmt.reasonText(h.last().answer.reasons[0]), /編碼參數不同.*Representation v2；x/);
+  assert.deepEqual(plain(fmt.reasonText(h.last().answer.reasons[0])),
+    { text: '各 Period 的編碼參數不同，無法接成一個檔案（可改選單一 Period）（Representation v2）', detail: 'x' });
   assert.equal(h.last().canSubmit, false);
 });
 
@@ -1442,6 +1525,52 @@ test('the drawer draws its state: overlay, loading, error and Start', async () =
   assert.equal(h.node('exportOverlay').classList.contains('open'), false, 'a click on the backdrop closes it');
 });
 
+test('why an Export cannot start: each reason with the server words on a second line, an option with its sentence only', async () => {
+  const h = exportsDom();
+  h.ctx.openExport('ch');
+  h.calls[0].resolve(answer({
+    eligible: false,
+    options: [rep('v1', 'video', { selectable: false, problem: { code: 'unsupported_codec', detail: 'hev1' } }), rep('a1', 'audio')],
+    reasons: [
+      { code: 'holes', rep_id: 'v1', period_id: '0', detail: '3 segments missing' },
+      { code: 'disk_insufficient' },
+    ],
+  }));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(h.node('exportReasons').children.map(li => [li.textContent, ...li.children.map(c => c.textContent)]), [
+    ['所選 Representation 缺少片段（可以勾選「仍要匯出」略過）（Representation v1、Period 0）', '技術細節：3 segments missing'],
+    ['磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
+  ]);
+  assert.match(h.node('exportVideo').children[0].textContent, / — 不支援的編碼$/, 'a one-line option has no room for the server words');
+});
+
+test('the reason of a reason: sentence and place on the main line, server words on their own', () => {
+  assert.deepEqual(plain(fmt.reasonText({ code: 'holes', rep_id: 'v1', period_id: '0', detail: 'd' })),
+    { text: '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）（Representation v1、Period 0）', detail: 'd' });
+  assert.deepEqual(plain(fmt.reasonText({ code: 'not_vod', period_id: '2' })),
+    { text: '頻道還不是 VOD，要先轉成 VOD 才能匯出（Period 2）', detail: '' });
+  assert.deepEqual(plain(fmt.reasonText({ code: 'brand_new', detail: 'd' })), { text: 'brand_new', detail: 'd' });
+});
+
+test('why an Export produced no file: the sentence, or the reasons joined, then the server words', () => {
+  const text = err => plain(fmt.exportErrorText(err));
+  assert.deepEqual(text({ code: 'disk_full' }), { text: '磁碟已滿，請釋出空間後重新匯出', detail: '' });
+  assert.deepEqual(text({ code: 'io_error', detail: 'EIO' }), { text: '讀寫磁碟時發生錯誤，請檢查磁碟後重新匯出', detail: 'EIO' });
+  assert.deepEqual(text({ code: 'holes', reasons: [
+    { code: 'holes', rep_id: 'v1', detail: 'x' },
+    { code: 'missing_key', detail: 'y' },
+    { code: 'not_vod' },
+  ] }), {
+    text: '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）（Representation v1）；缺少解密金鑰，請先在頻道卡片新增；頻道還不是 VOD，要先轉成 VOD 才能匯出',
+    detail: 'x；y',
+  });
+  assert.deepEqual(text({ code: 'holes', detail: 'ignored', reasons: [{ code: 'not_vod' }] }),
+    { text: '頻道還不是 VOD，要先轉成 VOD 才能匯出', detail: '' }, 'with reasons, their words stand for the failure\'s own');
+  assert.deepEqual(text({ code: 'brand_new', detail: 'd' }), { text: '未知錯誤（brand_new）', detail: 'd' });
+  assert.deepEqual(text({ detail: 'd' }), { text: '失敗', detail: 'd' });
+  assert.deepEqual(text(null), { text: '', detail: '' });
+});
+
 const job = (id, state, extra = {}) => ({ id, channel_id: 'ch', state, filename: `<img src=x ${id}>.mp4`, estimated_bytes: 5000,
   size_bytes: 4096, created_at: '2026-11-01T10:00:00Z', ...extra });
 
@@ -1482,7 +1611,8 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
   assert.equal(rows[0].name.textContent, '<img src=x e3>.mp4');
   assert.equal(rows[0].cancel.hidden, false); assert.equal(rows[0].del.hidden, true); assert.equal(rows[0].download.hidden, true);
   assert.equal(rows[0].size.textContent, '1.0 KiB / 4.0 KiB');
-  assert.equal(rows[1].error.hidden, false); assert.match(rows[1].error.textContent, /^磁碟已滿，請釋出空間後重新匯出：<script>$/);
+  assert.equal(rows[1].error.hidden, false);
+  assert.deepEqual(noteLines(rows[1].error), [['磁碟已滿，請釋出空間後重新匯出', '技術細節：<script>']], 'the sentence, then the server words below it');
   assert.equal(rows[1].del.hidden, false); assert.equal(rows[1].cancel.hidden, true);
   assert.equal(rows[2].download.hidden, false);
   assert.equal(rows[2].download.attrs.href, '/admin/api/exports/e1/file');
@@ -1641,7 +1771,7 @@ test('Exports are grouped by their channel, and a row shows only what its state 
   assert.equal(done.size.text, '4.0 KiB');
   assert.equal(done.name.attrs.title, '<img src=x e1>.mp4');
   const failed = exportRowView(job('e2', 'failed', { error: { code: 'disk_full', detail: '<script>' } }), false).refs;
-  assert.deepEqual([failed.error.hidden, failed.error.text], [false, '磁碟已滿，請釋出空間後重新匯出：<script>']);
+  assert.deepEqual([failed.error.hidden, plain(failed.error.entries)], [false, [{ text: '磁碟已滿，請釋出空間後重新匯出', details: ['<script>'] }]]);
   assert.equal(failed.state.cls, 'tag failed');
   assert.equal(exportRowView(job('e4', 'queued'), false).refs.size.text, '預估最多 4.9 KiB');
   assert.equal(exportRowView(job('e4', 'queued'), false).refs.error.hidden, true);
@@ -1677,7 +1807,7 @@ test('the card shows Export only for a running VOD channel, and its progress as 
   assert.equal(queued.exportLine.text, '匯出排隊中');
   assert.equal(queued.exportBar.hidden, true);
   const failed = view({ running: true, mode: 'vod', export: { state: 'failed', error: { code: 'x', detail: '<img src=x>' } } });
-  assert.equal(failed.exportLine.text, '匯出失敗：未知錯誤（x）：<img src=x>');
+  assert.equal(failed.exportLine.text, '匯出失敗：未知錯誤（x）', 'the card line leaves the server words to the row');
   assert.equal(view({ running: true, mode: 'vod', export: { state: 'completed', size_bytes: 2048 } }).exportLine.text, '匯出完成 · 2.0 KiB');
 });
 
@@ -2065,12 +2195,12 @@ test('every failure code the Go side defines reads as text, not as the raw code'
     // With no reasons, as a job fails before it has any (disk_full) or after
     // its first Reason (the other codes), and with a detail.
     for (const err of [{ code }, { code, detail: 'd' }]) {
-      const text = fmt.exportErrorText(err);
+      const { text } = fmt.exportErrorText(err);
       assert.ok(text && !text.includes(code), `${code} renders as ${JSON.stringify(text)}`);
     }
   }
-  assert.equal(fmt.exportErrorText({ code: 'unsupported_codec', detail: 'hev1' }), '不支援的編碼：hev1');
-  assert.equal(fmt.exportErrorText({ code: 'brand_new' }), '未知錯誤（brand_new）');
+  assert.deepEqual(plain(fmt.exportErrorText({ code: 'unsupported_codec', detail: 'hev1' })), { text: '不支援的編碼', detail: 'hev1' });
+  assert.deepEqual(plain(fmt.exportErrorText({ code: 'brand_new' })), { text: '未知錯誤（brand_new）', detail: '' });
 });
 
 test('API errors read as Chinese by field and code, and name their form field', () => {
@@ -2334,7 +2464,7 @@ test('errors and Export reasons say what the operator can do', () => {
     ['disk_insufficient', '磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
     ['holes', '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）'],
     ['unsupported_scheme', '不支援的加密方式'],
-  ]) assert.equal(fmt.reasonText({ code }), text, `reason ${code}`);
+  ]) assert.equal(fmt.reasonText({ code }).text, text, `reason ${code}`);
   for (const [code, text] of [
     ['disk_full', '磁碟已滿，請釋出空間後重新匯出'],
     ['gateway_restarted', 'gateway 重新啟動，匯出中斷，請重新匯出'],
@@ -2345,7 +2475,7 @@ test('errors and Export reasons say what the operator can do', () => {
     ['missing_key', '缺少解密金鑰，請先在頻道卡片新增'],
     ['internal', 'gateway 內部錯誤，請查看 gateway 的記錄'],
     ['malformed_media', '媒體片段格式損毀，無法讀取'],
-  ]) assert.equal(fmt.exportErrorText({ code }), text, `failure ${code}`);
+  ]) assert.equal(fmt.exportErrorText({ code }).text, text, `failure ${code}`);
 });
 
 test('a refused stop says why in the words of its error code', async () => {
@@ -3004,6 +3134,20 @@ test('the very first failed poll replaces the loading placeholder; later ones do
   assert.deepEqual(h.outages.slice(1), [['toast', 'gateway 回應異常（HTTP 502），將持續重試…']], 'and the outage goes to the toast');
 });
 
+test('an outage the page has no words for goes to the toast with the server message below it', async () => {
+  const h = pollerRig();
+  const first = h.poller.start();
+  h.requests[0].resolve(polled); await first;
+  const again = h.fire(2000);
+  h.requests[1].reject(new Error('disk on fire')); await again;
+  assert.deepEqual(h.outages, [['toast', '無法取得頻道狀態，將持續重試…', 'disk on fire']]);
+
+  const before = pollerRig();
+  const start = before.poller.start();
+  before.requests[0].reject(new Error('disk on fire')); await start;
+  assert.deepEqual(before.outages, [['load-failed', '無法取得頻道狀態：disk on fire']], 'the empty list has one line for it');
+});
+
 test('summary colours appear only above zero', () => {
   const sum = (running, degraded) => dashboard.summaryView({
     total: 2, running, degraded, bytesPerSec: 0, bytes: 0,
@@ -3211,16 +3355,17 @@ test('the toast shows untranslated server words on their own line, and errors st
 });
 
 test('poll failures read as causes, and recovery clears only the outage notice', () => {
-  const reason = (err, timedOut = false) => dashboard.pollErrorText(err, timedOut);
-  assert.equal(reason(new Error('x'), true), '取得頻道狀態逾時，將持續重試…');
-  assert.equal(reason(new TypeError('Failed to fetch')), '無法連線到 gateway（可能正在重啟或已停止），將持續重試…');
-  assert.equal(reason(Object.assign(new Error('unauthorized'), { status: 401 })), '登入已失效，正在前往登入頁…',
+  const reason = (err, timedOut = false) => plain(dashboard.pollErrorText(err, timedOut));
+  assert.deepEqual(reason(new Error('x'), true), { text: '取得頻道狀態逾時，將持續重試…', detail: '' });
+  assert.deepEqual(reason(new TypeError('Failed to fetch')), { text: '無法連線到 gateway（可能正在重啟或已停止），將持續重試…', detail: '' });
+  assert.deepEqual(reason(Object.assign(new Error('unauthorized'), { status: 401 })), { text: '登入已失效，正在前往登入頁…', detail: '' },
     'no "retrying" when the page is leaving for the login page');
-  assert.equal(reason(new Error('HTTP 502')), 'gateway 回應異常（HTTP 502），將持續重試…');
-  assert.equal(reason(new Error('disk on fire')), '無法取得頻道狀態：disk on fire，將持續重試…');
+  assert.deepEqual(reason(new Error('HTTP 502')), { text: 'gateway 回應異常（HTTP 502），將持續重試…', detail: '' });
+  assert.deepEqual(reason(new Error('disk on fire')), { text: '無法取得頻道狀態，將持續重試…', detail: 'disk on fire' },
+    'the server words go on the second line, not into the sentence');
 
   const h = toastDom();
-  const outage = reason(new Error('HTTP 502'));
+  const outage = reason(new Error('HTTP 502')).text;
   h.ctx.showMsg(outage, 'err', { sticky: true });
   h.ctx.clearMsgIf(outage);
   assert.equal(h.el('msg').hidden, true, 'recovery clears the outage notice');
@@ -3611,7 +3756,7 @@ test('a card says its ingest is held for low disk space and since when, and keep
 });
 
 test('the poll fetches the disk beside the channels, and a disk call that fails still lets the channels draw', async () => {
-  const drawn = [], disks = [], seen = {};
+  const drawn = [], disks = [], shown = [], cleared = [], seen = {};
   let opts = null, diskCall = async () => diskAnswer([]);
   const node = () => Object.assign(fakeEl(), { querySelector: () => null });
   const document = { getElementById: node, querySelector: node, hidden: false, addEventListener() {} };
@@ -3632,7 +3777,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
       './menu.js': { initMenus: noop },
       './dialog.js': { initDialog: noop },
       './disk.js': { renderDisk: d => disks.push(d) },
-      './toast.js': { clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+      './toast.js': { clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
     },
   });
   const signal = {};
@@ -3648,6 +3793,13 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   opts.render(bad);
   assert.equal(drawn.length, 2, 'the channels are drawn');
   assert.equal(disks[1], null, 'and the disk is told it is unknown');
+
+  // An outage's toast carries the server words as its second line, and
+  // recovery clears it by the sentence alone.
+  opts.onOutage('toast', '無法取得頻道狀態，將持續重試…', 'disk on fire');
+  assert.deepEqual(plain(shown), [['無法取得頻道狀態，將持續重試…', 'err', { sticky: true, detail: 'disk on fire' }]]);
+  opts.onRecover();
+  assert.deepEqual(cleared, ['無法取得頻道狀態，將持續重試…']);
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a

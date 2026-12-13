@@ -306,7 +306,7 @@ export function exportRowView(job, showChannel) {
   } else if (job.state === 'queued' || job.state === 'running') size = `預估最多 ${fmt.bytes(job.estimated_bytes)}`;
 
   const active = fmt.exportActive(job);
-  const error = job.state === 'failed' ? fmt.exportErrorText(job.error) : '';
+  const error = job.state === 'failed' ? fmt.exportErrorText(job.error) : { text: '', detail: '' };
   return {
     refs: {
       state: { cls: `tag ${STATE_TAG[job.state] || ''}`, text: fmt.exportStateLabel(job.state) },
@@ -314,7 +314,7 @@ export function exportRowView(job, showChannel) {
       channel: { hidden: !showChannel, text: showChannel ? job.channel_id : '' },
       size: { text: size },
       time: { text: fmt.shortTime(job.created_at) },
-      error: { hidden: !error, text: error },
+      error: { hidden: !error.text, entries: error.text ? [fmt.noteEntry(error.text, error.detail)] : [] },
       download: { hidden: job.state !== 'completed' },
       cancel: { hidden: !active },
       del: { hidden: active },

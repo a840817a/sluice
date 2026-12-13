@@ -190,24 +190,41 @@ const FAILURE_TEXT = {
   malformed_media: '媒體片段格式損毀，無法讀取',
 };
 
-/** One Reason as text: the readable cause, then the server's detail and where. */
+/**
+ * A card note's entry: the sentence the operator reads, and the server's own
+ * words on smaller lines below it. Falsy details are dropped, so a note with
+ * no server text has no second line.
+ */
+export function noteEntry(text, ...details) {
+  return { text, details: details.filter(Boolean) };
+}
+
+/**
+ * One Reason as { text, detail }: the readable cause and where it applies, and
+ * on its own second line the server's words (detail, '' when it has none).
+ */
 export function reasonText(r) {
   const base = REASON_TEXT[r.code] || r.code || '';
   const where = [r.rep_id && `Representation ${r.rep_id}`, r.period_id && `Period ${r.period_id}`].filter(Boolean).join('、');
-  const bits = [where, r.detail].filter(Boolean);
-  return bits.length ? `${base}（${bits.join('；')}）` : base;
+  return { text: where ? `${base}（${where}）` : base, detail: r.detail || '' };
 }
 
-/** Why a job produced no file, in one line. */
+/**
+ * Why a job produced no file, as { text, detail }: what happened and, where the
+ * operator can act, what to do; then the server's words on their own line.
+ */
 export function exportErrorText(err) {
-  if (!err) return '';
+  if (!err) return { text: '', detail: '' };
   // A failure takes the code of the first Reason that stopped the job, so
   // the Reason texts apply too. A code neither table knows still reads as text.
   const known = FAILURE_TEXT[err.code] || REASON_TEXT[err.code];
   const base = known || (err.code ? `未知錯誤（${err.code}）` : '失敗');
   const reasons = (err.reasons || []).map(reasonText);
-  const detail = reasons.length ? reasons.join('；') : err.detail;
-  return detail ? `${base}：${detail}` : base;
+  if (!reasons.length) return { text: base, detail: err.detail || '' };
+  return {
+    text: reasons.map(r => r.text).join('；'),
+    detail: reasons.map(r => r.detail).filter(Boolean).join('；'),
+  };
 }
 
 const EXPORT_STATE_LABEL = {
@@ -244,7 +261,7 @@ export function exportLine(job) {
     return label;
   }
   if (job.state === 'completed') return `匯出完成 · ${bytes(job.size_bytes)}`;
-  if (job.state === 'failed') return `匯出失敗：${exportErrorText(job.error)}`;
+  if (job.state === 'failed') return `匯出失敗：${exportErrorText(job.error).text}`;
   if (job.state === 'canceled') return '匯出已中止';
   return `匯出${label}`;
 }

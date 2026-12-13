@@ -11,17 +11,72 @@ function playerURL(id) {
   return `/player/${encodeURIComponent(id)}`;
 }
 
-/** One decrypt warning as text: kind, where, message, and the KIDs it names. */
-function describeDecryptWarning(w) {
-  const where = w.adaptation_set ? ` (Period ${w.period || '—'}, AdaptationSet ${w.adaptation_set})` : '';
-  const kids = w.kids && w.kids.length ? ` [${w.kids.join(', ')}]` : '';
-  return `${w.kind}${where}: ${w.message}${kids}`;
+// What each decrypt warning kind means for the operator. The server's message
+// is kept as the second line; a kind this page does not know says only that
+// the content cannot be decrypted, with the kind beside the message.
+const DECRYPT_SENTENCE = new Map([
+  ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在這張卡片的「解密金鑰」新增。'],
+  ['unsupported_scheme', '不支援這種加密方式，內容維持加密。'],
+  ['malformed', '加密資料的格式有問題，無法解密。'],
+  ['key_unmatched', '這些金鑰還沒有任何內容用到，請確認 KID 是否正確。'],
+  ['conversion_failed', '已存的內容沒能轉成明文，仍然維持加密。'],
+  ['hls_closed', '還有內容維持加密，所以這個頻道不提供 HLS。'],
+]);
+
+/** One decrypt warning as a note entry: what it means, where, and the server's words. */
+function decryptWarningEntry(w) {
+  const where = w.adaptation_set ? `（Period ${w.period || '—'}、AdaptationSet ${w.adaptation_set}）` : '';
+  const kids = w.kids && w.kids.length ? `（KID：${w.kids.join('、')}）` : '';
+  const sentence = DECRYPT_SENTENCE.get(w.kind);
+  return fmt.noteEntry(`解密警告${where}：${sentence || '無法解密。'}${kids}`, sentence ? w.message : `${w.kind}: ${w.message}`);
 }
+
+// What a source error says about the stage that failed. The server's message
+// is free-form, so it is kept as the second line.
+const SOURCE_ERROR_SENTENCE = new Map([
+  ['manifest', '來源異常：無法讀取來源的 MPD，gateway 會持續重試。'],
+  ['playlist', '來源異常：無法讀取來源的播放清單，gateway 會持續重試。'],
+]);
+
+/** The source error of a running channel as a note entry. */
+function sourceErrorEntry(err) {
+  return fmt.noteEntry(SOURCE_ERROR_SENTENCE.get(err.stage) || '來源異常，gateway 會持續重試。', err.message);
+}
+
+// What failed in the segment pipeline, by stage.
+const SEGMENT_STAGE_TEXT = new Map([
+  ['fetch', '下載片段失敗'],
+  ['init', '讀取初始化片段失敗'],
+  ['decrypt', '解密片段失敗'],
+  ['validate', '片段內容不正確'],
+  ['write', '片段寫入磁碟失敗'],
+]);
+
+/** The last segment error as a note entry. */
+function segmentErrorEntry(err) {
+  const what = SEGMENT_STAGE_TEXT.get(err.stage) || '處理片段失敗';
+  const where = err.rep_id ? `（${err.rep_id} #${err.seg_no}）` : '';
+  return fmt.noteEntry(`最近一次片段錯誤：${what}${where}`, err.message);
+}
+
+/**
+ * The VOD build's warnings as one entry: how many, what they mean for the
+ * channel, and each warning's own words (free-form, with no code) below.
+ */
+function vodWarningEntry(warnings, failed) {
+  const n = warnings.length;
+  return fmt.noteEntry(failed
+    ? `轉成 VOD 失敗，過程中有 ${n} 個問題。`
+    : `已轉成 VOD，但過程中有 ${n} 個問題，部分內容可能無法播放，或在重啟後遺失。`, ...warnings);
+}
+
+// The origin's own end-of-stream signal, by origin_type.
+const ORIGIN_LABEL = new Map([['dynamic', '來源直播中'], ['static', '來源已結束']]);
 
 /** Renders the origin's end-of-stream signal, or '' when it has not said. */
 export function sourceLabel(src) {
   if (!src) return '';
-  if (src.origin_type) return `來源 ${src.origin_type}`;
+  if (src.origin_type) return ORIGIN_LABEL.get(src.origin_type) || '';
   if (src.poll_targets) {
     return `已結束 ${fmt.int(src.ended_targets || 0)}/${fmt.int(src.poll_targets)} 個播放清單`;
   }
@@ -92,9 +147,10 @@ function primaryAction(status, degraded) {
 /**
  * The card for one channel: { refs, root }.
  *
- * refs maps a data-f name to what to write there: text, hidden, attrs (a null
- * value removes the attribute), variant (the variable class beside fixed
- * ones) and cls (the whole class name). root holds the card element's filter,
+ * refs maps a data-f name to what to write there: text, entries (a note's
+ * sentences, each with the server's words below it: fmt.noteEntry), hidden,
+ * attrs (a null value removes the attribute), variant (the variable class
+ * beside fixed ones) and cls (the whole class name). root holds the card element's filter,
  * group and search keys and its state classes.
  *
  * exports is the channel's Exports, newest first, or undefined when the poll
@@ -235,10 +291,7 @@ function progressView(set, status) {
   const vodWarnings = status.running ? status.vod_warnings || [] : [];
   set('vodWarning', { hidden: vodWarnings.length === 0 });
   if (vodWarnings.length) {
-    const lead = mode === 'vod_failed'
-      ? '轉成 VOD 失敗，過程中的問題'
-      : '已轉成 VOD，但重啟後可能缺少部分資料';
-    set('vodWarning', { text: `${lead}：${vodWarnings.join('；')}` });
+    set('vodWarning', { entries: [vodWarningEntry(vodWarnings, mode === 'vod_failed')] });
   }
 
   // A DASH decrypt channel says what it keeps encrypted, and why it is not
@@ -246,7 +299,7 @@ function progressView(set, status) {
   const decryptWarnings = status.running ? status.decrypt_warnings || [] : [];
   set('decryptWarning', { hidden: decryptWarnings.length === 0 });
   if (decryptWarnings.length) {
-    set('decryptWarning', { text: `解密警告：${decryptWarnings.map(describeDecryptWarning).join('；')}` });
+    set('decryptWarning', { entries: decryptWarnings.map(decryptWarningEntry) });
   }
 
   const live = mode === 'live' && status.running && !!p;
@@ -347,14 +400,13 @@ function progressView(set, status) {
   const srcErr = p.source_error;
   set('sourceError', { hidden: !srcErr });
   if (srcErr) {
-    set('sourceError', { text: `來源異常（${srcErr.stage}）：${srcErr.message}` });
+    set('sourceError', { entries: [sourceErrorEntry(srcErr)] });
   }
 
   const segErr = p.last_segment_error;
   set('segError', { hidden: !segErr });
   if (segErr) {
-    const where = segErr.rep_id ? ` ${segErr.rep_id}#${segErr.seg_no}` : '';
-    set('segError', { text: `最後一次分段錯誤（${segErr.stage}${where}）：${segErr.message}` });
+    set('segError', { entries: [segmentErrorEntry(segErr)] });
   }
 }
 

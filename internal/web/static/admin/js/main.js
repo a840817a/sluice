@@ -37,10 +37,10 @@ const poller = createPoller({
     renderSummary(summarize(channels || {}));
     applyFilter();
   },
-  onOutage(kind, text) {
+  onOutage(kind, text, detail) {
     if (kind === 'toast') {
       outageText = text;
-      showMsg(text, 'err', { sticky: true });
+      showMsg(text, 'err', { sticky: true, detail });
     } else {
       showLoadFailed(text);
     }
