@@ -1732,7 +1732,8 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   assert.equal(refs.primaryBtn.hidden, true);
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   assert.match(html, /<button class="btn" data-action="stop" data-f="stopBtn" hidden>停止<\/button>/);
-  // Both kinds of channel that are not running offer 啟動 and sit in the stopped group and pill.
+  // Both kinds of channel that are not running offer 啟動 and sit in the
+  // one group and under the one pill for channels that are not running.
   for (const stopped of [true, false]) {
     const st = { running: false, stopped, actions: ['restart'] };
     const v = view(st);

@@ -63,8 +63,8 @@ function groupOf(status) {
 /**
  * The channel list as groups, in display order: [{ key, label, ids }]. What
  * needs someone comes first, so a problem is on screen without scrolling or
- * filtering, and channels that are not running come last. Ids are sorted within a group; a
- * group with no channel is left out.
+ * filtering, and channels that are not running come last. Ids are sorted
+ * within a group; a group with no channel is left out.
  */
 export function groupChannels(data) {
   const ids = Object.keys(data).sort();
