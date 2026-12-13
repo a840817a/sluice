@@ -304,7 +304,7 @@ func NewManager(gwCfg gocfg.Config, chStore *Store) *Manager {
 	m.usage = diskusage.New(gwCfg.Store.DataDir, m.channelIDs, m.hasChannel, store.Space)
 	m.lowSpace = newLowSpaceHold(gwCfg.Store.LowSpace.WarnBytes, gwCfg.Store.LowSpace.StopBytes)
 	m.metrics = prometheus.NewRegistry()
-	m.metrics.MustRegister(channelCollector{m})
+	m.metrics.MustRegister(channelCollector{m.collectMetrics})
 	m.usage.SetOnSpace(m.lowSpace.Observe)
 	// An Export's file appears when it completes and goes when it is deleted.
 	m.exports.Changed = m.usage.Request

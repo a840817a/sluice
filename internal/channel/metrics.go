@@ -14,9 +14,14 @@ import (
 // what it describes does.
 func (m *Manager) MetricsGatherer() prometheus.Gatherer { return m.metrics }
 
-// channelCollector collects the per-channel metrics and the Export counts
-// from a Manager when scraped.
-type channelCollector struct{ m *Manager }
+// channelCollector collects the per-channel metrics and the Export counts of
+// a Manager when scraped. It holds the Manager's collect method as a function
+// rather than the Manager, so that the Manager is not part of a type that is
+// converted to an interface, which makes every exported method of it count as
+// reachable to the deadcode tool.
+type channelCollector struct {
+	collect func(chan<- prometheus.Metric)
+}
 
 func (channelCollector) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{
@@ -41,8 +46,9 @@ func channelState(cfg Config, rt *channelRuntime) string {
 	return "not_running"
 }
 
-func (c channelCollector) Collect(out chan<- prometheus.Metric) {
-	m := c.m
+func (c channelCollector) Collect(out chan<- prometheus.Metric) { c.collect(out) }
+
+func (m *Manager) collectMetrics(out chan<- prometheus.Metric) {
 	// The same order as Channels: the stored configurations first, then the
 	// runtimes, so a channel being started or deleted is seen in one state
 	// or the other and never in neither.
