@@ -315,7 +315,7 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
     // (the fallback option is the page's to add), and the block of limit
     // inputs that only history limited shows.
     const select = add(`${prefix}History`, { prepend(o) { o.parent = select; select.children.unshift(o); } });
-    for (const [value, textContent] of [['all', '全部保留'], ['limited', '有上限'], ['window', '只保留滑動視窗']]) {
+    for (const [value, textContent] of [['all', '全部保留'], ['limited', '有上限'], ['window', '只保留直播視窗']]) {
       select.appendChild(Object.assign(fakeEl('option'), { value, textContent }));
     }
     Object.defineProperty(select, 'options', { get: () => select.children });
@@ -1039,7 +1039,7 @@ test('add-keys form posts the lines and shows the server error on the card', asy
   assert.equal(form.button.disabled, true);
   h.calls[0].reject(Object.assign(new Error('content key already exists: KID 00'), { code: 'key_exists', field: 'content_keys', item: 1 })); await first;
   assert.equal(box.hidden, false);
-  assert.equal(box.textContent, '補 key 失敗：第 1 組 key 的 KID 已經有 key，已存在的 KID 不能更改。', 'the server error, in words');
+  assert.equal(box.textContent, '補 key 失敗：第 1 組金鑰的 KID 已經有金鑰，不能更改。', 'the server error, in words');
   assert.equal(area.value, 'k1:v1\nk2:v2', 'a rejected request keeps the text');
   assert.equal(form.button.disabled, false);
 
@@ -1644,7 +1644,10 @@ test("a card's tag names its state in the filter pills' words", () => {
   assert.equal(tag({ running: true, mode: 'live' }), pill('live'));
   assert.equal(tag({ running: true, mode: 'static_ingesting' }), pill('ingesting'));
   assert.equal(tag({ running: true, mode: 'vod' }), pill('vod'));
-  assert.equal(tag({ running: true, mode: 'live', progress: err }), pill('degraded'));
+  // The tag names what is wrong with this one channel; its pill carries the
+  // name of the group it selects.
+  assert.equal(tag({ running: true, mode: 'live', progress: err }), '異常');
+  assert.equal(pill('degraded'), '需要處理');
   assert.equal(tag({ running: false, stopped: false }), pill('stopped'));
   // A channel an operator stopped is not running either: it sits under the
   // same pill, and its tag says why.
@@ -2031,9 +2034,9 @@ test('API errors read as Chinese by field and code, and name their form field', 
     [{ code: 'unsupported_scheme', field: 'source_url' }, 'source_url', '來源 URL 必須以 http:// 或 https:// 開頭。'],
     [{ code: 'invalid_value', field: 'source_type' }, 'source_type', '來源類型只能是 DASH 或 HLS。'],
     [{ code: 'invalid_value', field: 'key_mode' }, 'key_mode', '加密內容處理的選項不正確。'],
-    [{ code: 'malformed_key', field: 'content_keys', item: 1 }, 'content_keys', '第 1 組 key 格式不正確：每行一組 kid:key，各 32 位十六進位。'],
-    [{ code: 'duplicate_kid', field: 'content_keys', item: 3 }, 'content_keys', '第 3 組 key 的 KID 和前面重複。'],
-    [{ code: 'strands_keys', field: 'source_type' }, 'source_type', '入庫時解密的頻道不能改來源類型：加密設定和 key 在建立時就固定了。要換來源類型，請刪除頻道後重新建立。'],
+    [{ code: 'malformed_key', field: 'content_keys', item: 1 }, 'content_keys', '第 1 組金鑰格式不正確：每行一組 kid:key，各 32 位十六進位。'],
+    [{ code: 'duplicate_kid', field: 'content_keys', item: 3 }, 'content_keys', '第 3 組金鑰的 KID 和前面重複。'],
+    [{ code: 'strands_keys', field: 'source_type' }, 'source_type', '入庫時解密的頻道不能改來源類型：加密設定和金鑰在新增時就固定了。要換來源類型，請刪除頻道後再新增一次。'],
     [{ code: 'channel_exists' }, null, '已經有相同 ID 的頻道。'],
   ];
   for (const [err, field, text] of rows) {
@@ -2279,7 +2282,7 @@ test('confirmations name the channel by title, and a restore says what its resol
   // under on_expire; the answers per mode and cleanup are in their own test.
   const win = await restore({ mode: 'window' });
   assert.deepEqual(plain(win.body), ['頻道會重新開始擷取直播。'], 'no promise that recordings are kept');
-  assert.equal(win.warning, '還原後，頻道一存入新片段，滑動視窗以外的舊片段就會被刪除，無法復原。');
+  assert.equal(win.warning, '還原後，頻道一存入新片段，直播視窗以外的舊片段就會被刪除，無法復原。');
   assert.doesNotMatch(win.warning, /保留所有片段/, 'the retired checkbox is not named');
 });
 
@@ -2292,7 +2295,7 @@ test('the form offers all, limited and window, with the limits under limited alo
   const select = fields.match(/<select name="history"[^>]*>([\s\S]*?)<\/select>/);
   assert.ok(select, 'a history select');
   const options = [...select[1].matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(options, [['all', '全部保留'], ['limited', '有上限'], ['window', '只保留滑動視窗']], 'no inherit option in the template');
+  assert.deepEqual(options, [['all', '全部保留'], ['limited', '有上限'], ['window', '只保留直播視窗']], 'no inherit option in the template');
   const limits = fields.match(/data-role="history-limits"[^>]*>([\s\S]*?)<span class="hint">([^<]*)<\/span>/);
   assert.ok(limits, 'a limits block');
   assert.match(limits[1], /<label>最長保存時間<[\s\S]*name="history_max_age"[^>]*placeholder="例如 168h"/);
@@ -2340,7 +2343,7 @@ test('the edit form fills and shows the history fields, and only a changed histo
   assert.equal(limits.hidden, true);
   assert.deepEqual([form.elements.history_max_age.disabled, form.elements.history_max_bytes.disabled], [true, true], 'hidden limits are disabled, so the form does not send them');
   assert.equal(note.hidden, false);
-  assert.match(note.textContent, /片段保留.*已變更/);
+  assert.match(note.textContent, /保留多少歷史.*已變更/);
   h.ctx.closeEdit();
 
   const inherits = formsDom({ config: { title: 'T' }, restartFields: ['history'] });
@@ -2374,7 +2377,7 @@ test('shownHistory: the option and limits a form shows, the default spelled as t
 test('the card says what history the channel runs under, one limit alone shown alone', () => {
   const line = history => view(diskStatus({ history })).historyLine;
   assert.deepEqual(line({ mode: 'all' }), { text: '全部保留' });
-  assert.deepEqual(line({ mode: 'window' }), { text: '滑動視窗' });
+  assert.deepEqual(line({ mode: 'window' }), { text: '只保留直播視窗' });
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400, max_bytes: 500 * 2 ** 30 }), { text: '上限 7 天・500 GiB' });
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400 }), { text: '上限 7 天' });
   assert.deepEqual(line({ mode: 'limited', max_bytes: 500 * 2 ** 30 }), { text: '上限 500 GiB' });
@@ -2382,11 +2385,11 @@ test('the card says what history the channel runs under, one limit alone shown a
   assert.deepEqual(view(diskStatus()).historyLine, { text: '' }, 'a status without history writes nothing');
 
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(templateHTML(html, 'channelCardTpl'), /片段保留<\/span>\s*<span data-f="historyLine">/);
+  assert.match(templateHTML(html, 'channelCardTpl'), /歷史保留<\/span>\s*<span data-f="historyLine">/);
 });
 
 test('the restart preview and the error band label the history fields', () => {
-  assert.deepEqual(['history', 'history_max_age', 'history_max_bytes'].map(channelForm.fieldLabel), ['片段保留', '最長保存時間', '容量上限']);
+  assert.deepEqual(['history', 'history_max_age', 'history_max_bytes'].map(channelForm.fieldLabel), ['保留多少歷史', '最長保存時間', '容量上限']);
   for (const [field, code] of [['history', 'invalid_value'], ['history', 'required'], ['history_max_age', 'invalid_value'],
     ['history_max_age', 'not_applicable'], ['history_max_bytes', 'invalid_value'], ['history_max_bytes', 'not_applicable']]) {
     const e = channelForm.fieldError({ message: 'server words', code, field }, '無法儲存');
@@ -2400,9 +2403,9 @@ test('the restart preview and the error band label the history fields', () => {
 
 const H = (history = '', history_max_age = '', history_max_bytes = '') => ({ history, history_max_age, history_max_bytes });
 const DEF_ALL = H('all'), DEF_LIMITED = H('limited', '168h', '500GiB');
-const LIMITED_BODY = '「片段保留」改為「有上限」：頻道重新啟動後，約一分鐘內就會刪除超過上限的舊片段。';
+const LIMITED_BODY = '「保留多少歷史」改為「有上限」：頻道重新啟動後，約一分鐘內就會刪除超過上限的舊片段。';
 const LOWERED_BODY = '降低上限：頻道重新啟動後，約一分鐘內就會刪除超過新上限的舊片段。';
-const WINDOW_BODY = '「片段保留」改為「只保留滑動視窗」：頻道重新啟動後，一存入新片段就會刪除滑動視窗以外的舊片段。';
+const WINDOW_BODY = '「保留多少歷史」改為「只保留直播視窗」：頻道重新啟動後，一存入新片段就會刪除直播視窗以外的舊片段。';
 const LIMITED_WARNING = '刪除後無法復原。直播視窗內的片段、金鑰與 Export 不會刪除。';
 const WINDOW_WARNING = '刪除後無法復原。金鑰與 Export 不會刪除。';
 
@@ -2486,9 +2489,9 @@ test('historyConfirm asks only when the resolved history comes to delete more', 
 
 test('historyConfirm says when a VOD edit takes effect', () => {
   const vod = (old, next, def = DEF_ALL, cleanup = 'on_expire') => plain(channelForm.historyConfirm(old, next, def, cleanup, { name: 'V', vod: true }));
-  assert.deepEqual(vod(H('all'), H('limited', '1h')).body, ['「片段保留」改為「有上限」：這個設定會在頻道還原成直播後生效，之後約一分鐘內就會刪除超過上限的舊片段。']);
+  assert.deepEqual(vod(H('all'), H('limited', '1h')).body, ['「保留多少歷史」改為「有上限」：這個設定會在頻道還原成直播後生效，之後約一分鐘內就會刪除超過上限的舊片段。']);
   assert.deepEqual(vod(H('limited', '2h'), H('limited', '1h')).body, ['降低上限：這個設定會在頻道還原成直播後生效，之後約一分鐘內就會刪除超過新上限的舊片段。']);
-  assert.deepEqual(vod(H('all'), H('window')).body, ['「片段保留」改為「只保留滑動視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除滑動視窗以外的舊片段。']);
+  assert.deepEqual(vod(H('all'), H('window')).body, ['「保留多少歷史」改為「只保留直播視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除直播視窗以外的舊片段。']);
   const live = plain(channelForm.historyConfirm(H('all'), H('limited', '1h'), DEF_ALL, 'on_expire', { name: 'V' }));
   assert.deepEqual([vod(H('all'), H('limited', '1h')).title, vod(H('all'), H('limited', '1h')).warning, vod(H('all'), H('limited', '1h')).destructive],
     [live.title, live.warning, true], 'only the body differs');
@@ -2576,7 +2579,7 @@ test('a VOD edit asks with the wording of a restore, a live one with the live wo
   const vod = editHistory({ cfg: { history: 'all' }, mode: 'vod', answer: false });
   vod.set('history', 'window');
   await vod.save();
-  assert.deepEqual(plain(vod.asked[0].body), ['「片段保留」改為「只保留滑動視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除滑動視窗以外的舊片段。']);
+  assert.deepEqual(plain(vod.asked[0].body), ['「保留多少歷史」改為「只保留直播視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除直播視窗以外的舊片段。']);
   const live = editHistory({ cfg: { history: 'all' }, mode: 'live', answer: false });
   live.set('history', 'window');
   await live.save();
@@ -2596,7 +2599,7 @@ test('restoring to live asks as the channel runs: a window deletes only under on
   };
   const KEPT = ['頻道會重新開始擷取直播，已錄下的片段不會刪除。'], PLAIN = ['頻道會重新開始擷取直播。'];
   const shape = d => [d.body, d.warning, d.destructive];
-  const WIN_WARNING = '還原後，頻道一存入新片段，滑動視窗以外的舊片段就會被刪除，無法復原。';
+  const WIN_WARNING = '還原後，頻道一存入新片段，直播視窗以外的舊片段就會被刪除，無法復原。';
   const LIM_WARNING = '這個頻道設定為「有上限」：還原後約一分鐘內，超過上限的舊片段就會被刪除，無法復原。';
   for (const cleanup of ['disabled', 'on_expire']) {
     assert.deepEqual(shape(await ask({ mode: 'all' }, cleanup)), [KEPT, '', false], `all, ${cleanup}`);
@@ -2833,9 +2836,9 @@ test('the restart note compares the history as the server does: parsed, and agai
   assert.equal(note({ history: 'limited', history_max_age: '168h', history_max_bytes: '500GiB' }, { history: '' }, DEF_LIMITED), null);
   assert.match(note({ history: 'limited', history_max_age: '1h' }, { history_max_age: '2h' }), /^儲存後會重啟此頻道（最長保存時間 已變更），播放會短暫中斷。$/);
   assert.match(note({ history: 'limited', history_max_bytes: '1GiB' }, { history_max_bytes: '2GiB' }), /容量上限/);
-  assert.match(note({}, { history: 'window' }), /片段保留 已變更/);
+  assert.match(note({}, { history: 'window' }), /保留多少歷史 已變更/);
   assert.match(note({}, { history: '' }, DEF_ALL) || 'none', /none/);
-  assert.match(note({ history: 'all' }, { history: '' }, DEF_LIMITED), /片段保留/, 'inherit that resolves to another mode is a change');
+  assert.match(note({ history: 'all' }, { history: '' }, DEF_LIMITED), /保留多少歷史/, 'inherit that resolves to another mode is a change');
   assert.equal(note({ history: 'all', history_max_age: '0', history_max_bytes: '0' }, { history_max_age: '' }), null, 'a zero limit under all is no limit');
   assert.equal(note({ history: 'all' }, { history_max_age: '0s', history_max_bytes: '0B' }), null, 'and a limit typed under all is hidden, not a change');
   assert.match(note({ history: 'limited', history_max_age: 'banana' }, { history_max_age: '1h' }), /最長保存時間/, 'unparsable falls back to the spellings, as the server does');

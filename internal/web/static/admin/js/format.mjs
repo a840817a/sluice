@@ -54,10 +54,10 @@ export function duration(totalSeconds) {
 
 /**
  * A channel's resolved history (status.history) in words: 全部保留,
- * 上限 7 天・500 GiB (one limit alone shows alone), 滑動視窗.
+ * 上限 7 天・500 GiB (one limit alone shows alone), 只保留直播視窗.
  */
 export function historyText({ mode, max_age_seconds, max_bytes } = {}) {
-  if (mode === 'window') return '滑動視窗';
+  if (mode === 'window') return '只保留直播視窗';
   if (mode === 'limited') {
     const limits = [];
     if (max_age_seconds) limits.push(duration(max_age_seconds));
@@ -84,7 +84,8 @@ export function since(iso) {
 }
 
 // The words on a card's state tag. Where a filter pill names the same state,
-// the tag uses the pill's word.
+// the tag uses the pill's word, except 異常: the pill carries the name of its
+// group (需要處理), while the tag says what is wrong with this one channel.
 const MODE_LABEL = {
   live: '直播',
   vod: 'VOD',
@@ -165,7 +166,7 @@ const REASON_TEXT = {
   rep_unknown: '找不到所選的 Representation',
   rep_missing_in_period: '所選的 Representation 不在這個 Period 內',
   rep_ambiguous: 'Representation ID 不唯一',
-  missing_key: '缺少解密用的 content key',
+  missing_key: '缺少解密金鑰',
   passthrough_encrypted: '維持加密的內容無法匯出',
   unsupported_scheme: '不支援的加密方式',
   hls_cenc: 'HLS fMP4 的 CENC 加密不支援匯出',
@@ -179,12 +180,12 @@ const REASON_TEXT = {
 
 const FAILURE_TEXT = {
   disk_full: '磁碟已滿',
-  gateway_restarted: 'Gateway 重啟，匯出中斷',
+  gateway_restarted: 'gateway 重啟，匯出中斷',
   file_missing: '檔案已不存在',
   channel_stopped: '頻道已停止',
   io_error: '讀寫錯誤',
   timeline_regression: '時間軸倒退，無法接合',
-  missing_key: '缺少解密用的 content key',
+  missing_key: '缺少解密金鑰',
   internal: '內部錯誤',
   malformed_media: '媒體片段格式損毀，無法讀取',
 };
@@ -302,20 +303,20 @@ const ERROR_TEXT = {
   'source_url/unsupported_scheme': '來源 URL 必須以 http:// 或 https:// 開頭。',
   'source_url/missing_host': '來源 URL 缺少主機名稱。',
   'source_type/invalid_value': '來源類型只能是 DASH 或 HLS。',
-  'source_type/strands_keys': '入庫時解密的頻道不能改來源類型：加密設定和 key 在建立時就固定了。要換來源類型，請刪除頻道後重新建立。',
+  'source_type/strands_keys': '入庫時解密的頻道不能改來源類型：加密設定和金鑰在新增時就固定了。要換來源類型，請刪除頻道後再新增一次。',
   'key_mode/invalid_value': '加密內容處理的選項不正確。',
   'key_mode/fixed_at_creation': '加密內容處理在頻道建立後就不能更改。',
-  'history/invalid_value': '片段保留的選項不正確。',
+  'history/invalid_value': '「保留多少歷史」的選項不正確。',
   'history/required': '「有上限」要填最長保存時間或容量上限，至少一項。',
   'history_max_age/invalid_value': '最長保存時間的格式不正確：請用 168h、90m 這樣的時間長度（沒有「天」），不能是負數。',
   'history_max_age/not_applicable': '只有「有上限」才能設定最長保存時間。',
   'history_max_bytes/invalid_value': '容量上限的格式不正確：請用 500GiB、100MiB 這樣的大小。',
   'history_max_bytes/not_applicable': '只有「有上限」才能設定容量上限。',
-  'content_keys/not_applicable': '只有 DASH 來源選擇「入庫時解密」的頻道才能使用 content key。',
-  'content_keys/required': '請輸入至少一組 content key（每行一組 kid:key）。',
-  'content_keys/malformed_key': it => `第 ${it} 組 key 格式不正確：每行一組 kid:key，各 32 位十六進位。`,
-  'content_keys/duplicate_kid': it => `第 ${it} 組 key 的 KID 和前面重複。`,
-  'content_keys/key_exists': it => `第 ${it} 組 key 的 KID 已經有 key，已存在的 KID 不能更改。`,
+  'content_keys/not_applicable': '只有 DASH 來源選擇「入庫時解密」的頻道才能使用解密金鑰。',
+  'content_keys/required': '請輸入至少一組解密金鑰（每行一組 kid:key）。',
+  'content_keys/malformed_key': it => `第 ${it} 組金鑰格式不正確：每行一組 kid:key，各 32 位十六進位。`,
+  'content_keys/duplicate_kid': it => `第 ${it} 組金鑰的 KID 和前面重複。`,
+  'content_keys/key_exists': it => `第 ${it} 組金鑰的 KID 已經有金鑰，不能更改。`,
   'id/invalid_channel_id': '頻道 ID 只能用英數字、- 和 _，最多 64 個字。',
   unauthorized: SESSION_ENDED_TEXT,
   channel_not_found: '找不到這個頻道，可能已經被刪除。',

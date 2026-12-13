@@ -45,7 +45,7 @@ export function isDegraded(status) {
 
 /**
  * The groups the channel list is laid out in, in the order they are shown.
- * The first two are both running: the page summary's 運行中 counts them
+ * The first two are both running: the page summary's 執行中 counts them
  * together, so the second is named for what sets it apart.
  */
 const GROUPS = [
@@ -166,7 +166,7 @@ export function cardView(id, cfg, status, exports) {
   // Keys can be added to a DASH channel that decrypts; the list shows KIDs only.
   const kids = cfg.content_key_ids || [];
   set('keysBox', { hidden: !canDo(status, 'add_keys') });
-  set('keysSummary', { text: `Content keys（${kids.length}）` });
+  set('keysSummary', { text: `解密金鑰（${kids.length}）` });
   set('keyIds', { text: kids.join('\n') });
 
   progressView(set, status);
@@ -329,7 +329,7 @@ function progressView(set, status) {
   set('metaQueue', { text: p.queue_depth ? `佇列 ${fmt.int(p.queue_depth)}` : '' });
 
   const up = fmt.since(p.started_at);
-  set('metaUptime', { text: up ? `已運行 ${up}` : '' });
+  set('metaUptime', { text: up ? `已執行 ${up}` : '' });
 
   // Why the channel has or has not settled into VOD: the origin's own
   // end-of-stream signal. A single playlist that never reaches ENDLIST holds

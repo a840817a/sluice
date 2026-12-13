@@ -53,7 +53,7 @@ function loadHeaders(containerId, headers) {
 
 /**
  * What the form with this prefix submits, as channelBody takes it: the fields
- * FormData gives, each enabled checkbox's state, the content key text and the
+ * FormData gives, each enabled checkbox's state, the decryption key text and the
  * header lists.
  */
 function formValues(form, prefix) {
@@ -627,7 +627,7 @@ export async function restoreToLive(id) {
       : '頻道會重新開始擷取直播，已錄下的片段不會刪除。'],
     warning: limited
       ? '這個頻道設定為「有上限」：還原後約一分鐘內，超過上限的舊片段就會被刪除，無法復原。'
-      : trims ? '還原後，頻道一存入新片段，滑動視窗以外的舊片段就會被刪除，無法復原。' : '',
+      : trims ? '還原後，頻道一存入新片段，直播視窗以外的舊片段就會被刪除，無法復原。' : '',
     confirmLabel: '還原成直播',
     destructive: limited || trims,
   });
