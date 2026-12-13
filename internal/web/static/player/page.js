@@ -1,6 +1,6 @@
 // The player page. It draws the controls from playback's events and turns the
 // viewer's input into playback calls; media work belongs to playback.mjs.
-import { createPlayback, SourceUnavailable } from './playback.mjs';
+import { createPlayback, SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG } from './playback.mjs';
 import { positionFraction, bufferFraction, timeAt, labelAt, timeDisplay } from './timeline.mjs';
 import { createSurfaceTaps } from './taps.mjs';
 import { createShortcuts } from './keys.mjs';
@@ -66,9 +66,31 @@ let pipReady = false;           // true once a manifest has loaded
 
 // ── Channel info ──────────────────────────────────────────────────────────
 let channelInfo = {};
-const fetchHealth = () => fetch(`/v1/channels/${channelID}/health`)
-  .then(r => r.json())
-  .then(d => { channelInfo = d; return d; });
+// What the viewer is told when the health request fails: nothing answered, or
+// something answered that is no usable health response. The small print is
+// the cause itself.
+function healthFailureMessage(answered) {
+  return answered ? BAD_ANSWER_MSG : NO_ANSWER_MSG;
+}
+async function fetchHealth() {
+  let response;
+  try {
+    response = await fetch(`/v1/channels/${channelID}/health`);
+  } catch (err) {
+    throw new SourceUnavailable(healthFailureMessage(false), String(err?.message || err));
+  }
+  let info;
+  try {
+    if (!response.ok) throw new Error(`health 回應 HTTP ${response.status}`);
+    info = await response.json();
+    if (info === null || typeof info !== 'object') throw new Error('health 回應不是 JSON 物件');
+  } catch (err) {
+    throw new SourceUnavailable(healthFailureMessage(true), String(err?.message || err));
+  }
+  channelInfo = info;
+  return info;
+}
+let firstHealthFailure = null;
 const channelInfoPromise = fetchHealth()
   .then(d => {
     const t = d.title || channelID;
@@ -76,7 +98,8 @@ const channelInfoPromise = fetchHealth()
     document.title = `${t} — Sluice`;
     return d;
   })
-  .catch(() => {
+  .catch(err => {
+    firstHealthFailure = err;
     chanTitle.textContent = channelID;
     document.title = `${channelID} — Sluice`;
     return channelInfo;
@@ -94,7 +117,7 @@ function sourceOf(info) {
   // The gateway answers for any id, and says where it would play: one it is
   // not running has no manifest behind that URL.
   if (info.running === false) throw new SourceUnavailable('找不到這個頻道，或頻道已停止。');
-  if (!info.manifest_url) throw new Error('health 回應沒有 manifest_url');
+  if (!info.manifest_url) throw new SourceUnavailable(healthFailureMessage(true), 'health 回應沒有 manifest_url');
   const drmServers = {};
   if (info.drm.widevine) drmServers['com.widevine.alpha'] = wvLicURL;
   if (info.drm.playready) drmServers['com.microsoft.playready'] = prLicURL;
@@ -103,7 +126,9 @@ function sourceOf(info) {
 async function playbackSource() {
   if (!healthRead) {
     healthRead = true;
-    lastSource = sourceOf(await channelInfoPromise);
+    const info = await channelInfoPromise;
+    if (firstHealthFailure) throw firstHealthFailure;
+    lastSource = sourceOf(info);
     return lastSource;
   }
   try {
@@ -185,7 +210,7 @@ function renderPlaybackEvent(event) {
       showToast(event.message, event.duration);
       break;
     case 'error':
-      showError(event.message, { detail: event.detail });
+      showError(event.message, { retry: event.retry, detail: event.detail });
       break;
   }
 }

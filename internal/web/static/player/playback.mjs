@@ -18,13 +18,50 @@ const VOD_STREAMING_CFG = {
 };
 const STALL_RECOVERY_MSG = '播放卡住，正在嘗試恢復…';
 const LOAD_FAILED_MSG = '影片載入失敗，請稍後再試。';
+const NO_DRM_MSG = '這個瀏覽器不支援這個頻道的內容保護（DRM），請換一個瀏覽器或裝置。';
+const LICENSE_FAILED_MSG = '無法取得播放授權，請稍後再試。';
+// Also what the page says when its own health request fails the same two ways.
+export const NO_ANSWER_MSG = '連不上伺服器，請檢查網路後再試。';
+export const BAD_ANSWER_MSG = '伺服器暫時無法回應，請稍後再試。';
 const AV_RESYNC_DEFER_MS = 400;
 const disposedError = new Error('Playback disposed');
 
 // What source() throws when there is nothing to load and its message already
-// says so in the viewer's words. Any other failure of the first load is
-// reported as LOAD_FAILED_MSG, with the error itself as the small print.
-export class SourceUnavailable extends Error {}
+// says so in the viewer's words, with detail as the small print. Any other
+// failure of the first load is worded by loadFailure, with the error itself as
+// the small print.
+export class SourceUnavailable extends Error {
+  constructor(message, detail = '') {
+    super(message);
+    this.detail = detail;
+  }
+}
+
+// Shaka's error categories and codes, as shaka.util.Error carries them.
+const SHAKA_NETWORK = 1;
+const SHAKA_DRM = 6;
+const SHAKA_BAD_HTTP_STATUS = 1001;
+const SHAKA_HTTP_ERROR = 1002;
+const SHAKA_TIMEOUT = 1003;
+// The DRM failures a retry cannot fix: the browser has no key system the
+// channel uses, or the page was given no licence server for it.
+const SHAKA_UNPLAYABLE_DRM = new Set([6000, 6001, 6002, 6012]);
+
+// What a failed load tells the viewer: the sentence, and whether reloading the
+// page could help. A browser that can never play the channel's DRM is not
+// offered a retry.
+export function loadFailure(err) {
+  if (err?.category === SHAKA_DRM) {
+    return SHAKA_UNPLAYABLE_DRM.has(err.code)
+      ? { message: NO_DRM_MSG, retry: false }
+      : { message: LICENSE_FAILED_MSG, retry: true };
+  }
+  if (err?.category === SHAKA_NETWORK) {
+    if (err.code === SHAKA_HTTP_ERROR || err.code === SHAKA_TIMEOUT) return { message: NO_ANSWER_MSG, retry: true };
+    if (err.code === SHAKA_BAD_HTTP_STATUS) return { message: BAD_ANSWER_MSG, retry: true };
+  }
+  return { message: LOAD_FAILED_MSG, retry: true };
+}
 
 // source resolves {manifestURL, drmServers}. context reports presentation-only
 // facts (dragging and whether the video is hidden, including PiP). clock is an
@@ -307,13 +344,13 @@ export function createPlayback({ player, video, source, onEvent,
     publishState();
   }
   function clearBusy() { buffering = false; clearWaiting(); }
-  function fail(message, detail = '') {
+  function fail(message, detail = '', retry = true) {
     failed = true;
     buffering = false;
     clearWaiting();
     resetRecovery();
     stallRecovering = false;
-    emit('error', { message, detail });
+    emit('error', { message, detail, retry });
   }
   function markWaiting() {
     if (!video.paused && !context.dragging() && !reconnecting && !stallRecovering) {
@@ -530,7 +567,7 @@ export function createPlayback({ player, video, source, onEvent,
   function scheduleRecovery(opts = recoveryOptions(), message = STALL_RECOVERY_MSG, immediate = false) {
     if (disposed || reconnecting || recoveryTimer !== null) return;
     const attempt = recoveryAttempts + 1;
-    if (attempt > 6) { fail('播放器多次恢復失敗，請稍後重新整理頁面。'); return; }
+    if (attempt > 6) { fail('播放中斷，重試後仍然無法恢復。請檢查網路，或稍後再試。'); return; }
     recoveryAttempts = attempt;
     const delay = immediate && attempt === 1 ? 0 : Math.min(1000 * 2 ** (attempt - 1), 30000);
     if (message) emit('toast', {
@@ -639,8 +676,11 @@ export function createPlayback({ player, video, source, onEvent,
       resetRecovery();
     } catch (err) {
       if (disposed) return;
-      if (err instanceof SourceUnavailable) fail(err.message);
-      else fail(LOAD_FAILED_MSG, String(err.message || err));
+      if (err instanceof SourceUnavailable) fail(err.message, err.detail);
+      else {
+        const { message, retry } = loadFailure(err);
+        fail(message, String(err.message || err), retry);
+      }
     } finally {
       starting = false;
       publishState();
