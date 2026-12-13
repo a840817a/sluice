@@ -3952,6 +3952,16 @@ test('a row shows the title, and the id only beside a title; a channel without o
   assert.deepEqual([v({ title: 'News' }).title.text, v({ title: 'News' }).id.text, v({ title: 'News' }).id.hidden], ['News', 'abc', false]);
   assert.deepEqual([v({}).title.text, v({}).id.hidden], ['abc', true]);
   assert.deepEqual([v({ title: '' }).title.text, v({ title: '' }).id.hidden], ['abc', true]);
+  // The detail carries the id too, for the widths where the row has none; CSS
+  // shows one of the two, and a channel without a title keeps it in both.
+  for (const c of [{ title: 'News' }, {}]) assert.deepEqual([v(c).detailId.text, v(c).detailId.hidden], ['abc', undefined]);
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
+  const wide = css.slice(0, css.indexOf('@media (max-width: 1000px)'));
+  const mid = css.slice(css.indexOf('@media (max-width: 1000px)'), css.indexOf('@media (max-width: 760px)'));
+  assert.match(wide, /\.d-id \{ display: none;/, 'over 1000px the detail has no id');
+  assert.match(mid, /\.ch-id[^{]*\{ display: none; \}/, 'up to 1000px the row has no id');
+  assert.match(mid, /\.d-id \{ display: inline-flex; \}|\.d-src \.tag, \.d-id \{ display: inline-flex; \}/, 'and the detail has it');
+  assert.match(css, /\.ch-id \{[^}]*flex: 0 1000000 auto/, 'the id shrinks before the title');
 });
 
 test('a row counts the sentences of its detail warnings, for 正常 and 未執行 rows only', () => {

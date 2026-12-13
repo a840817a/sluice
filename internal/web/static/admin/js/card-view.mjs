@@ -228,6 +228,8 @@ export function cardView(id, cfg, status, exports) {
   // A channel with no title shows its id as the title, and no second id.
   set('title', { text: cfg.title || id });
   set('id', { text: id, hidden: !cfg.title });
+  // The detail's own copy, for the widths where the row has no room for the id.
+  set('detailId', { text: id });
   // The detail's line is too narrow for a whole URL: it shows the two parts
   // that tell sources apart, and the tooltip has the rest.
   const source = fmt.splitURL(cfg.source_url);
