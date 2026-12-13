@@ -97,14 +97,25 @@ func (m *Manager) collectMetrics(out chan<- prometheus.Metric) {
 		counter(metrics.SegmentsStoredDesc, float64(snap.SegmentsStored), id)
 		counter(metrics.SegmentBytesStoredDesc, float64(snap.BytesStored), id)
 		if rt.decrypt != nil {
-			held, dropped := rt.decrypt.WithheldCounts()
-			gauge(metrics.WithheldSegmentsDesc, float64(held), id)
-			counter(metrics.WithheldDroppedDesc, float64(dropped), id)
+			collectWithheld(out, id, rt.decrypt)
 		}
 	}
 	queued, active := m.exports.ActiveCounts()
 	gauge(metrics.ExportsActiveDesc, float64(queued), "queued")
 	gauge(metrics.ExportsActiveDesc, float64(active), "running")
+}
+
+// withheldCounter is what a channel's withheld record reports; the collector
+// reads it through this so a test can give it counts of its own.
+type withheldCounter interface {
+	WithheldCounts() (held int, capDropped uint64)
+}
+
+// collectWithheld emits the two withheld series of channel id.
+func collectWithheld(out chan<- prometheus.Metric, id string, w withheldCounter) {
+	held, dropped := w.WithheldCounts()
+	out <- prometheus.MustNewConstMetric(metrics.WithheldSegmentsDesc, prometheus.GaugeValue, float64(held), id)
+	out <- prometheus.MustNewConstMetric(metrics.WithheldDroppedDesc, prometheus.CounterValue, float64(dropped), id)
 }
 
 func unixSeconds(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }

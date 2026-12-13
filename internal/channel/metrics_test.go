@@ -12,6 +12,7 @@ import (
 	"github.com/a840817a/sluice/internal/metrics/metricstest"
 	"github.com/a840817a/sluice/internal/progress"
 	"github.com/a840817a/sluice/internal/queue"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // scrape gathers what m reads from its channels.
@@ -261,5 +262,44 @@ func TestExportsActiveReportsQueuedAndRunning(t *testing.T) {
 		if got := series[key("sluice_exports_active", "state="+state)]; got != 0 {
 			t.Errorf("exports_active %s = %v after both ended, want 0", state, got)
 		}
+	}
+}
+
+type fakeWithheld struct {
+	held    int
+	dropped uint64
+}
+
+func (f fakeWithheld) WithheldCounts() (int, uint64) { return f.held, f.dropped }
+
+// The gauge is the number of segments the record holds and the counter the
+// number it dropped over its cap, whichever way round the two differ.
+func TestWithheldSeriesCarryHeldAndCapDroppedCounts(t *testing.T) {
+	out := make(chan prometheus.Metric, 2)
+	collectWithheld(out, "dec", fakeWithheld{held: 4, dropped: 7})
+	close(out)
+	reg := prometheus.NewPedanticRegistry()
+	if err := reg.Register(replay{metrics.WithheldSegmentsDesc, metrics.WithheldDroppedDesc, out}); err != nil {
+		t.Fatal(err)
+	}
+	series := metricstest.Gather(t, reg)
+	if got := series[key("sluice_withheld_segments", "channel=dec")]; got != 4 {
+		t.Errorf("sluice_withheld_segments = %v, want the 4 held", got)
+	}
+	if got := series[key("sluice_withheld_segments_dropped_total", "channel=dec")]; got != 7 {
+		t.Errorf("sluice_withheld_segments_dropped_total = %v, want the 7 dropped", got)
+	}
+}
+
+// replay is a collector of metrics already made.
+type replay struct {
+	a, b *prometheus.Desc
+	ch   chan prometheus.Metric
+}
+
+func (r replay) Describe(out chan<- *prometheus.Desc) { out <- r.a; out <- r.b }
+func (r replay) Collect(out chan<- prometheus.Metric) {
+	for m := range r.ch {
+		out <- m
 	}
 }
