@@ -2,7 +2,7 @@
 
 import * as api from './api.js';
 import { summarize } from './card-view.mjs';
-import { fillError, patchText, renderCards } from './cards.js';
+import { fillError, initColumns, patchText, renderCards } from './cards.js';
 import { createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
 import * as forms from './forms.js';
 import * as exportsUI from './exports.js';
@@ -129,10 +129,13 @@ let activeFilter = 'all';
 let query = '';
 
 /**
- * Hides cards that fail the active chip or the search box. Cards carry their
+ * Hides channels that fail the active chip or the search box: a channel's
+ * element holds its row and its detail, so both go together, and an open
+ * detail is still open when the channel shows again. A channel carries its
  * keys as data attributes, written by cards.js on every render, so this never
  * needs the payload and can run on every keystroke. A group's heading counts
- * the cards showing under it, and hides when there are none.
+ * the channels showing under it, and hides when there are none; so does the
+ * column header when there is no row to name.
  */
 function applyFilter() {
   const list = document.getElementById('channelList');
@@ -149,6 +152,8 @@ function applyFilter() {
     shown++;
     shownIn[card.dataset.group] = (shownIn[card.dataset.group] || 0) + 1;
   });
+  const cols = document.getElementById('channelCols');
+  if (cols.hidden !== (shown === 0)) cols.hidden = shown === 0;
   list.querySelectorAll('.ch-group').forEach(head => {
     const n = shownIn[head.dataset.group] || 0;
     head.hidden = n === 0;
@@ -197,7 +202,7 @@ function setGateway(ok) {
   }
 }
 
-// ── card actions ────────────────────────────────────────────────────────────
+// ── channel actions ─────────────────────────────────────────────────────────
 
 const ACTIONS = {
   edit: forms.openEdit,
@@ -213,19 +218,20 @@ const ACTIONS = {
 };
 
 /**
- * One delegated listener for every card button, attached to the container rather
- * than to the buttons. Cards are reconciled in place and can be added or removed
- * on any tick, so per-button handlers would need re-binding constantly; this one
- * survives every update. The page-level Exports list is handled by the same
- * function: a button naming an Export (`data-export-id`) acts on that Export,
- * any other acts on the channel of the card it sits in.
+ * One delegated listener for every channel button, attached to the container
+ * rather than to the buttons. Channels are reconciled in place and can be added
+ * or removed on any tick, so per-button handlers would need re-binding
+ * constantly; this one survives every update. The page-level Exports list is
+ * handled by the same function: a button naming an Export (`data-export-id`)
+ * acts on that Export, any other acts on the channel it sits in, in its row or
+ * its detail.
  */
 function initCardActions() {
   const onClick = e => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
-    const card = btn.closest('[data-channel-id]');
-    const id = btn.dataset.exportId || (card && card.dataset.channelId);
+    const channel = btn.closest('[data-channel-id]');
+    const id = btn.dataset.exportId || (channel && channel.dataset.channelId);
     if (!id) return;
     const fn = ACTIONS[btn.dataset.action];
     if (fn) fn(id);
@@ -241,6 +247,7 @@ forms.initForms();
 exportsUI.configure({ message: showMsg, changed: refreshNow });
 exportsUI.initExports();
 initCardActions();
+initColumns(document.getElementById('channelCols'));
 initMenus();
 initDialog();
 document.getElementById('msgClose').addEventListener('click', clearMsg);

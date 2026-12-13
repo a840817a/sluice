@@ -1794,7 +1794,7 @@ test('the size line is marked over exactly when the server refuses for disk spac
 });
 
 test('the card shows Export only for a running VOD channel, and its progress as text', () => {
-  const exports = refs => !refs.primaryBtn.hidden && refs.primaryBtn.attrs['data-action'] === 'export';
+  const exports = refs => !refs.detailPrimaryBtn.hidden && refs.detailPrimaryBtn.attrs['data-action'] === 'export';
   assert.equal(exports(view({ running: true, mode: 'vod', actions: ['export'] })), true);
   assert.equal(exports(view({ running: true, mode: 'live', actions: ['restart'] })), false);
   assert.equal(exports(view({ running: false, mode: 'vod', actions: ['restart'] })), false);
@@ -1859,7 +1859,7 @@ test('the card shows the source without its scheme and keeps the whole URL as it
   assert.deepEqual([none.urlHead.text, none.urlTail.text, none.url.attrs.title], ['', '', '']);
 });
 
-test('each state shows at most one headline action, solid only for a remedy, and keeps every other action in the menu', () => {
+test('each state shows at most one headline action, a remedy in the row and solid, a choice in the detail, and keeps every other action in the menu', () => {
   const progress = { segments_stored: 1 };
   const err = { stage: 's', message: 'm' };
   // What the server offers in each state (channel/actions.go), written out.
@@ -1885,11 +1885,16 @@ test('each state shows at most one headline action, solid only for a remedy, and
   ];
   for (const [status, headline, menu] of cases) {
     const refs = view(status);
-    const got = refs.primaryBtn.hidden ? null : `${refs.primaryBtn.attrs['data-action']} ${refs.primaryBtn.text}`;
     const name = `${status.running ? status.mode : 'stopped'}${status.progress?.source_error ? ' degraded' : ''} [${status.actions}]`;
+    // A remedy is the row's button, solid; an export is a choice, and the detail's.
+    const inRow = refs.primaryBtn, inDetail = refs.detailPrimaryBtn;
+    const label = b => `${b.attrs['data-action']} ${b.text}`;
+    const got = !inRow.hidden ? label(inRow) : !inDetail.hidden ? label(inDetail) : null;
     assert.equal(got, headline, name);
-    // Solid white is for what puts a channel right. An export is a choice.
-    assert.equal(refs.primaryBtn.variant.cls, headline && !headline.startsWith('export') ? 'btn-main' : '', `${name}: solid`);
+    assert.equal(inRow.hidden, !(headline && !headline.startsWith('export')), `${name}: a remedy is in the row`);
+    assert.equal(inDetail.hidden, !(headline && headline.startsWith('export')), `${name}: an export is in the detail`);
+    assert.equal(inRow.variant.cls, 'btn-main', `${name}: the row's button is solid`);
+    assert.equal('variant' in inDetail, false, `${name}: the detail's button is not`);
     const shown = [['restart', refs.menuRestart], ['vod', refs.menuVod], ['restore', refs.menuRestore], ['export', refs.menuExport]]
       .filter(([, el]) => !el.hidden).map(([k]) => k);
     assert.deepEqual(shown, menu, name);
@@ -1907,9 +1912,9 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   assert.equal(shown({ running: true, mode: 'vod', progress, actions: ['export'] }), false);
   assert.equal(shown({ running: false, stopped: true, actions: ['restart'] }), false);
   assert.equal(shown({ running: false, stopped: false, actions: ['restart'] }), false);
-  // The button is the stop action of its card, and not the headline.
+  // The button is the stop action of its channel, and not the headline.
   const refs = view({ running: true, mode: 'live', progress, actions: ['restart', 'stop'] });
-  assert.equal(refs.primaryBtn.hidden, true);
+  assert.deepEqual([refs.primaryBtn.hidden, refs.detailPrimaryBtn.hidden], [true, true]);
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   assert.match(html, /<button class="btn" data-action="stop" data-f="stopBtn" hidden>停止<\/button>/);
   // Both kinds of channel that are not running offer 啟動 and sit in the
@@ -2190,26 +2195,24 @@ test('the content keys box follows the add_keys action', () => {
   assert.equal(view({ running: true, mode: 'live', actions: ['restart'] }).keysBox.hidden, true);
 });
 
-test('a live card leads with its rate; an ingest without a total keeps the cumulative count', () => {
+test('a live row holds its rate, bandwidth and stored bytes; an ingest without a total keeps the cumulative count in the detail', () => {
   const p = { segments_stored: 48213, bytes_stored: 2048, segments_per_sec: 2, bytes_per_sec: 0 };
 
   const live = view({ running: true, mode: 'live', progress: p });
-  assert.equal(live.liveStats.hidden, false);
-  assert.equal(live.progPrimary.hidden, true);
+  assert.deepEqual([live.cellHead.hidden, live.cellRate.hidden, live.cellBw.hidden], [true, false, false]);
   assert.equal(`${live.statRate.text} ${live.statRateU.text}`, '2.0 段/秒');
   assert.equal(live.statBw.text, '—', 'an idle rate is a dash');
-  assert.equal(live.statSegs.text, '48,213');
   assert.equal(`${live.statBytes.text} ${live.statBytesU.text}`, '2.0 KiB');
+  assert.equal(live.factSegs.text, '已處理 48,213 段', 'the count is in the detail');
   assert.equal(live.metaRate.text, '', 'the rate is not repeated below');
 
   const ingest = view({ running: true, mode: 'static_ingesting', progress: p });
-  assert.equal(ingest.liveStats.hidden, true);
-  assert.equal(ingest.progPrimary.hidden, false);
+  assert.deepEqual([ingest.cellHead.hidden, ingest.cellRate.hidden, ingest.cellBw.hidden], [false, true, true]);
   assert.equal(ingest.progMain.text, '已處理 48,213');
+  assert.equal(ingest.factSegs.text, '', 'only a live channel counts segments in its facts');
 
   const stopped = view({ running: false, mode: 'live' });
-  assert.equal(stopped.liveStats.hidden, true);
-  assert.equal(stopped.progPrimary.hidden, false);
+  assert.deepEqual([stopped.cellHead.hidden, stopped.cellRate.hidden, stopped.statRate.text], [true, false, '—']);
 });
 
 test('every failure code the Go side defines reads as text, not as the raw code', () => {
@@ -3808,7 +3811,7 @@ test('a card says its ingest is held for low disk space and since when, and keep
   assert.match(when, /^\d\d-\d\d \d\d:\d\d$/);
   const held = view(diskStatus({ ingest_hold: hold() }));
   assert.deepEqual(held.ingestHold, { hidden: false, text: `擷取暫停：磁碟空間不足（自 ${when} 起）` });
-  assert.deepEqual([held.modeBadge.text, held.liveDot.hidden], ['直播', false], 'the mode is still shown');
+  assert.equal(held.modeBadge.text, '直播', 'the mode is still shown');
   const ingesting = view(diskStatus({ mode: 'static_ingesting', ingest_hold: hold() }));
   assert.deepEqual([ingesting.modeBadge.text, ingesting.ingestHold.hidden], ['下載中', false]);
 
@@ -3850,7 +3853,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
         getDisk: signal => { seen.disk = signal; return diskCall(); },
       },
       './card-view.mjs': cardViewModule,
-      './cards.js': { fillError: noop, patchText: noop, renderCards: (...a) => drawn.push(a) },
+      './cards.js': { fillError: noop, initColumns: noop, patchText: noop, renderCards: (...a) => drawn.push(a) },
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop },
       './exports.js': { configure: noop, initExports: noop, renderExports: noop },
@@ -3880,6 +3883,500 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   assert.deepEqual(plain(shown), [['無法取得頻道狀態，將持續重試…', 'err', { sticky: true, detail: 'disk on fire' }]]);
   opts.onRecover();
   assert.deepEqual(cleared, ['無法取得頻道狀態，將持續重試…']);
+});
+
+// ── The channel list as rows: what a row and its detail hold ────────────────
+
+// The text a figure cell shows: null when the cell is not shown.
+const cellText = (v, cell, num, unit) => (v[cell].hidden ? null : `${v[num].text}${v[unit].text ? ` ${v[unit].text}` : ''}`);
+// A row's figure cells, as the page shows them.
+const rowOf = (status, cfg = {}) => {
+  const v = cardView('c', cfg, status).refs;
+  return {
+    rate: cellText(v, 'cellRate', 'statRate', 'statRateU'),
+    bw: cellText(v, 'cellBw', 'statBw', 'statBwU'),
+    head: cellText(v, 'cellHead', 'progMain', 'progUnit'),
+    bar: !v.cellHead.hidden && !v.progBar.hidden,
+    stored: cellText(v, 'cellStored', 'statBytes', 'statBytesU'),
+    up: v.rowUp.text,
+    // The cells a phone leaves out, because they would only show a dash.
+    none: ['cellRate', 'cellBw', 'cellHead', 'cellStored'].filter(c => !v[c].hidden && v[c].attrs && v[c].attrs['data-none'] === '').map(c => c.slice(4).toLowerCase()),
+  };
+};
+
+test('a row holds, for each state, the figures that state has, and a dash for what the gateway did not send', () => {
+  const ago = (3 * 3600 + 21 * 60 + 5) * 1000;
+  const p = { segments_stored: 1200, bytes_stored: 5 * 1024 ** 3, segments_per_sec: 2, bytes_per_sec: 1048576, started_at: new Date(Date.now() - ago).toISOString() };
+  const err = { stage: 'manifest', message: 'm' };
+  const up = '3 小時 21 分';
+  const cases = [
+    ['live', { running: true, mode: 'live', progress: p },
+      { rate: '2.0 段/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up, none: [] }],
+    ['live with a source error', { running: true, mode: 'live', progress: { ...p, source_error: err } },
+      { rate: '2.0 段/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up, none: [] }],
+    ['live and idle', { running: true, mode: 'live', progress: { ...p, segments_per_sec: 0, bytes_per_sec: 0 } },
+      { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up, none: ['rate', 'bw'] }],
+    ['live, no progress sent', { running: true, mode: 'live' },
+      { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '—', none: ['rate', 'bw', 'stored'] }],
+    ['live, no start time sent', { running: true, mode: 'live', progress: { ...p, started_at: '' } },
+      { rate: '2.0 段/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up: '—', none: [] }],
+    ['downloading with a known total', { running: true, mode: 'static_ingesting', progress: { ...p, total_segments: 4000, total_known: true } },
+      { rate: null, bw: null, head: '1,200 / 4,000 段（30%）', bar: true, stored: '5.0 GiB', up, none: [] }],
+    ['downloading, total only a floor', { running: true, mode: 'static_ingesting', progress: { ...p, total_segments: 4000, total_known: true, total_capped: true } },
+      { rate: null, bw: null, head: '1,200 / ≥4,000 段（來源數量過大，總數為下限）', bar: false, stored: '5.0 GiB', up, none: [] }],
+    ['downloading with no known total', { running: true, mode: 'static_ingesting', progress: { ...p, bytes_stored: 2048 } },
+      { rate: null, bw: null, head: '已處理 1,200 段 · 2.0 KiB', bar: false, stored: '2.0 KiB', up, none: [] }],
+    ['transitioning', { running: true, mode: 'transitioning', progress: p },
+      { rate: null, bw: null, head: '正在轉成 VOD…', bar: true, stored: '5.0 GiB', up, none: [] }],
+    ['vod', { running: true, mode: 'vod', progress: { ...p, total_segments: 1200, total_known: true } },
+      { rate: null, bw: null, head: '完成 · 1,200 段', bar: false, stored: '5.0 GiB', up, none: [] }],
+    ['vod with fewer segments than its total', { running: true, mode: 'vod', progress: { ...p, total_segments: 1500, total_known: true } },
+      { rate: null, bw: null, head: '完成 · 1,200 / 1,500 段', bar: false, stored: '5.0 GiB', up, none: [] }],
+    ['vod, no progress sent', { running: true, mode: 'vod' },
+      { rate: null, bw: null, head: '—', bar: false, stored: '—', up: '—', none: ['head', 'stored'] }],
+    ['VOD failed', { running: true, mode: 'vod_failed', progress: p },
+      { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up, none: ['rate', 'bw'] }],
+    ['stopped', { running: false, stopped: true, mode: 'live', progress: p },
+      { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] }],
+    ['failed to start', { running: false, stopped: false },
+      { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] }],
+  ];
+  for (const [name, status, want] of cases) assert.deepEqual(rowOf(status), want, name);
+  // The whole headline is the cell's tooltip, for the one that is cut.
+  const capped = view({ running: true, mode: 'static_ingesting', progress: { ...p, total_segments: 4000, total_known: true, total_capped: true } });
+  assert.equal(capped.cellHead.attrs.title, '1,200 / ≥4,000 段（來源數量過大，總數為下限）');
+});
+
+test('a row shows the title, and the id only beside a title; a channel without one is its id', () => {
+  const v = cfg => cardView('abc', cfg, { running: true, mode: 'live' }).refs;
+  assert.deepEqual([v({ title: 'News' }).title.text, v({ title: 'News' }).id.text, v({ title: 'News' }).id.hidden], ['News', 'abc', false]);
+  assert.deepEqual([v({}).title.text, v({}).id.hidden], ['abc', true]);
+  assert.deepEqual([v({ title: '' }).title.text, v({ title: '' }).id.hidden], ['abc', true]);
+});
+
+test('a row counts the sentences of its detail warnings, for 正常 and 未執行 rows only', () => {
+  const warn = (text = 'w') => ({ kind: 'malformed', message: text });
+  const over = { mode: 'limited', over_limit: true };
+  const hold = { reason: 'low_disk_space', since: '2026-12-08T10:15:00Z' };
+  const seg = { stage: 'fetch', message: 'm' };
+  const live = (extra, progress = {}) => ({ running: true, mode: 'live', progress, ...extra });
+  const cases = [
+    ['none', live({}), 0],
+    ['a segment error', live({}, { last_segment_error: seg }), 1],
+    ['VOD warnings are one sentence however many there are', { running: true, mode: 'vod', vod_warnings: ['a', 'b', 'c'] }, 1],
+    ['each decrypt warning is a sentence', live({ decrypt_warnings: [warn(), warn(), warn()] }), 3],
+    ['a held ingest', live({ ingest_hold: hold }), 1],
+    ['history over its limit', live({ history: over }), 1],
+    ['a limited history under its limit', live({ history: { mode: 'limited', over_limit: false } }), 0],
+    ['all of them', live({ vod_warnings: ['a', 'b'], decrypt_warnings: [warn(), warn()], ingest_hold: hold, history: over }, { last_segment_error: seg }), 6],
+    ['a stopped channel shows no warning it cannot have', { running: false, stopped: true, vod_warnings: ['a'], decrypt_warnings: [warn()] }, 0],
+    ['an error is not a warning', live({}, { source_error: { stage: 'manifest', message: 'm' } }), 0],
+  ];
+  for (const [name, status, n] of cases) {
+    const refs = view(status);
+    const w = refs.warnCount;
+    // A source error puts the channel in 需要處理, where the sentence stands in.
+    const attention = !!status.progress?.source_error;
+    assert.deepEqual([w.hidden, w.text], [n === 0 || attention, `${n} 則警告`], name);
+    // The row says no more than the detail's notes hold.
+    const shown = k => !!refs[k] && !refs[k].hidden;
+    const notes = ['segError', 'vodWarning', 'decryptWarning'].reduce((sum, k) => sum + (shown(k) ? refs[k].entries.length : 0), 0)
+      + (shown('ingestHold') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
+    assert.equal(notes, n, `${name}: the notes of the detail`);
+  }
+  // A channel in 需要處理 says its sentence instead, though its detail has the warnings.
+  const degraded = view(live({ decrypt_warnings: [warn()] }, { source_error: { stage: 'manifest', message: 'm' } }));
+  assert.deepEqual([degraded.warnCount.hidden, degraded.warnCount.text], [true, '1 則警告']);
+  assert.equal(view({ running: true, mode: 'vod_failed', vod_warnings: ['a'] }).warnCount.hidden, true);
+  // A 未執行 row shows its count.
+  assert.equal(view({ running: false, ingest_hold: hold }).warnCount.hidden, false);
+});
+
+test('a row in 需要處理 says one sentence: the source error, else the VOD warning, else the headline', () => {
+  const srcErr = { stage: 'manifest', message: '<server words>' };
+  const note = status => { const r = view(status).rowNote; return [r.hidden, r.text]; };
+  const manifest = '來源異常：無法讀取來源的 MPD，gateway 會持續重試。';
+  assert.deepEqual(note({ running: true, mode: 'live', progress: { source_error: srcErr } }), [false, manifest], 'the sentence, not the server words');
+  assert.deepEqual(note({ running: true, mode: 'live', progress: { source_error: { stage: 'playlist', message: 'm' } } }),
+    [false, '來源異常：無法讀取來源的播放清單，gateway 會持續重試。']);
+  // The source error wins over the VOD warning.
+  assert.deepEqual(note({ running: true, mode: 'vod_failed', vod_warnings: ['a', 'b'], progress: { source_error: srcErr } }), [false, manifest]);
+  // A failed build: the first sentence of the VOD warning note.
+  assert.deepEqual(note({ running: true, mode: 'vod_failed', vod_warnings: ['a', 'b'] }), [false, '轉成 VOD 失敗，過程中有 2 個問題。']);
+  // Without warnings: the headline of the state, with or without progress.
+  assert.deepEqual(note({ running: true, mode: 'vod_failed', progress: { segments_stored: 5 } }), [false, '轉成 VOD 失敗，可以重試']);
+  assert.deepEqual(note({ running: true, mode: 'vod_failed' }), [false, '轉成 VOD 失敗，可以重試']);
+  // Only a channel that needs someone has one.
+  assert.deepEqual(note({ running: true, mode: 'live' }), [true, '']);
+  assert.deepEqual(note({ running: true, mode: 'vod', vod_warnings: ['a'] }), [true, '']);
+  assert.deepEqual(note({ running: false, stopped: true }), [true, '']);
+});
+
+test('the detail has the history line only when it says more than the default, and Export only when it holds bytes', () => {
+  const hist = (extra = {}) => ({ mode: 'limited', max_age_seconds: 3600, ...extra });
+  const refsOf = (cfg, status) => cardView('c', cfg, status).refs;
+  const shown = (cfg, history) => !refsOf(cfg, { running: true, mode: 'live', history }).historyBox.hidden;
+  assert.equal(shown({}, { mode: 'all' }), false, 'the default says nothing');
+  assert.equal(shown({}, undefined), false);
+  assert.equal(shown({ history: '' }, { mode: 'window' }), false, 'a window nobody chose');
+  assert.equal(shown({ history: 'window' }, { mode: 'window' }), true, 'its own history');
+  assert.equal(shown({ history: 'limited' }, hist()), true);
+  assert.equal(shown({}, hist({ trimmed_files: 3, trimmed_bytes: 10 })), true, 'something was trimmed');
+  assert.equal(shown({}, hist({ trimmed_files: 0 })), false);
+  assert.equal(shown({}, hist({ over_limit: true })), true, 'over its limit');
+  assert.equal(refsOf({}, { running: true, mode: 'live', history: { mode: 'all' } }).historyLine.text, '全部保留', 'the text is still written');
+
+  const exportBox = disk => view(diskStatus({ disk })).diskExportBox;
+  assert.deepEqual(exportBox({ data_bytes: 5, export_bytes: 0 }), { hidden: true });
+  assert.deepEqual(exportBox({ data_bytes: 5, export_bytes: 1 }), { hidden: false });
+  assert.equal('diskExportBox' in view(diskStatus()), false, 'unmeasured: 計算中 and no figure');
+});
+
+test('the row carries the remedy and 播放, the detail everything else, in every state', () => {
+  const A = (...a) => a;
+  const cases = [
+    // status, row buttons, detail buttons
+    [{ running: true, mode: 'live', progress: {}, actions: A('restart', 'stop', 'transition_to_vod') }, ['play'], ['stop']],
+    [{ running: true, mode: 'live', progress: { source_error: { stage: 's', message: 'm' } }, actions: A('restart', 'stop') }, ['restart 重啟', 'play'], ['stop']],
+    [{ running: true, mode: 'vod_failed', progress: {}, actions: A('restart', 'transition_to_vod') }, ['vod 重試', 'play'], []],
+    [{ running: true, mode: 'vod', progress: {}, actions: A('restart', 'stop', 'export') }, ['play'], ['stop', 'export 匯出']],
+    [{ running: false, stopped: true, actions: A('restart') }, ['restart 啟動'], []],
+    [{ running: false, stopped: false, actions: A() }, [], []],
+  ];
+  for (const [status, row, detail] of cases) {
+    const v = view(status);
+    const name = `${status.mode}${status.running ? '' : ' stopped'}`;
+    const label = b => `${b.attrs['data-action']} ${b.text}`;
+    assert.deepEqual([!v.primaryBtn.hidden && label(v.primaryBtn), !v.playLink.hidden && 'play'].filter(Boolean), row, `${name}: row`);
+    assert.deepEqual([!v.stopBtn.hidden && 'stop', !v.detailPrimaryBtn.hidden && label(v.detailPrimaryBtn)].filter(Boolean), detail, `${name}: detail`);
+  }
+});
+
+test('channels sort by a column inside each group: each column both ways, back to the default, and a dash last', () => {
+  const { sortGroups, nextSort, ariaSort, DEFAULT_SORT, groupChannels } = cardViewModule;
+  const live = (title, rate, bw, stored) => ({ config: { title }, status: { running: true, mode: 'live', progress: { segments_per_sec: rate, bytes_per_sec: bw, bytes_stored: stored } } });
+  const off = title => ({ config: { title }, status: { running: false, stopped: true } });
+  const data = {
+    a: live('Charlie', 1, 300, 10),
+    b: live('Alpha', 3, 100, 30),
+    c: live('Bravo', 2, 200, 20),
+    d: { config: { title: 'Delta' }, status: { running: true, mode: 'vod', progress: { bytes_stored: 25 } } },
+    e: live('Idle', 0, 0, 5),
+    s2: off('Zulu'), s1: off('Yankee'),
+    // Running without a progress report yet: no figure, and no throw.
+    n: { config: { title: 'Nop' }, status: { running: true, mode: 'live' } },
+    // Not running, with the last progress it had: its cells are dashes, so it has no value.
+    s3: { config: { title: 'Xray' }, status: { running: false, stopped: true, progress: { segments_per_sec: 9, bytes_per_sec: 9, bytes_stored: 99 } } },
+  };
+  const order = sort => plain(sortGroups(groupChannels(data), data, sort)).map(g => `${g.key}:${g.ids.join(',')}`);
+  const asc = key => ({ key, dir: 'asc' }), desc = key => ({ key, dir: 'desc' });
+  // By id, the default: the groups as given.
+  assert.deepEqual(order(DEFAULT_SORT), ['healthy:a,b,c,d,e,n', 'stopped:s1,s2,s3']);
+  // By the name shown: Alpha b, Bravo c, Charlie a, Delta d, Idle e; and Yankee s1, Zulu s2.
+  assert.deepEqual(order(asc('name')), ['healthy:b,c,a,d,e,n', 'stopped:s3,s1,s2']);
+  assert.deepEqual(order(desc('name')), ['healthy:n,e,d,a,c,b', 'stopped:s2,s1,s3']);
+  // A figure: only a channel whose cell shows one has a value; the rest, and a
+  // dash, come after the figures whichever way the column goes, in id order.
+  assert.deepEqual(order(asc('rate')), ['healthy:a,c,b,d,e,n', 'stopped:s1,s2,s3']);
+  assert.deepEqual(order(desc('rate')), ['healthy:b,c,a,d,e,n', 'stopped:s1,s2,s3']);
+  assert.deepEqual(order(asc('bw')), ['healthy:b,c,a,d,e,n', 'stopped:s1,s2,s3']);
+  assert.deepEqual(order(desc('bw')), ['healthy:a,c,b,d,e,n', 'stopped:s1,s2,s3']);
+  assert.deepEqual(order(asc('stored')), ['healthy:e,a,c,d,b,n', 'stopped:s1,s2,s3']);
+  assert.deepEqual(order(desc('stored')), ['healthy:b,d,c,a,e,n', 'stopped:s1,s2,s3']);
+  // The input is not changed.
+  const groups = groupChannels(data);
+  const before = JSON.stringify(groups);
+  sortGroups(groups, data, desc('stored'));
+  assert.equal(JSON.stringify(groups), before);
+
+  // The click cycle, and what the header says of each column.
+  let s = DEFAULT_SORT;
+  const seen = [];
+  for (let i = 0; i < 3; i++) { s = nextSort(s, 'rate'); seen.push(`${s.key}/${s.dir}`); }
+  assert.deepEqual(seen, ['rate/asc', 'rate/desc', '/']);
+  assert.deepEqual(plain(nextSort(asc('rate'), 'bw')), { key: 'bw', dir: 'asc' }, 'another column starts ascending');
+  assert.deepEqual(plain(nextSort(desc('rate'), 'bw')), { key: 'bw', dir: 'asc' });
+  assert.deepEqual(['rate', 'bw'].map(k => ariaSort(desc('rate'), k)), ['descending', 'none']);
+  assert.equal(ariaSort(asc('rate'), 'rate'), 'ascending');
+  assert.equal(ariaSort(DEFAULT_SORT, 'rate'), 'none');
+});
+
+test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
+  const { sortGroups, groupChannels } = cardViewModule;
+  const titles = ['新聞台', '兒童台', '音樂台', 'apple', 'Banana', '體育台'];
+  const data = Object.fromEntries(titles.map((t, i) => [`id${i}`, { config: { title: t }, status: { running: true, mode: 'live' } }]));
+  const sorted = plain(sortGroups(groupChannels(data), data, { key: 'name', dir: 'asc' }))[0].ids.map(id => data[id].config.title);
+  assert.deepEqual(sorted, [...titles].sort((a, b) => a.localeCompare(b, 'zh-Hant')));
+  assert.notDeepEqual(sorted, [...titles].sort((a, b) => a.localeCompare(b, 'en')), 'the order is zh-Hant, not the root collation');
+  assert.notDeepEqual(sorted, [...titles].sort(), 'and not code point order');
+  const same = { b: { config: { title: 'X' }, status: { running: true, mode: 'live' } }, a: { config: { title: 'X' }, status: { running: true, mode: 'live' } } };
+  for (const dir of ['asc', 'desc']) {
+    assert.deepEqual(plain(sortGroups(groupChannels(same), same, { key: 'name', dir }))[0].ids, ['a', 'b'], dir);
+  }
+});
+
+// ── The channel list as rows: opening, sorting and filtering on the page's own code ──
+
+// cards.js and main.js on one fake document, with the real templates of
+// index.html. A target for a click has a closest() that answers for the
+// selectors it is asked: a button or a link, or nothing.
+function rowsPage() {
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpls = cardTemplates(html);
+  const els = {};
+  const list = fakeEl();
+  // What main.js asks the list for: its channels, headings and placeholder.
+  const isEmpty = c => String(c.className).startsWith('empty');
+  list.querySelectorAll = sel => list.children.filter(c => (sel === '.ch-card' ? c.dataset.channelId !== undefined
+    : sel === '.ch-group' ? c.dataset.channelId === undefined && c.dataset.group : sel === '.empty' ? isEmpty(c) : false));
+  // Setting the text of a real element drops its children.
+  Object.defineProperty(list, 'textContent', { get: () => '', set: () => { list.children = []; } });
+  list.querySelector = sel => (sel === '.ch-card' ? list.children.find(c => c.dataset.channelId !== undefined) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
+  const node = id => (els[id] ||= Object.assign(fakeEl(), { querySelector: () => null, value: '' }));
+  const document = {
+    hidden: false, activeElement: null, addEventListener() {},
+    getElementById: id => (tpls[id] || (id === 'channelList' ? list : node(id))),
+    querySelector: () => node('any'), createElement: tag => Object.assign(fakeEl(tag), { querySelector: () => null }),
+  };
+  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  // The column header: four sort buttons.
+  const header = node('channelCols');
+  header.hidden = true;
+  const buttons = ['name', 'rate', 'bw', 'stored'].map(key => Object.assign(fakeEl('button'), {
+    dataset: { sort: key }, attrs: { 'aria-sort': 'none' },
+    querySelector: () => buttons.dirs[key],
+  }));
+  buttons.dirs = Object.fromEntries(buttons.map(b => [b.dataset.sort, fakeEl('span')]));
+  header.querySelectorAll = () => buttons;
+  const noop = () => {};
+  let opts = null;
+  harness('admin/js/main.js', {
+    document,
+    imports: {
+      './api.js': {}, './card-view.mjs': cardViewModule, './cards.js': cards,
+      './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
+      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
+      './menu.js': { initMenus: noop }, './dialog.js': { initDialog: noop }, './disk.js': { renderDisk: noop },
+      './toast.js': { clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+    },
+  });
+  const poll = channels => opts.render({ channels: plain(channels), exports: [], disk: null });
+  const root = id => list.children.find(c => c.dataset.channelId === id);
+  const ref = (id, name) => root(id).querySelectorAll().find(r => r.dataset.f === name);
+  const order = () => list.children.map(c => c.dataset.channelId ?? `[${c.dataset.group}]`);
+  const target = tag => ({ closest: sel => (sel.split(',').map(s => s.trim()).includes(tag) ? { tag } : null) });
+  const plainTarget = target('none');
+  const click = (id, name, t = plainTarget) => ref(id, name).dispatch('click', { target: t });
+  const isOpen = id => ({ expanded: ref(id, 'toggle').attrs['aria-expanded'], detailHidden: ref(id, 'detail').hidden, cls: root(id).classList.contains('open'), state: cards.isOpen(id) });
+  const chip = filter => node('filters').dispatch('click', { target: { closest: () => ({ dataset: { filter } }) } });
+  const search = text => { node('search').value = text; node('search').dispatch('input'); };
+  return { document, cards, list, node, header, buttons, poll, root, ref, order, click, isOpen, chip, search, target };
+}
+
+const liveCh = (title, rate, extra = {}) => ({ config: { title }, status: { running: true, mode: 'live', actions: ['restart', 'stop'], progress: { segments_per_sec: rate, bytes_per_sec: rate * 1000, bytes_stored: rate * 10 }, ...extra } });
+const rowsData = (rates = {}) => ({
+  a: liveCh('Alpha', rates.a ?? 1), b: liveCh('Bravo', rates.b ?? 3), c: liveCh('Charlie', rates.c ?? 2),
+  v: { config: { title: 'Vod' }, status: { running: true, mode: 'vod', actions: ['export'], progress: { bytes_stored: 5 } } },
+  z: { config: { title: 'Zed' }, status: { running: false, stopped: true, actions: ['restart'] } },
+});
+
+test('a row opens and closes on its toggle, which names its detail and says whether it is open', () => {
+  const page = rowsPage();
+  page.poll(rowsData());
+  const { ref } = page;
+  assert.deepEqual(page.isOpen('a'), { expanded: 'false', detailHidden: true, cls: false, state: false }, 'closed to start with');
+  assert.ok(ref('a', 'detail').id, 'the detail has an id');
+  assert.equal(ref('a', 'toggle').attrs['aria-controls'], ref('a', 'detail').id, 'and the toggle names it');
+  assert.notEqual(ref('a', 'detail').id, ref('b', 'detail').id, 'one id per channel');
+  page.click('a', 'toggle', page.target('button'));
+  assert.deepEqual(page.isOpen('a'), { expanded: 'true', detailHidden: false, cls: true, state: true });
+  assert.deepEqual(page.isOpen('b'), { expanded: 'false', detailHidden: true, cls: false, state: false }, 'the others stay as they are');
+  page.click('b', 'toggle', page.target('button'));
+  assert.equal(page.isOpen('a').state && page.isOpen('b').state, true, 'several can be open');
+  page.click('a', 'toggle', page.target('button'));
+  assert.deepEqual(page.isOpen('a'), { expanded: 'false', detailHidden: true, cls: false, state: false });
+});
+
+test('a click on the row toggles it, unless it lands on a button or a link', () => {
+  const page = rowsPage();
+  page.poll(rowsData());
+  page.click('a', 'row');
+  assert.equal(page.isOpen('a').state, true, 'a click on the row itself');
+  page.click('a', 'row');
+  assert.equal(page.isOpen('a').state, false);
+  for (const tag of ['button', 'a']) {
+    page.click('a', 'row', page.target(tag));
+    assert.equal(page.isOpen('a').state, false, `a click that lands on ${tag === 'a' ? 'a link' : 'a button'} does not toggle`);
+  }
+  // The toggle's own click is its own: the row's handler leaves it alone, so it toggles once.
+  page.ref('a', 'toggle').dispatch('click', { target: page.target('button') });
+  page.ref('a', 'row').dispatch('click', { target: page.target('button') });
+  assert.equal(page.isOpen('a').state, true);
+});
+
+test('an open row stays open through a poll, a filter, a re-sort and a move to another group, and is forgotten when its channel goes', () => {
+  const page = rowsPage();
+  page.poll(rowsData());
+  page.click('a', 'toggle', page.target('button'));
+  page.click('v', 'toggle', page.target('button'));
+  const open = id => page.isOpen(id);
+  const stays = (what, id = 'a') => assert.deepEqual(open(id), { expanded: 'true', detailHidden: false, cls: true, state: true }, what);
+
+  page.poll(rowsData({ a: 9 }));
+  stays('a poll with other figures');
+  const detail = page.ref('a', 'detail');
+  page.poll(rowsData({ a: 9 }));
+  assert.equal(page.ref('a', 'detail'), detail, 'the same element');
+
+  page.chip('stopped');
+  assert.equal(page.root('a').hidden, true, 'filtered out, row and detail together');
+  assert.equal(page.root('v').hidden, true);
+  stays('a filter that hides it');
+  page.chip('all');
+  assert.equal(page.root('a').hidden, false);
+  stays('shown again');
+  page.search('zzz');
+  assert.equal(page.root('a').hidden, true);
+  page.search('');
+  stays('a search that hid it');
+  stays('another open row', 'v');
+
+  page.header.dispatch('click', { target: { closest: () => page.buttons[1] } });
+  assert.deepEqual(page.order().slice(0, 5), ['[healthy]', 'c', 'b', 'a', 'v'], 'sorted by rate, ascending');
+  stays('a sort');
+
+  // It moves to another group: its source fails, so it needs someone.
+  const data = rowsData({ a: 9 });
+  data.a.status.progress.source_error = { stage: 'manifest', message: 'm' };
+  page.poll(data);
+  assert.equal(page.root('a').dataset.group, 'attention');
+  assert.equal(page.order()[0], '[attention]');
+  assert.equal(page.order()[1], 'a');
+  stays('a move to another group');
+
+  // Its channel goes, and comes back: closed.
+  const gone = rowsData();
+  delete gone.a;
+  page.poll(gone);
+  assert.equal(page.root('a'), undefined);
+  assert.equal(page.cards.isOpen('a'), false, 'forgotten');
+  page.poll(rowsData());
+  assert.deepEqual(open('a'), { expanded: 'false', detailHidden: true, cls: false, state: false }, 'a channel that returns is closed');
+  stays('a channel that stayed', 'v');
+  // And with no channel at all, nothing is remembered.
+  page.poll({});
+  page.poll(rowsData());
+  assert.equal(page.cards.isOpen('v'), false);
+});
+
+test('closing a row while the focus is in its detail moves the focus to its toggle; opening moves none', () => {
+  const page = rowsPage();
+  page.poll(rowsData());
+  const toggle = page.ref('a', 'toggle'), detail = page.ref('a', 'detail');
+  const inside = fakeEl('button'), outside = fakeEl('button');
+  detail.contains = el => el === inside;
+  const moved = [];
+  toggle.focus = () => { moved.push('toggle'); page.document.activeElement = toggle; };
+  page.document.activeElement = outside;
+  page.click('a', 'toggle', page.target('button'));
+  assert.deepEqual(moved, [], 'opening moves no focus');
+  assert.equal(page.document.activeElement, outside);
+  page.document.activeElement = inside;
+  page.click('a', 'toggle', page.target('button'));
+  assert.deepEqual(moved, ['toggle'], 'closing with the focus inside');
+  assert.equal(page.document.activeElement, toggle);
+  // Closing with the focus elsewhere leaves it there.
+  page.click('a', 'toggle', page.target('button'));
+  page.document.activeElement = outside;
+  page.click('a', 'toggle', page.target('button'));
+  assert.deepEqual(moved, ['toggle']);
+  assert.equal(page.document.activeElement, outside);
+});
+
+test('a click on a column header reorders the rows inside each group, and a poll does not until something is clicked or a channel joins or leaves', () => {
+  const page = rowsPage();
+  page.poll(rowsData());
+  const { buttons } = page;
+  const press = i => page.header.dispatch('click', { target: { closest: sel => (sel.includes('data-sort') ? buttons[i] : null) } });
+  const heads = () => page.order();
+  assert.deepEqual(heads(), ['[healthy]', 'a', 'b', 'c', 'v', '[stopped]', 'z'], 'by id to start with');
+  assert.deepEqual(buttons.map(b => b.attrs['aria-sort']), ['none', 'none', 'none', 'none']);
+
+  press(1);
+  assert.deepEqual(heads(), ['[healthy]', 'a', 'c', 'b', 'v', '[stopped]', 'z'], 'rate, ascending: a figure first, then the rest');
+  assert.deepEqual(buttons.map(b => b.attrs['aria-sort']), ['none', 'ascending', 'none', 'none']);
+  assert.equal(buttons.dirs.rate.textContent, ' ↑');
+  press(1);
+  assert.deepEqual(heads(), ['[healthy]', 'b', 'c', 'a', 'v', '[stopped]', 'z'], 'descending');
+  assert.equal(buttons[1].attrs['aria-sort'], 'descending');
+  assert.equal(buttons.dirs.rate.textContent, ' ↓');
+
+  // The rates change: the rows do not jump.
+  page.poll(rowsData({ a: 50, b: 1, c: 2 }));
+  assert.deepEqual(heads(), ['[healthy]', 'b', 'c', 'a', 'v', '[stopped]', 'z'], 'a poll leaves the order');
+  // A click works it out again, from the figures now.
+  press(0);
+  assert.deepEqual(heads(), ['[healthy]', 'a', 'b', 'c', 'v', '[stopped]', 'z'], 'by name');
+  press(1);
+  assert.deepEqual(heads(), ['[healthy]', 'b', 'c', 'a', 'v', '[stopped]', 'z'], 'by rate again, from the figures now (before: a, c, b)');
+  assert.deepEqual(buttons.map(b => b.attrs['aria-sort']), ['none', 'ascending', 'none', 'none']);
+
+  // A channel joins: the order is worked out again.
+  const more = rowsData({ a: 50, b: 1, c: 2 });
+  more.d = liveCh('Delta', 0.5);
+  page.poll(more);
+  assert.deepEqual(heads(), ['[healthy]', 'd', 'b', 'c', 'a', 'v', '[stopped]', 'z']);
+  // A channel changes group: likewise.
+  more.b.status.progress.source_error = { stage: 'manifest', message: 'm' };
+  page.poll(more);
+  assert.deepEqual(heads(), ['[attention]', 'b', '[healthy]', 'd', 'c', 'a', 'v', '[stopped]', 'z']);
+
+  // The third click is the default order again, worked out from the ids, not
+  // from the order the rows are in.
+  const rates = { a: 50, b: 1, c: 99 };
+  const again = rowsData(rates);
+  again.d = liveCh('Delta', 0.5);
+  again.b.status.progress.source_error = { stage: 'manifest', message: 'm' };
+  page.poll(again);
+  press(1);
+  assert.deepEqual(heads(), ['[attention]', 'b', '[healthy]', 'c', 'a', 'd', 'v', '[stopped]', 'z'], 'descending, with c ahead now');
+  press(1);
+  assert.deepEqual(buttons.map(b => b.attrs['aria-sort']), ['none', 'none', 'none', 'none']);
+  assert.deepEqual(heads(), ['[attention]', 'b', '[healthy]', 'a', 'c', 'd', 'v', '[stopped]', 'z']);
+  assert.equal(buttons.dirs.rate.textContent, '');
+});
+
+test('the column header shows while there are rows, and hides when the list is empty or the filter leaves none', () => {
+  const page = rowsPage();
+  assert.equal(page.header.hidden, true, 'hidden to start with, as index.html has it');
+  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /id="channelCols" hidden>/);
+  page.poll(rowsData());
+  assert.equal(page.header.hidden, false);
+  page.search('zzz');
+  assert.equal(page.header.hidden, true, 'nothing matches');
+  page.search('');
+  assert.equal(page.header.hidden, false);
+  page.poll({});
+  assert.equal(page.header.hidden, true, 'no channels');
+  page.poll(rowsData());
+  assert.equal(page.header.hidden, false);
+});
+
+test('the page gives the row its words: a toggle, a column header of buttons, and a note that closes with the row', () => {
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpl = templateHTML(html, 'channelCardTpl');
+  assert.match(tpl, /<button type="button" class="r-toggle" data-f="toggle" aria-expanded="false">/);
+  assert.match(tpl, /<div class="ch-detail" data-f="detail" hidden>/, 'a closed detail is hidden');
+  // Each figure cell names itself for a screen reader, the header having the visible names.
+  for (const name of ['擷取速率', '頻寬', '已存', '已執行']) assert.match(tpl, new RegExp(`<span class="vh">${name} </span>`), name);
+  const cols = html.match(/<div class="ch-cols"[\s\S]*?<\/div>/)[0];
+  assert.deepEqual([...cols.matchAll(/data-sort="(\w+)" aria-sort="none">([^<]+)</g)].map(m => [m[1], m[2]]),
+    [['name', '頻道'], ['rate', '擷取速率'], ['bw', '頻寬'], ['stored', '已存']]);
+  // The stylesheet: the sentence goes while the row is open, the chevron turns, and the turn is not forced on those who ask for less motion.
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
+  assert.match(css, /\.ch-card\.open \.r-note \{ display: none; \}/);
+  assert.match(css, /\.ch-card\.open \.r-chev \{ transform: rotate\(180deg\); \}/);
+  assert.match(css.slice(css.indexOf('prefers-reduced-motion')), /\.r-chev \{ transition: none; \}/);
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a
