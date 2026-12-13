@@ -361,7 +361,7 @@ func (c *Counters) trimLocked(now time.Time) {
 }
 
 // sanitizeMessage flattens an error string into something safe to put in a JSON
-// field and render in a card: single line, bounded length.
+// field and render in the admin UI: single line, bounded length.
 func sanitizeMessage(msg string) string {
 	msg = strings.Join(strings.Fields(msg), " ")
 	runes := []rune(msg)

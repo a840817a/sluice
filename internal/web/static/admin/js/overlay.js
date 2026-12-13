@@ -59,7 +59,7 @@ export function closeOverlay(el) {
   const [{ back }] = open.splice(i, 1);
   el.classList.remove('open');
   refreshInert();
-  // The element may be gone: a deleted channel's card leaves the page.
+  // The element may be gone: a deleted channel's item leaves the page.
   if (wasTop && back && back.isConnected && typeof back.focus === 'function') back.focus();
 }
 

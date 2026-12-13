@@ -1,5 +1,5 @@
 // What the dashboard decides: when to poll and what a failure means, which
-// cards a filter shows, and what the page summary says. Nothing here touches
+// items a filter shows, and what the page summary says. Nothing here touches
 // the DOM, except markFilter; main.js supplies the fetch and applies what these
 // return.
 
@@ -153,7 +153,7 @@ export function createPoller({ fetch, render, onOutage, onRecover, onHealth, isH
   };
 }
 
-/** A chip's name → the card mode it shows. 'all' and 'degraded' are not modes. */
+/** A chip's name → the item mode it shows. 'all' and 'degraded' are not modes. */
 const FILTER_MODE = {
   live: 'live',
   ingesting: 'static_ingesting',
@@ -162,7 +162,7 @@ const FILTER_MODE = {
 };
 
 /**
- * Whether a card passes the active chip and the search box. `card` is what
+ * Whether an item passes the active chip and the search box. `item` is what
  * items.js wrote on it as data attributes; `query` is already trimmed and
  * lower-cased.
  */

@@ -44,13 +44,13 @@ func TestAdminServesItemViewModule(t *testing.T) {
 	asset := httptest.NewRecorder()
 	AdminHandler().ServeHTTP(asset, httptest.NewRequest(http.MethodGet, assetPath, nil))
 	if asset.Code != http.StatusOK {
-		t.Fatalf("card view module status = %d", asset.Code)
+		t.Fatalf("item view module status = %d", asset.Code)
 	}
 	mediaType, _, err := mime.ParseMediaType(asset.Header().Get("Content-Type"))
 	if err != nil || (mediaType != "text/javascript" && mediaType != "application/javascript") {
-		t.Fatalf("card view module cannot be imported: Content-Type = %q", asset.Header().Get("Content-Type"))
+		t.Fatalf("item view module cannot be imported: Content-Type = %q", asset.Header().Get("Content-Type"))
 	}
 	if !strings.Contains(asset.Body.String(), "export function itemView") {
-		t.Fatal("embedded asset does not contain the card view module")
+		t.Fatal("embedded asset does not contain the item view module")
 	}
 }

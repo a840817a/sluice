@@ -276,7 +276,7 @@ export function applyRefs(refs, viewRefs, what) {
   });
 }
 
-/** Writes a itemView into a channel: its refs, then the channel element's own keys. */
+/** Writes an itemView into a channel: its refs, then the channel element's own keys. */
 function applyView(item, view) {
   applyRefs(item.refs, view.refs, 'item');
 

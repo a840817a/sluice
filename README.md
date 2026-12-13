@@ -602,7 +602,7 @@ While a channel's ingest is held, its status (in both `GET /admin/api/channels` 
 
 `free_bytes` is the last reading of the free space.
 
-The admin page shows both: each card has a 「磁碟用量」 line with 「頻道資料」 and 「Export」
+The admin page shows both: each channel's detail has a 「磁碟用量」 line with 「頻道資料」 and 「Export」
 (「計算中」 until the first walk ends), the page head shows 「磁碟已用」 and 「磁碟剩餘」
 (「未知」 when the call fails or the host cannot say), and 「已刪除頻道留下的資料」 lists the
 leftovers. It offers no way to delete them.
@@ -610,7 +610,7 @@ leftovers. It offers no way to delete them.
 Below `store.low_space.warn` the page also shows a notice under its head: 「磁碟空間偏低」
 with the free space and the level, and during a hold 「磁碟空間不足」, in the error tone,
 saying ingest is held for every channel, that stored content still plays, that nothing
-is deleted, and at what free space ingest resumes. Each held channel's card carries
+is deleted, and at what free space ingest resumes. Each held channel's detail carries
 「擷取暫停：磁碟空間不足」 with the time the hold began, keeps its mode badge, and is not
 counted under 「異常」 or listed under 「需要處理」. The notice is hidden when the disk
 call fails.
@@ -664,7 +664,7 @@ Limits to know about:
 
 ## Export
 
-An Export packages a VOD channel's chosen Representations (one video, any number of audio) into one regular MP4. Samples are copied, never re-encoded, and the muxer is pure Go, so the image still needs no ffmpeg (ADR-0011). Start one with the 「匯出」 button on a running VOD channel's card, or with `POST /admin/api/channels/{id}/exports`:
+An Export packages a VOD channel's chosen Representations (one video, any number of audio) into one regular MP4. Samples are copied, never re-encoded, and the muxer is pure Go, so the image still needs no ffmpeg (ADR-0011). Start one with the 「匯出」 button on a running VOD channel's detail, or with `POST /admin/api/channels/{id}/exports`:
 
 ```bash
 curl -u admin:changeme -X POST http://localhost:8080/admin/api/channels/my-channel/exports \

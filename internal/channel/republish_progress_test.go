@@ -13,8 +13,8 @@ import (
 // A republish after withheld segments are fetched stores more segments than
 // the VOD held when it was entered. When the source gave no total, enterVOD
 // took the stored count as the total, so the republish has to carry the total
-// with it: a card must never read N of M segments with N above M. A total the
-// source declared is left alone.
+// with it: the admin page must never read N of M segments with N above M.
+// A total the source declared is left alone.
 func TestRepublishVODKeepsTotalAtOrAboveStored(t *testing.T) {
 	tests := []struct {
 		name          string

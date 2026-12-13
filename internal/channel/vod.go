@@ -372,7 +372,7 @@ func (m *Manager) restoreVOD(rt *channelRuntime) ChannelMode {
 	rt.vod.recordWarnings(transitionWarnings, nil)
 	// A restored VOD channel is complete by definition: nothing further will
 	// be ingested, and what is on disk is the whole asset. Saying so lets the
-	// card render "finished" rather than an empty progress bar.
+	// admin page render "finished" rather than an empty progress bar.
 	rt.enterVOD(rt.liveIndex, false)
 
 	if rt.watcher != nil {

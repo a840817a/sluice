@@ -69,12 +69,12 @@ to the namespace given for its path and throws when one is missing. Do not fake 
 module as `globalThis` or replace a function inside one; give a fake document
 or a fake import instead. `itemView`, `exportRowView` and `trackRowView`
 return plain refs, so the test `'every ref a view writes exists in its
-template: card, export row and track row'` ties the refs a view writes to
-`index.html`, and `'renderItems draws a card on the real templates, Exports rows
+template: item, export row and track row'` ties the refs a view writes to
+`index.html`, and `'renderItems draws an item on the real templates, Exports rows
 included'` clones the channel, track row and export row templates from it, so a
 ref the applier reads or writes that a template lacks fails there.
-A channel is a row and a detail in one element (`.ch-item`, still named for the
-old cards). What a row holds in each state, the warning count, the sentence of
+A channel is an item: a row and a detail in one element (`.ch-item`).
+What a row holds in each state, the warning count, the sentence of
 a 需要處理 row, the history and Export rules and the sort order are pure
 functions of the view, tested in tables (`'a row holds, for each state...'` and
 those after it). Opening, filtering, sorting and the column header run through

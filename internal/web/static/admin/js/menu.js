@@ -1,9 +1,9 @@
-// The "more" menu on each channel card.
+// The "more" menu on each channel's detail.
 //
 // A menu button ([data-menu-toggle]) opens the [data-menu] beside it. The
-// items are ordinary [data-action] buttons, so main.js's card handler runs them
+// items are ordinary [data-action] buttons, so main.js's item handler runs them
 // exactly as it ran the buttons they replaced; this file only opens, closes and
-// moves focus. All listeners are delegated from the document, because cards are
+// moves focus. All listeners are delegated from the document, because items are
 // added and removed on any poll tick.
 //
 // Keyboard: Enter, Space or ArrowDown on the button opens the menu on its first

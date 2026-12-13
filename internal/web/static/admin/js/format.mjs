@@ -83,7 +83,7 @@ export function since(iso) {
   return duration((Date.now() - t) / 1000);
 }
 
-// The words on a card's state tag. Where a filter pill names the same state,
+// The words on a row's state tag. Where a filter pill names the same state,
 // the tag uses the pill's word, except 異常: the pill carries the name of its
 // group (需要處理), while the tag says what is wrong with this one channel.
 const MODE_LABEL = {
@@ -191,7 +191,7 @@ const FAILURE_TEXT = {
 };
 
 /**
- * A card note's entry: the sentence the operator reads, and the server's own
+ * An item note's entry: the sentence the operator reads, and the server's own
  * words on smaller lines below it. Falsy details are dropped, so a note with
  * no server text has no second line.
  */
@@ -250,7 +250,7 @@ export function exportPercent(job) {
   return pct(p.done_bytes, p.total_bytes);
 }
 
-/** The one-line status of a job, as the card shows it. */
+/** The one-line status of a job, as the item shows it. */
 export function exportLine(job) {
   if (!job) return '';
   const label = exportStateLabel(job.state);

@@ -256,14 +256,14 @@ function overlayPage() {
       active = el; log.push(name);
     },
   });
-  // A control on the page behind the overlays, such as a card's button.
+  // A control on the page behind the overlays, such as an item's button.
   const onPage = name => focusable(Object.assign(fakeEl('button'), { closest: () => null }), name, shell);
   const overlay = (id, { safe = false, field = false } = {}) => {
     const el = Object.assign(fakeEl(), { id, inert: false, closest: () => null });
     el.safe = safe ? focusable(fakeEl('button'), `${id}.safe`, el) : null;
     el.field = field ? focusable(fakeEl('input'), `${id}.field`, el) : null;
     el.querySelector = sel => (sel === '[data-autofocus]' ? el.safe : sel.startsWith('input') ? el.field : null);
-    // What the click on the card inside the overlay targets.
+    // What the click on the item inside the overlay targets.
     el.drawer = Object.assign(fakeEl(), { closest: () => null });
     overlays[id] = el;
     return el;
@@ -603,7 +603,7 @@ test('closing the top overlay hands focus back to what had it, after the page is
   assert.equal(page.document.activeElement, trigger, 'an inert page takes no focus, so inert must be cleared first');
   assert.deepEqual(page.log.filter(l => l.endsWith('blocked')), []);
 
-  // A trigger that left the page (its card was deleted) is not focused.
+  // A trigger that left the page (its item was deleted) is not focused.
   const gone = page.onPage('gone');
   page.document.activeElement = gone;
   del.open(); gone.isConnected = false;
@@ -777,7 +777,7 @@ test('the stylesheet has one rule each for a message box, the focus ring and a l
   // A disabled button does not light up under the pointer.
   assert.deepEqual(rules.filter(([, body]) => /filter:\s*brightness/.test(body)).map(([sel]) => sel), ['.btn:hover:not(:disabled)']);
 
-  // What stands in for the cards is .empty, alone or as .empty.state, and
+  // What stands in for the items is .empty, alone or as .empty.state, and
   // every class a script or the page gives one has its rule, written once.
   const sources = ['index.html', 'js/items.js', 'js/main.js'].map(f => fs.readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
   const placeholders = [...sources.matchAll(/(?:class="|className = ')(empty[^"']*)["']/g)].map(m => m[1]).sort();
@@ -788,7 +788,7 @@ test('the stylesheet has one rule each for a message box, the focus ring and a l
   assert.equal(rules.filter(([s]) => /empty-state/.test(s)).length, 0);
 });
 
-test('a card shows when it passes the chip and the search', () => {
+test('an item shows when it passes the chip and the search', () => {
   const { matchesFilter } = dashboard;
   const item = { mode: 'static_ingesting', degraded: false, search: 'sports 體育台' };
   assert.equal(matchesFilter(item, 'all', ''), true);
@@ -1030,7 +1030,7 @@ test('create form sends content keys as a list, only for dash decrypt', () => {
   assert.equal('content_keys' in submit('hls', 'decrypt', 'k1:v1'), false);
 });
 
-test('add-keys form posts the lines and shows the server error on the card', async () => {
+test('add-keys form posts the lines and shows the server error on the detail', async () => {
   const h = formsDom();
   const box = { textContent: '', hidden: true };
   const area = { value: 'k1:v1\nk2:v2' };
@@ -1063,10 +1063,10 @@ test('add-keys form posts the lines and shows the server error on the card', asy
 // What a drawn note holds: per entry, its sentence and then its second lines.
 const noteLines = el => el.children.map(entry => entry.children.map(c => c.textContent));
 
-// The entries a card ref holds, as [sentence, ...second lines] each.
+// The entries an item ref holds, as [sentence, ...second lines] each.
 const entriesOf = ref => ref.entries.map(e => [e.text, ...e.details]);
 
-test('decrypt warnings show on the card in every mode, and only while running', () => {
+test('decrypt warnings show on the detail in every mode, and only while running', () => {
   let refs;
   const warnings = [
     { period: '', adaptation_set: '1', kind: 'missing_key', kids: ['2020'], message: 'no content key held for these KIDs' },
@@ -1173,7 +1173,7 @@ function templateHTML(html, id) {
   return m[1];
 }
 
-// The card, track row and export row templates as the page has them: cloning
+// The item, track row and export row templates as the page has them: cloning
 // one yields a root element (found by the selector items.js asks for) whose
 // [data-f] descendants are fake elements named exactly as index.html names them.
 function itemTemplates(html) {
@@ -1576,10 +1576,10 @@ test('why an Export produced no file: the sentence, or the reasons joined, then 
 const job = (id, state, extra = {}) => ({ id, channel_id: 'ch', state, filename: `<img src=x ${id}>.mp4`, estimated_bytes: 5000,
   size_bytes: 4096, created_at: '2026-11-01T10:00:00Z', ...extra });
 
-// A channel the card list can draw: a running VOD channel offering Export.
+// A channel the item list can draw: a running VOD channel offering Export.
 const vodChannel = (extra = {}) => ({ config: { title: 'T' }, status: { running: true, mode: 'vod', actions: ['export'], ...extra } });
 
-test('Export lists: per-card rows, orphan list, buttons by state, all text', async () => {
+test('Export lists: per-item rows, orphan list, buttons by state, all text', async () => {
   const h = exportsDom();
   const data = { ch: vodChannel() };
   const draw = exports => {
@@ -1621,7 +1621,7 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
   assert.equal(rows[2].del.dataset.exportId, 'e1');
   assert.equal(h.node('orphanExports').hidden, false);
   assert.equal(h.node('orphanExportList').children.length, 1);
-  // Only the page-level list names the channel: a card's rows are already in it.
+  // Only the page-level list names the channel: an item's rows are already in it.
   const channelOf = li => li.querySelectorAll().find(r => r.dataset.f === 'channel');
   assert.equal(channelOf(h.node('orphanExportList').children[0]).hidden, false);
   assert.equal(rows[0].channel.hidden, true);
@@ -1639,7 +1639,7 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
   assert.equal(box.hidden, true);
 });
 
-test('renderItems draws a card on the real templates, Exports rows included', () => {
+test('renderItems draws an item on the real templates, Exports rows included', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
@@ -1656,13 +1656,13 @@ test('renderItems draws a card on the real templates, Exports rows included', ()
   const refOf = (id, name) => itemOf(id).querySelectorAll().find(r => r.dataset.f === name);
   const names = id => refOf(id, 'exportsList').children.map(li => li.querySelectorAll().find(r => r.dataset.f === 'name').textContent);
 
-  // 1. Each card shows its own Exports, and its root carries what itemView says.
+  // 1. Each item shows its own Exports, and its root carries what itemView says.
   draw(exports);
   assert.equal(refOf('vod', 'exportsBox').hidden, false);
   assert.equal(refOf('vod', 'exportsSummary').textContent, '匯出檔案（2）');
   assert.deepEqual(names('vod'), ['<img src=x e2>.mp4', '<img src=x e1>.mp4']);
   for (const li of refOf('vod', 'exportsList').children) {
-    assert.equal(li.querySelectorAll().find(r => r.dataset.f === 'channel').hidden, true, 'a item row does not name its channel');
+    assert.equal(li.querySelectorAll().find(r => r.dataset.f === 'channel').hidden, true, 'an Export row inside an item does not name its channel');
   }
   assert.equal(refOf('vod', 'tracksTable').children.length, 1);
   assert.equal(refOf('live', 'exportsBox').hidden, true);
@@ -1793,7 +1793,7 @@ test('the size line is marked over exactly when the server refuses for disk spac
   assert.equal(sizeView({ estimated_bytes: MiB, free_bytes: 0 }).text, '預估最多 1.0 MiB · 可用空間未知');
 });
 
-test('the card shows Export only for a running VOD channel, and its progress as text', () => {
+test('the item shows Export only for a running VOD channel, and its progress as text', () => {
   const exports = refs => !refs.detailPrimaryBtn.hidden && refs.detailPrimaryBtn.attrs['data-action'] === 'export';
   assert.equal(exports(view({ running: true, mode: 'vod', actions: ['export'] })), true);
   assert.equal(exports(view({ running: true, mode: 'live', actions: ['restart'] })), false);
@@ -1809,11 +1809,11 @@ test('the card shows Export only for a running VOD channel, and its progress as 
   assert.equal(queued.exportLine.text, '匯出排隊中');
   assert.equal(queued.exportBar.hidden, true);
   const failed = view({ running: true, mode: 'vod', export: { state: 'failed', error: { code: 'x', detail: '<img src=x>' } } });
-  assert.equal(failed.exportLine.text, '匯出失敗：未知錯誤（x）', 'the item line leaves the server words to the row');
+  assert.equal(failed.exportLine.text, '匯出失敗：未知錯誤（x）', 'the detail line leaves the server words to the row');
   assert.equal(view({ running: true, mode: 'vod', export: { state: 'completed', size_bytes: 2048 } }).exportLine.text, '匯出完成 · 2.0 KiB');
 });
 
-test("a card's tag names its state in the filter pills' words", () => {
+test("a row's tag names its state in the filter pills' words", () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const pill = name => html.match(new RegExp(`data-filter="${name}"[^>]*>([^<]+?) <span`))[1];
   const tag = status => view(status).modeBadge.text;
@@ -1849,7 +1849,7 @@ test('a source URL splits into a part that may be cut short and the file name th
   for (const [url, head, tail] of cases) assert.deepEqual(fmt.splitURL(url), { head, tail }, url);
 });
 
-test('the card shows the source without its scheme and keeps the whole URL as its tooltip', () => {
+test('the detail shows the source without its scheme and keeps the whole URL as its tooltip', () => {
   const url = 'https://cdn.example.com/live/a.mpd?t=1';
   const refs = itemView('c', { source_url: url }, { running: true, mode: 'live' }).refs;
   assert.equal(refs.urlHead.text, 'cdn.example.com/live');
@@ -1929,7 +1929,7 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   }
 });
 
-test('the play link is on the card of a running channel in any mode, and not on one that is not running', () => {
+test('the play link is on the row of a running channel in any mode, and not on one that is not running', () => {
   const progress = { segments_stored: 1 };
   const err = { stage: 's', message: 'm' };
   const cases = [
@@ -1951,7 +1951,7 @@ test('the play link is on the card of a running channel in any mode, and not on 
   }
 });
 
-test('every ref a view writes exists in its template: card, export row and track row', () => {
+test('every ref a view writes exists in its template: item, export row and track row', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const fieldsOf = id => new Set([...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]));
   const check = (tpl, minRefs, views) => {
@@ -2020,7 +2020,7 @@ test('every ref a view writes exists in its template: card, export row and track
   assert.match(detail, new RegExp(`colspan="${heads}" data-f="detail"`));
 });
 
-test('a track row shows its identity and counts as text; a card hides its track box without tracks', () => {
+test('a track row shows its identity and counts as text; a detail hides its track box without tracks', () => {
   const { trackRowView } = itemViewModule;
   const t = { period_id: '0', as_id: '1', rep_id: 'v<b>', media_type: 'video', width: 160, height: 90, codecs: 'avc1',
     published: 1500, committed: 4, expired: 1, max_seg_no: 9 };
@@ -2042,7 +2042,7 @@ test('a track row shows its identity and counts as text; a card hides its track 
   assert.equal(two.tracksSummary.text, '每軌明細（2）');
 });
 
-test("a card's track table holds one tbody per track, and drops a track that is gone", () => {
+test("a detail's track table holds one tbody per track, and drops a track that is gone", () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const names = [...templateHTML(html, 'trackRowTpl').matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
   // The template as the page has it: a <tbody> that holds every ref.
@@ -2128,7 +2128,7 @@ test('channels are grouped: needing attention first, then healthy, then stopped,
   assert.deepEqual(groupChannels({ a: data.a, y: data.y }).map(g => g.key), ['healthy', 'stopped']);
   assert.deepEqual(groupChannels({}), []);
 
-  // Each card carries its group's key, which the filter counts headings by.
+  // Each item carries its group's key, which the filter counts headings by.
   for (const g of groups) {
     for (const id of g.ids) assert.equal(itemView(id, {}, data[id].status).root.group, g.key, id);
   }
@@ -2153,19 +2153,19 @@ test('placing the list moves only what is out of place, and leaves other childre
   items.placeInOrder(list, [head, a, b, c]);
   assert.deepEqual(moves, []);
 
-  // One card goes to the front: that card moves and no other.
+  // One item goes to the front: that item moves and no other.
   items.placeInOrder(list, [head, c, a, b]);
   assert.deepEqual(names(), ['head', 'c', 'a', 'b', 'note']);
   assert.deepEqual(moves, ['c']);
 
-  // That card goes back down: again it alone moves, neither the cards it
+  // That item goes back down: again it alone moves, neither the items it
   // passes nor the child it lands in front of.
   moves = [];
   items.placeInOrder(list, [head, a, b, c]);
   assert.deepEqual(names(), ['head', 'a', 'b', 'c', 'note']);
   assert.deepEqual([...new Set(moves)], ['c']);
 
-  // The same when it lands in front of a placed card rather than at the end.
+  // The same when it lands in front of a placed item rather than at the end.
   items.placeInOrder(list, [head, c, a, b]);
   moves = [];
   items.placeInOrder(list, [head, a, c, b]);
@@ -2283,8 +2283,8 @@ test('every admin error code the Go side defines reads as text, unless it is lis
   for (const key of Object.keys(NO_TEXT)) assert.ok(defined.has(key), `NO_TEXT lists ${key}, which the Go side no longer defines`);
 });
 
-// A running channel of each kind the names file lists, one card per mode.
-test('every Channel mode the Go side defines has a label, a class and no raw name on its card', () => {
+// A running channel of each kind the names file lists, one item per mode.
+test('every Channel mode the Go side defines has a label, a class and no raw name on its item', () => {
   assert.ok(names.modes.length >= 5, `found only ${names.modes.length} modes`);
   for (const mode of names.modes) {
     assert.notEqual(fmt.modeLabel(mode), mode, `${mode} has no label`);
@@ -2296,7 +2296,7 @@ test('every Channel mode the Go side defines has a label, a class and no raw nam
   }
 });
 
-test('every Export state the Go side defines has a label and a tag class, and no raw name in a row or a card line', () => {
+test('every Export state the Go side defines has a label and a tag class, and no raw name in a row or a detail line', () => {
   assert.ok(names.export_states.length >= 5, `found only ${names.export_states.length} states`);
   for (const state of names.export_states) {
     assert.notEqual(fmt.exportStateLabel(state), state, `${state} has no label`);
@@ -2304,12 +2304,12 @@ test('every Export state the Go side defines has a label and a tag class, and no
     assert.match(row.cls, /^tag \S/, `${state}: the tag has no class of its own: ${JSON.stringify(row.cls)}`);
     assert.ok(!row.text.includes(state), `the row writes ${state} as text: ${JSON.stringify(row.text)}`);
     const line = fmt.exportLine(job('e', state));
-    assert.ok(!line.includes(state), `the item line writes ${state}: ${JSON.stringify(line)}`);
+    assert.ok(!line.includes(state), `the detail line writes ${state}: ${JSON.stringify(line)}`);
   }
 });
 
-test('every action the Go side defines changes the card when it alone is offered', () => {
-  // A status in which the page can show the action; the card of that status
+test('every action the Go side defines changes the item when it alone is offered', () => {
+  // A status in which the page can show the action; the item of that status
   // with no actions offered is what it must differ from.
   const statusFor = {
     restart: { running: true, mode: 'live' },
@@ -2725,7 +2725,7 @@ test('shownHistory: the option and limits a form shows, the default spelled as t
   assert.deepEqual(show({ history: 'all' }, { history: 'limited', history_max_age: '1h' }), { ...none, history: 'all' }, 'an own mode owns its limits: none of the default\'s');
 });
 
-test('the card says what history the channel runs under, one limit alone shown alone', () => {
+test('the detail says what history the channel runs under, one limit alone shown alone', () => {
   const line = history => view(diskStatus({ history })).historyLine;
   assert.deepEqual(line({ mode: 'all' }), { text: '全部保留' });
   assert.deepEqual(line({ mode: 'window' }), { text: '只保留直播視窗' });
@@ -2963,7 +2963,7 @@ test('restoring to live asks as the channel runs: a window deletes only under on
   assert.equal(d.confirmLabel, '還原成直播');
 });
 
-test('the card says what a limited channel has trimmed, and when it is over its limit', () => {
+test('the detail says what a limited channel has trimmed, and when it is over its limit', () => {
   const lines = history => { const r = view(diskStatus({ history })); return [r.historyTrimmed, r.historyOver]; };
   const HIDDEN = { hidden: true, text: '' };
   assert.deepEqual(lines({ mode: 'limited', max_age_seconds: 3600, trimmed_files: 1234, trimmed_bytes: 5 * 2 ** 30 }),
@@ -3618,11 +3618,11 @@ test('api.js calls only endpoints the Go side serves, sends each its names, and 
   assert.deepEqual(went, ['/admin/login']);
 });
 
-// The disk: what a card says its directory holds, what the page head and the
+// The disk: what a detail says its directory holds, what the page head and the
 // list of leftover directories say, and how a failed call reads.
 const diskStatus = (extra = {}) => ({ running: true, mode: 'live', actions: [], ...extra });
 
-test('a card shows what its directory holds, 計算中 until it is measured, and 0 B for no Exports', () => {
+test('a detail shows what its directory holds, 計算中 until it is measured, and 0 B for no Exports', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const item = templateHTML(html, 'channelItemTpl');
   assert.match(item, /磁碟用量/);
@@ -3730,7 +3730,7 @@ test('a leftover directory name is shown as text, and a row is reused while its 
   assert.deepEqual(h.rowsOf(), [{ name: hostile, size: '2.0 KiB' }]);
 });
 
-test('a failed disk call reads 未知 and hides the leftovers, and does not touch the channel cards', () => {
+test('a failed disk call reads 未知 and hides the leftovers, and does not touch the channel items', () => {
   const h = diskDom();
   h.disk.renderDisk(diskAnswer([{ name: 'old', data_bytes: 1, export_bytes: 0 }]));
   h.disk.renderDisk(null);
@@ -3741,7 +3741,7 @@ test('a failed disk call reads 未知 and hides the leftovers, and does not touc
   assert.deepEqual([h.node('diskUsed').textContent, h.node('leftovers').hidden, h.rowEls().length], ['1.0 KiB', false, 1]);
 });
 
-// Low free space: the notice under the page head, and the card of a channel
+// Low free space: the notice under the page head, and the item of a channel
 // whose ingest is held.
 const lowSpace = (state, extra = {}) => ({ state, warn_bytes: 10 * 2 ** 30, stop_bytes: 2 * 2 ** 30, resume_at_bytes: 4 * 2 ** 30,
   ...(state === 'ok' ? {} : { since: '2026-12-08T10:15:00Z' }), ...extra });
@@ -3798,7 +3798,7 @@ test('with ingest held the notice says so, that content stays and nothing is del
   assert.equal(note.hidden, true);
 });
 
-test('a card says its ingest is held for low disk space and since when, and keeps its mode badge and group', () => {
+test('an item says its ingest is held for low disk space and since when, and keeps its mode badge and group', () => {
   const since = '2026-12-08T10:15:00Z';
   const hold = (extra = {}) => ({ reason: 'low_disk_space', since, free_bytes: 1, resume_at_bytes: 2, ...extra });
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');

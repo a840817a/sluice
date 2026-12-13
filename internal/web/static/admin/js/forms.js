@@ -105,8 +105,8 @@ function mountFields(form, prefix, { showRestart, editing = false }) {
     btn.dataset.addHeader = btn.previousElementSibling.id;
   });
   if (editing) {
-    // The key mode is fixed at creation and keys are added from the channel
-    // card, so an edit shows the mode read-only (a disabled field is not
+    // The key mode is fixed at creation and keys are added from the channel's
+    // detail, so an edit shows the mode read-only (a disabled field is not
     // submitted) and has no key input.
     frag.querySelectorAll('[data-role="key-mode"] input').forEach(el => { el.disabled = true; });
     frag.querySelector('[data-role="key-mode-hint"]').hidden = false;
@@ -612,7 +612,7 @@ export async function stopChannel(id) {
 }
 
 export async function transitionToVOD(id) {
-  // A failed transition is retried from the card, so the dialog says it is a
+  // A failed transition is retried from the item, so the dialog says it is a
   // second try; the first one says what the conversion does.
   const ok = await confirmAction(modeFor(id) === 'vod_failed'
     ? {
@@ -668,8 +668,8 @@ export async function restoreToLive(id) {
 }
 
 /**
- * Submits the card's "add keys" form. Failures (a KID already stored is a 409)
- * are shown on the card, next to the rejected text the operator is looking at.
+ * Submits the detail's "add keys" form. Failures (a KID already stored is a 409)
+ * are shown on the detail, next to the rejected text the operator is looking at.
  */
 async function submitKeys(form) {
   const item = form.closest('[data-channel-id]');

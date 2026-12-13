@@ -4,7 +4,7 @@
 //
 // Every string from the server (channel titles, Representation IDs, file names,
 // error details) is written with textContent or as an attribute value, never as
-// markup. A card's own list is drawn by items.js; this file draws the page-level
+// markup. An item's own list is drawn by items.js; this file draws the page-level
 // list of Exports whose channel is gone.
 
 import * as api from './api.js';
@@ -210,7 +210,7 @@ export function deleteExport(id) {
 
 /**
  * Refreshes what the Export buttons look up and draws the page-level list: the
- * Exports whose channel is gone. A card's own list is drawn by items.js. A
+ * Exports whose channel is gone. An item's own list is drawn by items.js. A
  * failed fetch (`null`) leaves what is on screen alone.
  *
  * @param {Array|null} all the /admin/api/exports payload, newest first

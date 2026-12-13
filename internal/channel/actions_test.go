@@ -9,7 +9,7 @@ import (
 
 // The expected lists are written out per row rather than computed from the
 // rules, so a change to a rule has to change a row. static_ingesting and
-// vod_failed both accept a manual transition (modeTransitions); the admin card
+// vod_failed both accept a manual transition (modeTransitions); the admin page
 // once hid it from them.
 func TestAllowedActions(t *testing.T) {
 	const (
