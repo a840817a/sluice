@@ -1174,23 +1174,29 @@ function templateHTML(html, id) {
 }
 
 // The item, track row and export row templates as the page has them: cloning
-// one yields a root element (found by the selector items.js asks for) whose
-// [data-f] descendants are fake elements named exactly as index.html names them.
+// one yields a root element whose [data-f] descendants are fake elements named
+// exactly as index.html names them. The root answers only to its own tag name
+// and classes, read from index.html, so a selector in items.js that the page
+// no longer matches finds nothing here either.
 function itemTemplates(html) {
-  const tpl = (id, rootSel, tag) => {
-    const names = [...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
+  const tpl = id => {
+    const src = templateHTML(html, id);
+    const [, tag, attrs] = src.match(/<([a-z]+)([^>]*)>/);
+    const classes = ((attrs.match(/class="([^"]*)"/) || [])[1] || '').split(/\s+/);
+    const isRoot = sel => sel === tag || (sel[0] === '.' && classes.includes(sel.slice(1)));
+    const names = [...src.matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
     return { content: { cloneNode() {
       const root = fakeEl(tag);
       const refs = names.map(f => Object.assign(fakeEl(), { dataset: { f } }));
       root.querySelectorAll = () => refs;
-      return { querySelector: sel => (sel === rootSel ? root : null) };
+      return { querySelector: sel => (isRoot(sel) ? root : null) };
     } } };
   };
   return {
-    channelItemTpl: tpl('channelItemTpl', '.ch-item', 'article'),
-    trackRowTpl: tpl('trackRowTpl', 'tbody', 'tbody'),
-    exportRowTpl: tpl('exportRowTpl', 'li', 'li'),
-    leftoverRowTpl: tpl('leftoverRowTpl', 'li', 'li'),
+    channelItemTpl: tpl('channelItemTpl'),
+    trackRowTpl: tpl('trackRowTpl'),
+    exportRowTpl: tpl('exportRowTpl'),
+    leftoverRowTpl: tpl('leftoverRowTpl'),
   };
 }
 
