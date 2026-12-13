@@ -2249,6 +2249,28 @@ test('converting asks what it does; retrying a failed conversion says it is a se
   assert.deepEqual(sent, ['ch1']);
 });
 
+test('a purge that left data behind says so without a failure lead and keeps the dialog open', async () => {
+  const text = '頻道已刪除，但有些資料沒能從磁碟移除。留下的資料夾列在本頁最下方的「已刪除頻道留下的資料」，要在主機上手動刪除。';
+  assert.deepEqual(plain(fmt.failureText('無法刪除頻道', { message: 'server words', code: 'purge_incomplete', status: 500 })),
+    { text, field: null, detail: '' });
+  assert.equal(fmt.failureText('無法刪除頻道', { message: 'm', code: 'channel_not_found' }).text, '無法刪除頻道：找不到這個頻道，可能已經被刪除。',
+    'every other delete failure keeps its lead');
+
+  const h = formsDom();
+  let changed = 0;
+  h.ctx.configure({ message: (...args) => h.messages.push(args), changed: () => { changed++; } });
+  const box = Object.assign(fakeEl(), { hidden: true });
+  h.node('deleteForm').querySelector = sel => (sel === '[data-form-error]' ? box : null);
+  h.node('deletePurge').checked = true;
+  h.ctx.api.deleteChannel = async () => { throw Object.assign(new Error('server words'), { code: 'purge_incomplete', status: 500 }); };
+  h.ctx.deleteChannel('c');
+  await h.submit('deleteForm');
+  assert.equal(box.hidden, false);
+  assert.equal(box.textContent, text);
+  assert.equal(h.node('deleteOverlay').classList.contains('open'), true, 'the dialog stays open');
+  assert.equal(changed, 1, 'the list refreshes: the channel is gone');
+});
+
 test('a refused stop says why in the words of its error code', async () => {
   for (const [code, text] of [
     ['wrong_mode', /不能做這個操作/], ['export_active', /匯出/], ['channel_not_running', /沒有在執行/],

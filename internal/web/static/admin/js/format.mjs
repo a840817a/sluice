@@ -323,7 +323,7 @@ const ERROR_TEXT = {
   channel_exists: '已經有相同 ID 的頻道。',
   channel_not_running: '這個頻道沒有在執行。',
   wrong_mode: '頻道目前的狀態不能做這個操作（例如正在轉成 VOD 時不能停止），請重新整理後再試。',
-  purge_incomplete: '頻道已刪除，但部分資料沒能從磁碟移除。',
+  purge_incomplete: '頻道已刪除，但有些資料沒能從磁碟移除。留下的資料夾列在本頁最下方的「已刪除頻道留下的資料」，要在主機上手動刪除。',
   export_active: '這個頻道有匯出正在排隊或進行中；要等匯出結束，才能停止、重啟，或儲存需要重啟的修改。',
   export_not_found: '找不到這個匯出，可能已經被刪除。',
   export_running: '匯出正在排隊或進行中，請先取消。',
@@ -331,6 +331,10 @@ const ERROR_TEXT = {
   export_no_file: '這個匯出沒有產生檔案。',
   export_runner_closed: 'gateway 正在關閉，無法處理匯出。',
 };
+
+// Errors whose text says the action half worked. A lead such as 「無法刪除頻道：」
+// would contradict that, so the text stands alone.
+const WITHOUT_LEAD = new Set(['purge_incomplete']);
 
 /**
  * An action's failure, for a form band or the toast: { text, field, detail }.
@@ -347,7 +351,7 @@ export function failureText(lead, err) {
   const known = ERROR_TEXT[`${e.field}/${e.code}`] || ERROR_TEXT[e.code];
   if (known) {
     const text = typeof known === 'function' ? known(e.item) : known;
-    return { text: lead ? `${lead}：${text}` : text, field, detail: '' };
+    return { text: lead && !WITHOUT_LEAD.has(e.code) ? `${lead}：${text}` : text, field, detail: '' };
   }
   return { text: lead ? `${lead}。` : '操作失敗。', field, detail: String(e.message || '').trim() };
 }
