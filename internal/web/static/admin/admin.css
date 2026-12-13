@@ -428,7 +428,7 @@ progress.prog-bar.done::-moz-progress-bar { background: var(--track-fill-done); 
 
 /* ── Actions ── */
 .ch-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ch-actions .spacer { flex: 1; }
+.ch-actions .spacer { display: none; }
 
 /* ── Detail sections that expand (keys, exports, tracks) ── */
 .ch-keys, .ch-exports, .ch-tracks { padding-top: 10px; border-top: 1px solid var(--border-subtle); }
@@ -761,7 +761,6 @@ table.tracks .r { text-align: right; }
   .filters { overflow-x: auto; flex-wrap: nowrap; width: calc(100% + 8px); margin: -4px; padding: 4px 4px 6px; }
   .ch-actions .btn { height: var(--h-touch); flex: 1; }
   .export-btns .btn { height: var(--h-touch); flex: 1; }
-  .ch-actions .spacer { display: none; }
   .ch-actions .menu-wrap { flex: 1; display: flex; }
   .menu-item { height: var(--h-touch); }
   /* A channel is two lines: its name and state, then its figures and its
@@ -781,10 +780,10 @@ table.tracks .r { text-align: right; }
   .r-warn { order: -1; }
   .r-figs { grid-area: figs; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: var(--fs-md); }
   .r-figs .r-fig { text-align: left; overflow: visible; }
-  .r-figs .r-head { grid-column: auto; flex: 1 1 0; justify-content: flex-start; }
+  .r-figs .r-head { grid-column: auto; flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
   .r-act { grid-area: act; }
-  .r-act > [data-f="primaryBtn"] { grid-area: fix; }
-  .r-act > [data-f="playLink"] { grid-area: act; }
+  .r-act > [data-f="primaryBtn"] { grid-area: fix; justify-self: end; }
+  .r-act > [data-f="playLink"] { grid-area: act; justify-self: end; }
   .r-note { grid-area: note; grid-column: auto; align-self: center; }
   /* A button of a row is --h-lg tall, with --h-touch to hit. */
   .r-act .btn { height: var(--h-lg); position: relative; }
