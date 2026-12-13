@@ -236,9 +236,32 @@ test('initial load retries with backoff and reports failure without reconnecting
   await started;
   assert.equal(h.state().loading, false);
   assert.deepEqual(h.events.findLast(e => e.type === 'error'),
-    { type: 'error', message: '影片載入失敗，請稍後再試。', detail: 'origin offline' });
+    { type: 'error', message: '影片載入失敗，請稍後再試。', detail: 'origin offline', retry: true });
   assert.equal(h.player.unloads, 0);
   assert.equal(h.clock.timers.size, 0);
+});
+
+test('a load rejected by Shaka says which kind of failure it was, and offers a retry unless the DRM can never work', async t => {
+  const { loadFailure } = await playbackModule;
+  const shaka = (category, code) => Object.assign(new Error(`Shaka Error ${code}`), { category, code, severity: 2 });
+  const NO_DRM = '這個瀏覽器不支援這個頻道的內容保護（DRM），請換一個瀏覽器或裝置。';
+  const LICENCE = '無法取得播放授權，請稍後再試。', NO_ANSWER = '連不上伺服器，請檢查網路後再試。';
+  const BAD = '伺服器暫時無法回應，請稍後再試。', OTHER = '影片載入失敗，請稍後再試。';
+  const table = [
+    [shaka(6, 6000), NO_DRM, false], [shaka(6, 6001), NO_DRM, false], [shaka(6, 6002), NO_DRM, false],
+    [shaka(6, 6012), NO_DRM, false], [shaka(6, 6007), LICENCE, true], [shaka(6, 6008), LICENCE, true],
+    [shaka(1, 1002), NO_ANSWER, true], [shaka(1, 1003), NO_ANSWER, true], [shaka(1, 1001), BAD, true],
+    [shaka(1, 1004), OTHER, true], [shaka(4, 4001), OTHER, true], [shaka(4, 6001), OTHER, true],
+    [new Error('origin offline'), OTHER, true], [undefined, OTHER, true],
+  ];
+  for (const [err, message, retry] of table) assert.deepEqual(loadFailure(err), { message, retry }, String(err?.message));
+  // Through the lifecycle: the error's own message is the small print.
+  for (const [err, message, retry] of [[shaka(6, 6001), NO_DRM, false], [shaka(1, 1003), NO_ANSWER, true]]) {
+    const h = await harness(t);
+    h.player.loadHandler = async () => { throw err; };
+    const started = h.playback.start(); await settle(); await h.clock.advance(15000); await started;
+    assert.deepEqual(h.events.findLast(e => e.type === 'error'), { type: 'error', message, detail: err.message, retry });
+  }
 });
 
 test('the first load reports that it is loading, and that it is retrying once an attempt failed', async t => {
@@ -288,13 +311,18 @@ test('a source with nothing to play fails at once with its own words', async t =
   await h.playback.start();
   assert.equal(h.player.loads.length, 0);
   assert.deepEqual(h.events.findLast(e => e.type === 'error'),
-    { type: 'error', message: '找不到這個頻道，或頻道已停止。', detail: '' });
+    { type: 'error', message: '找不到這個頻道，或頻道已停止。', detail: '', retry: true });
   assert.equal(h.state().loading, false);
   // Any other source failure is a load failure, with the cause as small print.
-  const other = await harness(t, { source: async () => { throw new Error('health 回應沒有 manifest_url'); } });
+  const other = await harness(t, { source: async () => { throw new Error('no source'); } });
   await other.playback.start();
   assert.deepEqual(other.events.findLast(e => e.type === 'error'),
-    { type: 'error', message: '影片載入失敗，請稍後再試。', detail: 'health 回應沒有 manifest_url' });
+    { type: 'error', message: '影片載入失敗，請稍後再試。', detail: 'no source', retry: true });
+  // A source that says why in its own words also gives the small print.
+  const said = await harness(t, { source: async () => { throw new SourceUnavailable('連不上伺服器，請檢查網路後再試。', 'why'); } });
+  await said.playback.start();
+  assert.deepEqual(said.events.findLast(e => e.type === 'error'),
+    { type: 'error', message: '連不上伺服器，請檢查網路後再試。', detail: 'why', retry: true });
 });
 
 test('a reload after an error counts as loading until it is over', async t => {
@@ -318,7 +346,8 @@ test('runtime recovery stops after six attempts and shows a retryable error', as
   assert.equal(h.player.unloads, 6);
   assert.equal(h.player.loads.length, 31);
   assert.equal(h.state().loading, false);
-  assert.match(h.events.findLast(e => e.type === 'error').message, /多次恢復失敗/);
+  assert.equal(h.events.findLast(e => e.type === 'error').message, '播放中斷，重試後仍然無法恢復。請檢查網路，或稍後再試。');
+  assert.equal(h.events.findLast(e => e.type === 'error').retry, true);
   await h.clock.advance(60000);
   assert.equal(h.player.loads.length, 31);
 });
@@ -506,10 +535,10 @@ function eventTarget() {
 
 async function pageHarness(t, {
   health = { title: 'Channel One', running: true, manifest_url: '/v1/channels/c1/manifest.m3u8', drm: { playready: false, widevine: false } },
-  healthFails = false, supported = true, pip = false, real = false, deferStart = false, refusePlay = false, liveSource = false,
+  healthFails = false, healthResponse = null, supported = true, pip = false, real = false, deferStart = false, refusePlay = false, liveSource = false,
   storage = mapStorage(), textTracks = () => [], audioTracks = () => [],
 } = {}) {
-  const { SourceUnavailable } = await playbackModule, timeline = await timelineModule;
+  const { SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG } = await playbackModule, timeline = await timelineModule;
   const { createSurfaceTaps } = await tapsModule, { createShortcuts } = await keysModule;
   const clock = new Clock(), frames = [], warnings = [], players = [], calls = [];
   const window = eventTarget(), document = eventTarget();
@@ -595,7 +624,7 @@ async function pageHarness(t, {
   // sends it events through the page's own onEvent.
   let options = null, playbackLive = false;
   const playbackFake = {
-    SourceUnavailable,
+    SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG,
     createPlayback(o) {
       options = o;
       return {
@@ -637,13 +666,13 @@ async function pageHarness(t, {
     Player: class extends Player { static isBrowserSupported() { return supported; } constructor() { super(); this.live = liveSource; players.push(this); this.textTracks = textTracks(); this.audioTracks = audioTracks(); } } };
   const navigator = { mediaSession: { handlers: {}, setActionHandler(action, fn) { this.handlers[action] = fn; } } };
   const location = { pathname: '/player/c1', reloads: 0, reload() { this.reloads++; } };
-  domHarness('player/page.js', {
+  const page = domHarness('player/page.js', {
     document, window, location, navigator, shaka,
     imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline },
     fetch: url => {
       fetched.push(url);
       if (fetched.length === 1 || laterHealth === undefined) return health$.promise;
-      return laterHealth === null ? Promise.reject(new Error('offline')) : Promise.resolve({ json: async () => laterHealth });
+      return laterHealth === null ? Promise.reject(new Error('offline')) : Promise.resolve({ ok: true, json: async () => laterHealth });
     },
     localStorage: storage, performance: { now: () => clock.now() },
     setTimeout: (fn, delay) => clock.setTimeout(fn, delay), clearTimeout: id => clock.clearTimeout(id),
@@ -652,12 +681,14 @@ async function pageHarness(t, {
     HTMLElement: { [Symbol.hasInstance]: x => !!x?.isFakeEl }, Element: { [Symbol.hasInstance]: x => !!x?.isFakeEl },
   });
   const pg = {
-    el, fire, clock, document, window, location, navigator, video, storage, playback, fetched, warnings, answerHealth,
+    el, fire, clock, document, window, location, navigator, video, storage, playback, fetched, warnings, answerHealth, page,
     get shakaPlayer() { return players[0]; },
     runFrames() { frames.splice(0).forEach(fn => fn(clock.now())); },
     async settle() { await settle(); if (real) for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); await settle(); },
     async start() {
-      if (healthFails) health$.reject(new Error('offline')); else health$.resolve({ json: async () => health });
+      if (healthFails) health$.reject(new Error('offline'));
+      else if (healthResponse) health$.resolve(healthResponse);
+      else health$.resolve({ ok: true, json: async () => health });
       fire(document, 'DOMContentLoaded');
       await pg.settle();
     },
@@ -757,7 +788,42 @@ test('a channel the gateway is not running is reported as such instead of being 
   assert.equal(JSON.stringify(await source({ health: { running: true, manifest_url: '/m.mpd', drm: { playready: false, widevine: true } } })),
     JSON.stringify({ manifestURL: '/m.mpd', drmServers: { 'com.widevine.alpha': '/v1/channels/c1/license/widevine' } }));
   // No answer at all (the fetch failed) is a load failure, not a missing channel.
-  await assert.rejects(source({ healthFails: true }), err => !(err instanceof SourceUnavailable) && /manifest_url/.test(err.message));
+  await assert.rejects(source({ healthFails: true }),
+    err => err instanceof SourceUnavailable && err.message === '連不上伺服器，請檢查網路後再試。' && err.detail === 'health 回應沒有 manifest_url');
+  // An answer that is no health response is the gateway failing, not the network.
+  const bad = '伺服器暫時無法回應，請稍後再試。';
+  for (const healthResponse of [
+    { ok: false, status: 503, json: async () => ({ running: true, manifest_url: '/m.mpd', drm: {} }) },
+    { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } },
+    { ok: true, status: 200, json: async () => null },
+  ]) {
+    await assert.rejects(source({ healthResponse }),
+      err => err instanceof SourceUnavailable && err.message === bad && err.detail === 'health 回應沒有 manifest_url');
+  }
+  await assert.rejects(source({ health: { running: true, drm: {} } }),
+    err => err instanceof SourceUnavailable && err.message === bad && err.detail === 'health 回應沒有 manifest_url');
+});
+
+test('the page words a failed health request by whether anything answered', async t => {
+  const pg = await pageHarness(t);
+  assert.equal(pg.page.healthFailureMessage(false), '連不上伺服器，請檢查網路後再試。');
+  assert.equal(pg.page.healthFailureMessage(true), '伺服器暫時無法回應，請稍後再試。');
+});
+
+test('the error box offers a retry unless playback says the browser can never play the channel', async t => {
+  const pg = await pageHarness(t), retry = pg.el('btn-retry');
+  const drm = '這個瀏覽器不支援這個頻道的內容保護（DRM），請換一個瀏覽器或裝置。';
+  pg.playback.emit({ type: 'error', message: drm, detail: 'Shaka Error 6001', retry: false });
+  assert.deepEqual([pg.el('error-msg').textContent, pg.el('error-detail').textContent, retry.hidden], [drm, 'Shaka Error 6001', true]);
+  pg.playback.emit({ type: 'recovering' });
+  pg.playback.emit({ type: 'error', message: '連不上伺服器，請檢查網路後再試。', detail: 'Shaka Error 1002', retry: true });
+  assert.deepEqual([pg.el('error-box').classList.contains('show'), retry.hidden], [true, false]);
+  // The reason a health request failed reaches the viewer as the first load's error.
+  const down = await pageHarness(t, { healthFails: true, real: true });
+  assert.deepEqual([down.el('error-msg').textContent, down.el('error-detail').textContent, down.el('btn-retry').hidden],
+    ['連不上伺服器，請檢查網路後再試。', 'health 回應沒有 manifest_url', false]);
+  const refused = await pageHarness(t, { healthResponse: { ok: false, status: 500, json: async () => ({}) }, real: true });
+  assert.equal(refused.el('error-msg').textContent, '伺服器暫時無法回應，請稍後再試。');
 });
 
 const tapsModule = import('./static/player/taps.mjs');
