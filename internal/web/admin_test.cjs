@@ -1924,6 +1924,28 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   }
 });
 
+test('the play link is on the card of a running channel in any mode, and not on one that is not running', () => {
+  const progress = { segments_stored: 1 };
+  const err = { stage: 's', message: 'm' };
+  const cases = [
+    [{ running: true, mode: 'live', progress }, true],
+    [{ running: true, mode: 'live', progress: { ...progress, source_error: err } }, true], // degraded
+    [{ running: true, mode: 'static_ingesting', progress }, true],
+    [{ running: true, mode: 'transitioning', progress }, true],
+    [{ running: true, mode: 'vod', progress }, true],
+    [{ running: true, mode: 'vod_failed', progress }, true],
+    // Not running answers every public endpoint as a channel that is not there.
+    [{ running: false, stopped: true, actions: ['restart'] }, false],
+    [{ running: false, stopped: false, actions: ['restart'] }, false],
+  ];
+  for (const [status, shown] of cases) {
+    const refs = view(status);
+    const name = `${status.running ? status.mode : status.stopped ? 'stopped' : 'failed to start'}${status.progress?.source_error ? ' degraded' : ''}`;
+    assert.equal(refs.playLink.hidden, !shown, name);
+    assert.equal(refs.playLink.attrs.href, '/player/c', `${name}: href`);
+  }
+});
+
 test('every ref a view writes exists in its template: card, export row and track row', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const fieldsOf = id => new Set([...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]));
