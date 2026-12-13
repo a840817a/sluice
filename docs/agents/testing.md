@@ -227,6 +227,17 @@ release the manager lock before waiting, or every HTTP handler stalls.
   `testdata/tracks` (`generate.sh` and its README). ffmpeg and Bento4 cannot
   write the text tracks, so `testdata/tracks/gen` does.
 
+## What deadcode should print
+
+`go run golang.org/x/tools/cmd/deadcode@latest ./cmd/...` lists
+`Manager.Stop`, `Manager.SetSpaceFunc` and `Manager.RefreshSpace`, which only
+tests call, and nothing else. An empty list is not a clean result: the tool
+counts every exported method of a type as used once that type is part of a
+value converted to an interface (a struct holding the `*Manager`, registered
+as a `prometheus.Collector`, did this). Keep the Manager out of such a type by
+holding a function value, as `channelCollector` does, and compare the list
+with the one on `main` after a change that registers or passes a new type.
+
 ## Fixtures and flakes
 
 - A channel test gets its runtime from `completeRuntime`

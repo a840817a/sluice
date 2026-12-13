@@ -17,7 +17,7 @@ covers. The repository directory is still named `mpd` (the project's old name);
   `internal/channel` as uncovered.
 - `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` checks
   vulnerabilities; `go run golang.org/x/tools/cmd/deadcode@latest ./cmd/...`
-  finds unreachable code. No other linter is set up.
+  lists three test helpers only (`docs/agents/testing.md`). No other linter.
 
 ## Writing tests
 
