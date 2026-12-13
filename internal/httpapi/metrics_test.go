@@ -76,7 +76,7 @@ func stateOf(series map[string]float64, id string) (string, int) {
 func TestMetricsFollowAChannelsLifecycle(t *testing.T) {
 	origin := startMovingHLSOrigin(t, 3, 0, false, nil)
 	f := newFixture(t)
-	const id = "mlife"
+	const id, keep = "mlife", "mkeep"
 	f.createChannel(id, ch.Config{SourceType: ch.SourceHLS, SourceURL: origin.srv.URL + "/master.m3u8", Enabled: true})
 
 	// Running: live, polled, and every segment of the playlist stored.
@@ -133,7 +133,22 @@ func TestMetricsFollowAChannelsLifecycle(t *testing.T) {
 		}
 	}
 
-	// Deleted: nothing left, including what was counted for it.
+	// Deleted: nothing left, including what was counted for it. Another
+	// channel is running beside it and keeps every series it has.
+	f.createChannel(keep, ch.Config{SourceType: ch.SourceHLS, SourceURL: origin.srv.URL + "/master.m3u8", Enabled: true})
+	waitFor(t, "the other channel to store its segments", func() bool {
+		return f.scrape()[metricstest.Key("sluice_segments_published_total", "channel="+keep, "media_type=video")] >= 1
+	})
+	for _, name := range []string{"sluice_segments_fetched_total", "sluice_segments_published_total"} {
+		found := false
+		for _, k := range metricstest.Channel(f.scrape(), id) {
+			found = found || strings.HasPrefix(k, name+"{")
+		}
+		if !found {
+			t.Errorf("channel %s has no %s before it is deleted", id, name)
+		}
+	}
+	kept := metricstest.Channel(f.scrape(), keep)
 	metrics.KeyProxyErrors.WithLabelValues(id).Inc()
 	metrics.LicenseProxyErrors.WithLabelValues(id, "widevine").Inc()
 	metrics.KeyWarmErrors.WithLabelValues(id).Inc()
@@ -143,8 +158,14 @@ func TestMetricsFollowAChannelsLifecycle(t *testing.T) {
 	if w := f.admin(http.MethodDelete, "/admin/api/channels/"+id, nil); w.Code != http.StatusNoContent && w.Code != http.StatusOK {
 		t.Fatalf("delete = %d %s", w.Code, w.Body)
 	}
-	if left := addedSeries(f.scrape(), id); len(left) != 0 {
+	after := f.scrape()
+	if left := metricstest.Channel(after, id); len(left) != 0 {
 		t.Errorf("a deleted channel left series behind: %v", left)
+	}
+	for _, k := range kept {
+		if _, ok := after[k]; !ok {
+			t.Errorf("deleting channel %s removed the series %s of channel %s", id, k, keep)
+		}
 	}
 }
 

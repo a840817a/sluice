@@ -177,10 +177,14 @@ func init() {
 }
 
 // ForgetChannel removes the series of a deleted channel from the metrics this
-// package keeps for it. The per-channel series read at scrape time need no
-// removal: they are made from the channels that exist.
+// package keeps for it, once nothing of the channel's runtime can count any
+// more. The per-channel series read at scrape time need no removal: they are
+// made from the channels that exist, and the queue depth and disk gauges are
+// removed where they are set.
 func ForgetChannel(id string) {
 	labels := prometheus.Labels{"channel": id}
+	SegmentsFetched.DeletePartialMatch(labels)
+	SegmentsPublished.DeletePartialMatch(labels)
 	KeyProxyErrors.DeletePartialMatch(labels)
 	LicenseProxyErrors.DeletePartialMatch(labels)
 	KeyWarmErrors.DeletePartialMatch(labels)
