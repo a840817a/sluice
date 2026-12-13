@@ -15,5 +15,5 @@ A stopped channel is offline, not frozen: its public endpoints answer 404 like a
 - A stopped channel keeps its disk usage reported and its place in the list. Its Exports stay. Adding content keys stores them without starting it, and the next start fetches (ADR-0013).
 - The admin page shows a 停止 button on a card whose status offers `stop`, after a confirmation that says viewers cannot play the channel and that its settings and data are kept. A channel that is not running is tagged 已停止 when `stopped` is true and 未執行 otherwise; both stay in the one group, pill and counter, which read 未執行, and both keep 啟動, which is the restart action.
 - `channels.json` is unchanged. A file hand-edited to `enabled: false` is a stopped channel.
-- Metrics are as they were when a runtime ends; there is no per-channel up gauge.
-- Left out: stopping or starting many channels at once, a per-channel up metric, and scheduling a stop or a start. Each can be built on `stop` and `restart` without changing what they do.
+- The metrics that describe a runtime end with it, as they did before. The channel itself stays in `sluice_channel_state` as `stopped`, which is the per-channel up signal (ADR-0019).
+- Left out: stopping or starting many channels at once, and scheduling a stop or a start. Each can be built on `stop` and `restart` without changing what they do.

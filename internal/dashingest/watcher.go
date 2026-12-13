@@ -104,9 +104,11 @@ func (w *Watcher) Run(ctx context.Context) error {
 	p, raw, err := w.fetchMPD(ctx)
 	if err != nil {
 		w.prog.SetSourceError("manifest", err.Error())
+		w.prog.RecordPoll(false)
 		return fmt.Errorf("initial MPD fetch: %w", err)
 	}
 	w.prog.ClearSourceError()
+	w.prog.RecordPoll(true)
 	w.processMPD(ctx, p, raw)
 
 	if p.Type == imdp.PresentationStatic {
@@ -143,9 +145,11 @@ func (w *Watcher) Run(ctx context.Context) error {
 				// it is cleared as soon as a poll succeeds, so the admin UI shows
 				// "degraded now" rather than "was unhappy at some point".
 				w.prog.SetSourceError("manifest", err.Error())
+				w.prog.RecordPoll(false)
 				continue
 			}
 			w.prog.ClearSourceError()
+			w.prog.RecordPoll(true)
 			w.processMPD(ctx, p, raw)
 			// The stream ended: the origin now describes a finished asset.
 			// Returning nil is how a source reports "ingest complete" — the

@@ -23,6 +23,7 @@ import (
 	"github.com/a840817a/sluice/internal/progress"
 	"github.com/a840817a/sluice/internal/queue"
 	"github.com/a840817a/sluice/internal/store"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // channelRuntime holds the live state for one running channel.
@@ -281,6 +282,9 @@ type Manager struct {
 	// lowSpace holds ingest while the data dir's filesystem is short of
 	// room; usage hands it every reading of the space.
 	lowSpace *lowSpaceHold
+	// metrics holds the collector of what the manager's channels report
+	// when scraped (MetricsGatherer).
+	metrics *prometheus.Registry
 }
 
 // NewManager creates a Manager over the channel configurations in chStore. gwCfg
@@ -299,6 +303,8 @@ func NewManager(gwCfg gocfg.Config, chStore *Store) *Manager {
 	m.exports = export.NewRunner(gwCfg.Store.DataDir, m.holdForExport)
 	m.usage = diskusage.New(gwCfg.Store.DataDir, m.channelIDs, m.hasChannel, store.Space)
 	m.lowSpace = newLowSpaceHold(gwCfg.Store.LowSpace.WarnBytes, gwCfg.Store.LowSpace.StopBytes)
+	m.metrics = prometheus.NewRegistry()
+	m.metrics.MustRegister(channelCollector{m.collectMetrics})
 	m.usage.SetOnSpace(m.lowSpace.Observe)
 	// An Export's file appears when it completes and goes when it is deleted.
 	m.exports.Changed = m.usage.Request

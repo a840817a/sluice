@@ -3,7 +3,11 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
+
+	"github.com/a840817a/sluice/internal/metrics"
+	"github.com/go-chi/chi/v5"
 )
 
 // responseWriter wraps http.ResponseWriter to capture the status code.
@@ -21,17 +25,49 @@ func (rw *responseWriter) WriteHeader(code int) {
 // deadlines and flushing.
 func (rw *responseWriter) Unwrap() http.ResponseWriter { return rw.ResponseWriter }
 
-// loggingMiddleware logs every request with method, path, status, and latency.
+// unmatchedRoute is the route label of a request that matched no route.
+const unmatchedRoute = "unmatched"
+
+// otherMethod is the method label of a request whose method is not one of
+// the standard ones, so a client cannot make up label values.
+const otherMethod = "OTHER"
+
+// routeLabel is the route pattern the router matched r with, which names the
+// handler and not what the client asked for.
+func routeLabel(r *http.Request) string {
+	if rctx := chi.RouteContext(r.Context()); rctx != nil {
+		if p := rctx.RoutePattern(); p != "" {
+			return p
+		}
+	}
+	return unmatchedRoute
+}
+
+func methodLabel(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return m
+	}
+	return otherMethod
+}
+
+// loggingMiddleware logs every request with method, path, status, and latency,
+// and counts it by the route that served it.
 func loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rw := &responseWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
+		latency := time.Since(start)
+		route, method := routeLabel(r), methodLabel(r.Method)
+		metrics.HTTPRequests.WithLabelValues(route, method, strconv.Itoa(rw.status)).Inc()
+		metrics.HTTPRequestDuration.WithLabelValues(route, method).Observe(latency.Seconds())
 		slog.Info("http",
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rw.status,
-			"latency", time.Since(start).String(),
+			"latency", latency.String(),
 			"remote", r.RemoteAddr,
 		)
 	})

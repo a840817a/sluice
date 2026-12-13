@@ -346,3 +346,26 @@ func TestConcurrentUse(t *testing.T) {
 		t.Errorf("SegmentsStored = %d, want %d", got, writers*iterations)
 	}
 }
+
+func TestRecordPollCountsByResultAndStampsSuccess(t *testing.T) {
+	c := New()
+	if s := c.Snapshot(); s.PollsOK != 0 || s.PollsFailed != 0 || !s.LastPollOK.IsZero() {
+		t.Fatalf("fresh counters report polls: %+v", s)
+	}
+	c.RecordPoll(false)
+	if s := c.Snapshot(); s.PollsFailed != 1 || s.PollsOK != 0 || !s.LastPollOK.IsZero() {
+		t.Errorf("after a failed poll: failed=%d ok=%d lastOK=%v", s.PollsFailed, s.PollsOK, s.LastPollOK)
+	}
+	before := time.Now()
+	c.RecordPoll(true)
+	c.RecordPoll(true)
+	s := c.Snapshot()
+	if s.PollsOK != 2 || s.PollsFailed != 1 {
+		t.Errorf("ok=%d failed=%d, want 2 and 1", s.PollsOK, s.PollsFailed)
+	}
+	if s.LastPollOK.Before(before) {
+		t.Errorf("LastPollOK %v is before the poll at %v", s.LastPollOK, before)
+	}
+	var none *Counters
+	none.RecordPoll(true) // a nil Counters records nothing
+}

@@ -98,6 +98,9 @@ type Registry struct {
 	served atomic.Pointer[servedView]
 	// keyEpoch counts the AddKeys calls.
 	keyEpoch atomic.Uint64
+	// capDropped counts the withheld segments dropped for being over the
+	// safety cap, which Registry.bound sets.
+	capDropped atomic.Uint64
 
 	mu   sync.RWMutex
 	keys cenc.KeySet

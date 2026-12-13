@@ -7,7 +7,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/a840817a/sluice/internal/metrics/metricstest"
 	"github.com/a840817a/sluice/internal/queue"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // countingKeys answers every key request with key, failing the first
@@ -51,7 +53,7 @@ func encryptedTask(segNo uint64, keyURI string) *queue.SegmentTask {
 // failed is tried again by a later segment.
 func TestHLSPassthroughWarmsEachKeyOnce(t *testing.T) {
 	keys := &countingKeys{key: bytes.Repeat([]byte{7}, 16), failures: 1}
-	pr := HLSPassthrough(keys)
+	pr := HLSPassthrough("ch", keys)
 	ctx := context.Background()
 	cipherText := bytes.Repeat([]byte{0xAB}, 32)
 
@@ -125,5 +127,31 @@ func TestClearProtectionStoresAsFetched(t *testing.T) {
 	}
 	if pr.KeyEpoch() != 0 {
 		t.Errorf("KeyEpoch = %d, want 0", pr.KeyEpoch())
+	}
+}
+
+// Each failed key warm is counted for its channel, and a warm that works is
+// not.
+func TestHLSPassthroughCountsKeyWarmFailures(t *testing.T) {
+	series := metricstest.Key("sluice_key_warm_errors_total", "channel=warm-count")
+	count := func() float64 { return metricstest.Gather(t, prometheus.DefaultGatherer)[series] }
+	keys := &countingKeys{key: bytes.Repeat([]byte{7}, 16), failures: 2}
+	pr := HLSPassthrough("warm-count", keys)
+	cipherText := bytes.Repeat([]byte{0xAB}, 32)
+	for range 2 {
+		if _, _, err := pr.Segment(context.Background(), encryptedTask(1, "https://keys/k1"), cipherText); err != nil {
+			t.Fatal(err)
+		}
+		pr.wait()
+	}
+	if got := count(); got != 2 {
+		t.Errorf("after two failed warms the counter is %v, want 2", got)
+	}
+	if _, _, err := pr.Segment(context.Background(), encryptedTask(1, "https://keys/k1"), cipherText); err != nil {
+		t.Fatal(err)
+	}
+	pr.wait()
+	if got := count(); got != 2 {
+		t.Errorf("a warm that worked moved the counter to %v", got)
 	}
 }

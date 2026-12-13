@@ -182,7 +182,7 @@ func TestStoreTS(t *testing.T) {
 // keeps the key material the playlist must re-advertise.
 func TestStorePassthroughCiphertext(t *testing.T) {
 	in, ci, dir := newTestIntake(t)
-	in.inits.protection = HLSPassthrough(nil)
+	in.inits.protection = HLSPassthrough("ch", nil)
 	task := videoTask(1, queue.FormatTS)
 	iv := bytes.Repeat([]byte{9}, 16)
 	task.Encrypted, task.KeyURI, task.IV, task.PersistMeta = true, "https://keys/k1", iv, true

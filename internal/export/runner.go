@@ -18,6 +18,7 @@ import (
 
 	"github.com/a840817a/sluice/internal/cenc"
 	"github.com/a840817a/sluice/internal/errkind"
+	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/a840817a/sluice/internal/mp4mux"
 	"github.com/a840817a/sluice/internal/store"
 )
@@ -247,6 +248,7 @@ func (r *Runner) run(e *entry) {
 	r.cat.mu.Unlock()
 	switch {
 	case finished && err == nil:
+		metrics.ExportsTotal.WithLabelValues(StateCompleted).Inc()
 		r.changed(j.ChannelID)
 		return
 	case canceled:
@@ -320,6 +322,7 @@ func (r *Runner) finish(e *entry, state string, size int64, f *Failure) {
 	id, ch := e.job.ID, e.job.ChannelID
 	r.cat.mu.Unlock()
 	slog.Info("export ended", "export", id, "channel", ch, "state", state)
+	metrics.ExportsTotal.WithLabelValues(state).Inc()
 	r.changed(ch)
 }
 
@@ -408,6 +411,22 @@ func (r *Runner) Busy(channelID string) bool {
 		}
 	}
 	return false
+}
+
+// ActiveCounts returns how many Exports are queued and how many are running,
+// of every channel.
+func (r *Runner) ActiveCounts() (queued, running int) {
+	r.cat.mu.Lock()
+	defer r.cat.mu.Unlock()
+	for _, e := range r.cat.jobs {
+		switch e.job.State {
+		case StateQueued:
+			queued++
+		case StateRunning:
+			running++
+		}
+	}
+	return queued, running
 }
 
 // Cancel cancels a queued or running Export. A running one ends when its

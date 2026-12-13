@@ -80,7 +80,7 @@ func TestRunWaitsForKeyWarming(t *testing.T) {
 	}))
 	t.Cleanup(origin.Close)
 	keys := &stuckKeys{started: make(chan struct{}), release: make(chan struct{})}
-	pl := startProtectedPipeline(t, HLSPassthrough(keys))
+	pl := startProtectedPipeline(t, HLSPassthrough("ch", keys))
 	task := encryptedTask(1, "https://keys/k1")
 	task.URL = origin.URL + "/media/1"
 	pl.push(t, task)

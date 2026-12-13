@@ -406,6 +406,7 @@ func (r *Registry) withhold(task *queue.SegmentTask, data []byte, kids []cenc.KI
 		// warns, and endEpisode reports the rest.
 		first := rec.over.dropped == 0
 		rec.over.add(over)
+		r.capDropped.Add(uint64(len(over)))
 		if first {
 			slog.Warn("withheld record over its safety cap: oldest withheld segments dropped, and will be while it stays over; the VOD will lack them",
 				"channel", r.channelID, "period", as.PeriodID, "as", as.ASID, "rep", task.RepID,
@@ -413,6 +414,20 @@ func (r *Registry) withhold(task *queue.SegmentTask, data []byte, kids []cenc.KI
 		}
 	}
 	r.touch(as)
+}
+
+// WithheldCounts returns how many segments the registry's withheld records
+// hold now, and how many it has dropped for being over their safety cap since
+// the registry was made.
+func (r *Registry) WithheldCounts() (held int, capDropped uint64) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, reps := range r.records {
+		for _, rec := range reps {
+			held += rec.live()
+		}
+	}
+	return held, r.capDropped.Load()
 }
 
 // SegmentStored reports that a live ingest stored task's segment. A

@@ -9,6 +9,7 @@ import (
 
 	"github.com/a840817a/sluice/internal/dashdecrypt"
 	"github.com/a840817a/sluice/internal/hlskey"
+	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/a840817a/sluice/internal/queue"
 )
 
@@ -69,13 +70,14 @@ func (clearProtection) wait() {}
 // each encrypted segment into keys, off the segment's path so a slow key
 // server never stalls ingest. The cache is disk-backed, so a key captured
 // while the key server is reachable can still be served after it goes away.
-func HLSPassthrough(keys KeyFetcher) Protection {
-	return &hlsPassthrough{keys: keys, warmed: make(map[string]bool)}
+func HLSPassthrough(channelID string, keys KeyFetcher) Protection {
+	return &hlsPassthrough{channelID: channelID, keys: keys, warmed: make(map[string]bool)}
 }
 
 type hlsPassthrough struct {
 	clearProtection
-	keys KeyFetcher
+	channelID string
+	keys      KeyFetcher
 	// warmed tracks key server URIs already fetched into the key cache, so
 	// each key is captured exactly once. Guarded by mu because the
 	// reset-on-failure happens in a background goroutine.
@@ -116,6 +118,7 @@ func (p *hlsPassthrough) warm(ctx context.Context, uri string) {
 		defer cancel()
 		if _, err := p.keys.Get(ctx, uri); err != nil {
 			slog.Warn("key warm failed", "err", err)
+			metrics.KeyWarmErrors.WithLabelValues(p.channelID).Inc()
 			// Allow a later segment to retry, since the key was not captured.
 			p.mu.Lock()
 			p.warmed[uri] = false

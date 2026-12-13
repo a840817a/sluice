@@ -1,0 +1,171 @@
+# Example Prometheus alert rules for Sluice. Copy this file, then tune the
+# `for:` durations and thresholds to your channels: how long a channel may go
+# without a segment is a property of its origin, so the gateway does not
+# decide it. Check a copy with `promtool check rules`.
+#
+# Every rule is written over the metrics listed in the README's "Prometheus
+# Metrics" table. The comment above each one says what to look at when it
+# fires; `channel` is the channel ID in the admin page.
+groups:
+  - name: sluice-channels
+    rules:
+      # A channel's VOD transition failed. Look at the channel's card in the
+      # admin page (VOD warnings) and the "VOD rebuild failed" log line, fix the
+      # cause, then retry the transition from the card.
+      - alert: SluiceChannelVODFailed
+        expr: sluice_channel_state{state="vod_failed"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Channel {{ $labels.channel }} failed to become VOD"
+
+      # The origin's manifest or playlist keeps failing. Look at the channel's
+      # source error in the admin page for the HTTP status or network error,
+      # and at the "MPD poll failed" / "HLS playlist reload failed" log lines.
+      - alert: SluiceChannelSourceError
+        expr: sluice_channel_source_error == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Channel {{ $labels.channel }} cannot poll its origin"
+
+      # A live channel stored nothing for five minutes while it says it is
+      # live. Look at its source error, its queue depth and last segment error
+      # in the admin page, and whether the low-space hold is on.
+      - alert: SluiceLiveChannelStalled
+        expr: |
+          (time() - sluice_channel_last_segment_timestamp_seconds > 300)
+          and on (channel) (sluice_channel_state{state="live"} == 1)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Live channel {{ $labels.channel }} stored no segment for 5 minutes"
+
+      # A live channel has been live for ten minutes and has stored no segment
+      # since it was last started, so the rule above has nothing to compare.
+      # Look at the origin URL and its first fetches in the logs ("fetch
+      # error").
+      - alert: SluiceLiveChannelNeverStored
+        expr: |
+          (sluice_channel_state{state="live"} == 1)
+          unless on (channel) sluice_channel_last_segment_timestamp_seconds
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Live channel {{ $labels.channel }} has stored no segment yet"
+
+      # An enabled channel has no runtime: it failed to start (a stopped
+      # channel is `stopped` and does not match). Look for "channel start
+      # failed" in the logs, fix the setting it names, and start the channel.
+      - alert: SluiceChannelNotRunning
+        expr: sluice_channel_state{state="not_running"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Channel {{ $labels.channel }} is enabled but not running"
+
+      # The gateway abandoned segments it never fetched. Look at whether the
+      # origin's window rolled past the gateway (slow fetches, an ingest hold)
+      # and at the "fetch error" lines; the VOD will lack these segments.
+      - alert: SluiceSegmentsDropped
+        expr: rate(sluice_segments_dropped_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Channel {{ $labels.channel }} is dropping segments"
+
+      # The withheld record overflowed, so the VOD will lack the oldest
+      # segments that wait for a content key. Add the missing key to the
+      # channel (admin page, keys) before more are dropped.
+      - alert: SluiceWithheldSegmentsDropped
+        expr: increase(sluice_withheld_segments_dropped_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Channel {{ $labels.channel }} dropped withheld segments over its cap"
+
+  - name: sluice-gateway
+    rules:
+      # Free space under data_dir is below store.low_space.warn. Look at
+      # /admin/api/disk and the per-channel sluice_channel_disk_bytes to see
+      # what to clean up (history limits, old Exports, deleted channels).
+      - alert: SluiceDiskLow
+        expr: sluice_data_dir_low_space_state == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Free space under the Sluice data directory is below the warn level"
+
+      # Free space is below store.low_space.stop: ingest is held and live
+      # origins roll past the gateway. Free space now; ingest resumes at twice
+      # the stop level.
+      - alert: SluiceIngestHeld
+        expr: sluice_data_dir_low_space_state == 2
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Sluice has held ingest for want of disk space"
+
+      # An Export failed. Look at the failed job in the admin page (its error
+      # code says disk_full, malformed_media, channel_stopped and so on).
+      - alert: SluiceExportFailed
+        expr: increase(sluice_exports_total{state="failed"}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A Sluice Export failed"
+
+      # Players could not get a content key through the key proxy. Look at the
+      # "key proxy fetch failed" log lines and whether the key server is up.
+      # This series and the two below begin at a channel's first failure, so a
+      # single first failure has no rate; these rules fire on failures that
+      # go on.
+      - alert: SluiceKeyProxyErrors
+        expr: rate(sluice_key_proxy_errors_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Channel {{ $labels.channel }} cannot serve content keys"
+
+      # The gateway could not capture a content key while ingesting, so it may
+      # not have the key if the key server goes away. Look at the "key warm
+      # failed" log lines and the key server.
+      - alert: SluiceKeyWarmErrors
+        expr: rate(sluice_key_warm_errors_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Channel {{ $labels.channel }} cannot fetch content keys"
+
+      # Players' license requests are failing at the gateway. Look at the
+      # "license proxy: upstream error" log lines and the license server URL
+      # and headers in the channel's settings.
+      - alert: SluiceLicenseProxyErrors
+        expr: sum by (channel, drm) (rate(sluice_license_proxy_errors_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Channel {{ $labels.channel }} cannot forward {{ $labels.drm }} license requests"
+
+      # More than one request in a hundred is a server error. Look at the route
+      # label to see which endpoint, then at the logs for that path.
+      - alert: SluiceHTTPServerErrors
+        expr: |
+          sum by (route) (rate(sluice_http_requests_total{code=~"5.."}[5m]))
+            / sum by (route) (rate(sluice_http_requests_total[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sluice route {{ $labels.route }} answers server errors"

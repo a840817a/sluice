@@ -7,6 +7,7 @@ import (
 	ch "github.com/a840817a/sluice/internal/channel"
 	"github.com/a840817a/sluice/internal/config"
 	"github.com/a840817a/sluice/internal/license"
+	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/a840817a/sluice/internal/presentation"
 	"github.com/go-chi/chi/v5"
 )
@@ -109,6 +110,7 @@ func (s *Server) handleLicense(drmType string) http.HandlerFunc {
 		}
 
 		proxy := license.NewProxy(licenseServerURL, ch.HeaderMap(cfg.LicenseHeaders), cfg.ForwardClientIP)
+		proxy.OnError = func() { metrics.LicenseProxyErrors.WithLabelValues(channelID, drmType).Inc() }
 		proxy.Handler()(w, r)
 	}
 }

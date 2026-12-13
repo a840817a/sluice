@@ -1,6 +1,6 @@
 # Deploying Sluice
 
-Three launchers share one image and one `.env`; the last row is the config baked into the image:
+Three launchers share one image and one `.env`; the last two rows are the config baked into the image and an example for Prometheus:
 
 | File | Engine | Notes |
 |---|---|---|
@@ -8,6 +8,7 @@ Three launchers share one image and one `.env`; the last row is the config baked
 | `sluice.container` | Podman + systemd (Quadlet) | Verified: the unit runs rootless under systemd (see below) |
 | `bootstrap.sh` | Podman + systemd (Quadlet) | Same install on a host with no checkout; carries the unit inline |
 | `config.container.yaml` | both | Baked into the image; not deployed by hand |
+| `prometheus-alerts.example.yml` | Prometheus | Example alert rules over `/metrics`; copy and tune, see the README's "Prometheus Metrics" |
 
 ## Podman: verified 2026-08-24
 

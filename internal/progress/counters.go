@@ -79,6 +79,10 @@ type Counters struct {
 	lastSegErr atomic.Pointer[ErrorRecord]
 	sourceErr  atomic.Pointer[ErrorRecord]
 
+	pollsOK     atomic.Uint64
+	pollsFailed atomic.Uint64
+	lastPollOK  atomic.Int64 // unix nanos; 0 = no poll has succeeded yet
+
 	rateMu  sync.Mutex
 	samples []sample
 }
@@ -169,6 +173,21 @@ func (c *Counters) ClearSourceError() {
 	c.sourceErr.Store(nil)
 }
 
+// RecordPoll counts one poll of the origin's manifest or playlist, and when
+// it succeeded, when. Callers record exactly the polls that set or clear the
+// source error, so the two cannot disagree about what a poll is.
+func (c *Counters) RecordPoll(ok bool) {
+	if c == nil {
+		return
+	}
+	if !ok {
+		c.pollsFailed.Add(1)
+		return
+	}
+	c.pollsOK.Add(1)
+	c.lastPollOK.Store(time.Now().UnixNano())
+}
+
 // SetExpectedTotal records how many segments the source is expected to yield.
 // Only meaningful for a bounded (static / VOD) source; a live stream has no
 // total and must leave this unset so the UI shows a cumulative count rather than
@@ -232,6 +251,12 @@ type Snapshot struct {
 
 	LastSegmentError *ErrorRecord
 	SourceError      *ErrorRecord
+
+	// PollsOK and PollsFailed count the origin polls recorded with
+	// RecordPoll; LastPollOK is when the last successful one ended, zero if
+	// none has.
+	PollsOK, PollsFailed uint64
+	LastPollOK           time.Time
 }
 
 // Snapshot reads every counter once and returns them together, so a caller
@@ -257,6 +282,11 @@ func (c *Counters) Snapshot() Snapshot {
 		BytesPerSec:      byteRate,
 		LastSegmentError: c.lastSegErr.Load(),
 		SourceError:      c.sourceErr.Load(),
+		PollsOK:          c.pollsOK.Load(),
+		PollsFailed:      c.pollsFailed.Load(),
+	}
+	if ns := c.lastPollOK.Load(); ns != 0 {
+		s.LastPollOK = time.Unix(0, ns)
 	}
 	if ns := c.startedAt.Load(); ns != 0 {
 		s.StartedAt = time.Unix(0, ns)

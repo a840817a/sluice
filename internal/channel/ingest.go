@@ -269,7 +269,7 @@ func (p *ingestPipeline) attachSource(id string, cfg Config, chGwCfg gocfg.Confi
 	if cfg.DecryptOnIngest() {
 		p.processor.SetProtection(pipeline.HLSDecrypt(p.keys))
 	} else {
-		p.processor.SetProtection(pipeline.HLSPassthrough(p.keys))
+		p.processor.SetProtection(pipeline.HLSPassthrough(id, p.keys))
 	}
 }
 
