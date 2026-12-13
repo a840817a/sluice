@@ -188,7 +188,7 @@ const actions = exportActions({
 });
 
 export function cancelExport(id) {
-  return actions.cancel(id);
+  return actions.cancel(id, jobs.get(id));
 }
 
 export function deleteExport(id) {

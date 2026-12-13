@@ -191,7 +191,11 @@ before(async () => {
     }),
     exportActions: actions => opts => {
       const made = actions({ ...opts, api: { ...opts.api, cancel: id => answerOf(opts.api.cancel(id), CANCEL.response) } });
-      return { ...made, remove: (id, job) => made.remove(id, named('Job', job)) };
+      return {
+        ...made,
+        cancel: (id, job) => made.cancel(id, job && named('Job', job)),
+        remove: (id, job) => made.remove(id, named('Job', job)),
+      };
     },
   });
   Object.assign(cardsImports, {
@@ -1465,6 +1469,12 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
   h.dialog.answer = async o => { asked = o; return false; };
   await h.ctx.deleteExport('e1');
   assert.match(asked.body.join(''), /<img src=x e1>\.mp4/, 'a delete button finds its Export by id');
+  // A stop button finds its Export's state by id too: a running one asks, with its file name.
+  asked = null;
+  await h.ctx.cancelExport('e3');
+  assert.equal(asked.title, '中止匯出？');
+  assert.match(asked.body.join(''), /<img src=x e3>\.mp4/);
+  assert.equal(h.calls.filter(c => c.name === 'cancel').length, 0, 'declining stops nothing');
   assert.equal(box.hidden, false);
   assert.equal(summary.textContent, '匯出檔案（3）');
   const rows = ul.children.map(li => Object.fromEntries(li.querySelectorAll().map(r => [r.dataset.f, r])));
@@ -1574,7 +1584,42 @@ test('deleting an Export asks first and cancel/delete report the server message'
   const cancel = actions.cancel('e1');
   assert.equal(calls[1].name, 'cancel');
   calls[1].resolve({}); await cancel;
-  assert.deepEqual(plain(messages.pop()), ['已要求取消匯出', 'ok']);
+  assert.deepEqual(plain(messages.pop()), ['已要求中止匯出', 'ok']);
+  const refused = actions.cancel('e1');
+  calls[2].reject(Object.assign(new Error('export is not active'), { code: 'export_not_active', status: 409 })); await refused;
+  assert.deepEqual(plain(messages.pop()), ['無法中止匯出：這個匯出已經結束，不需要中止。', 'err', { detail: '' }]);
+});
+
+test('stopping a running Export asks first, and a queued one stops at once', async () => {
+  const calls = [], messages = [], asked = [];
+  let agree = false;
+  const actions = exportDrawer.exportActions({
+    api: { cancel: id => { calls.push(id); return Promise.resolve({}); }, remove: async () => ({}) },
+    confirm: async o => { asked.push(o); return agree; },
+    notify: (...a) => messages.push(a),
+    changed() {},
+  });
+  await actions.cancel('e1', job('e1', 'running'));
+  assert.deepEqual(plain(asked), [{
+    title: '中止匯出？',
+    body: ['「<img src=x e1>.mp4」已寫入的部分會刪除，要再匯出得從頭開始。'],
+    confirmLabel: '中止匯出',
+    destructive: true,
+  }]);
+  assert.deepEqual(calls, [], 'declining the dialog stops nothing');
+  assert.deepEqual(messages, [], 'and says nothing');
+
+  agree = true;
+  await actions.cancel('e1', job('e1', 'running'));
+  assert.deepEqual(calls, ['e1']);
+  assert.deepEqual(plain(messages.pop()), ['已要求中止匯出', 'ok']);
+
+  asked.length = 0;
+  await actions.cancel('e2', job('e2', 'queued'));
+  assert.deepEqual(asked, [], 'a queued Export has written nothing: no question');
+  assert.deepEqual(calls, ['e1', 'e2']);
+  assert.deepEqual([fmt.exportStateLabel('canceled'), fmt.exportLine({ state: 'canceled' })], ['已中止', '匯出已中止'],
+    'a stopped Export reads as stopped, not as a dialog that was cancelled');
 });
 
 test('Exports are grouped by their channel, and a row shows only what its state allows', () => {

@@ -215,7 +215,7 @@ const EXPORT_STATE_LABEL = {
   running: '匯出中',
   completed: '已完成',
   failed: '失敗',
-  canceled: '已取消',
+  canceled: '已中止',
 };
 
 export function exportStateLabel(state) {
@@ -245,7 +245,7 @@ export function exportLine(job) {
   }
   if (job.state === 'completed') return `匯出完成 · ${bytes(job.size_bytes)}`;
   if (job.state === 'failed') return `匯出失敗：${exportErrorText(job.error)}`;
-  if (job.state === 'canceled') return '匯出已取消';
+  if (job.state === 'canceled') return '匯出已中止';
   return `匯出${label}`;
 }
 
@@ -326,8 +326,8 @@ const ERROR_TEXT = {
   purge_incomplete: '頻道已刪除，但有些資料沒能從磁碟移除。留下的資料夾列在本頁最下方的「已刪除頻道留下的資料」，要在主機上手動刪除。',
   export_active: '這個頻道有匯出正在排隊或進行中；要等匯出結束，才能停止、重啟，或儲存需要重啟的修改。',
   export_not_found: '找不到這個匯出，可能已經被刪除。',
-  export_running: '匯出正在排隊或進行中，請先取消。',
-  export_not_active: '這個匯出已經結束，沒有可以取消的工作。',
+  export_running: '匯出正在排隊或進行中，請先中止。',
+  export_not_active: '這個匯出已經結束，不需要中止。',
   export_no_file: '這個匯出沒有產生檔案。',
   export_runner_closed: 'gateway 正在關閉，無法處理匯出。',
 };
