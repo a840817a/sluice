@@ -51,7 +51,7 @@ export function isDegraded(status) {
 const GROUPS = [
   { key: 'attention', label: '需要處理' },
   { key: 'healthy', label: '正常' },
-  { key: 'stopped', label: '已停止' },
+  { key: 'stopped', label: '未執行' },
 ];
 
 /** The group a channel's card sits in. */
@@ -63,7 +63,7 @@ function groupOf(status) {
 /**
  * The channel list as groups, in display order: [{ key, label, ids }]. What
  * needs someone comes first, so a problem is on screen without scrolling or
- * filtering, and stopped channels come last. Ids are sorted within a group; a
+ * filtering, and channels that are not running come last. Ids are sorted within a group; a
  * group with no channel is left out.
  */
 export function groupChannels(data) {
