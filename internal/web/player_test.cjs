@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { domHarness, fakeEl, deferred } = require('./domharness.cjs');
 const playbackModule = import('./static/player/playback.mjs');
 const timelineModule = import('./static/player/timeline.mjs');
+const menufitModule = import('./static/player/menufit.mjs');
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
 class Clock {
@@ -668,7 +669,7 @@ async function pageHarness(t, {
   const location = { pathname: '/player/c1', reloads: 0, reload() { this.reloads++; } };
   const page = domHarness('player/page.js', {
     document, window, location, navigator, shaka,
-    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline },
+    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule },
     fetch: url => {
       fetched.push(url);
       if (fetched.length === 1 || laterHealth === undefined) return health$.promise;
@@ -3471,6 +3472,44 @@ test('choosing a row asks playback for that track or for off, closes the menu, a
     assert.deepEqual([isOpen(pg, 'trk-menu'), button.getAttribute('aria-expanded'), pg.el('trk-menu').getAttribute('aria-hidden'), pg.document.activeElement], [false, 'false', 'true', button]);
   }
   assert.equal(pg.playback.calls.filter(c => c[0] === 'chooseText').length, 3);
+});
+
+// menufit.mjs: where an open popup menu moves to stay on screen.
+test('the menu fit rules: scroll inside a short screen, shift sideways on a narrow one', async t => {
+  const { fitInViewport } = await menufitModule;
+  const box = (left, top, right, bottom) => ({ left, top, right, bottom });
+  const fit = (rect, w, h) => fitInViewport(rect, { width: w, height: h }, 4);
+  // [rect, viewport w, h, expected]
+  const table = [
+    [box(917, 387, 1143, 661), 1280, 720, { maxHeight: null, shiftX: 0 }, 'a desktop menu that fits stays put'],
+    [box(4, 4, 200, 300), 400, 400, { maxHeight: null, shiftX: 0 }, 'exactly the margin is inside'],
+    [box(481, -2, 707, 331), 844, 390, { maxHeight: 327, shiftX: 0 }, 'the top above the screen: its height ends at the margin'],
+    [box(481, 3, 707, 331), 844, 390, { maxHeight: 327, shiftX: 0 }, 'less than the margin from the top'],
+    [box(-9, 171, 217, 505), 320, 568, { maxHeight: null, shiftX: 13 }, 'the left edge off the screen moves right'],
+    [box(100, 100, 330, 300), 320, 568, { maxHeight: null, shiftX: -14 }, 'the right edge off the screen moves left'],
+    [box(-9, -20, 217, 100), 320, 568, { maxHeight: 96, shiftX: 13 }, 'both at once'],
+    [box(-30, 100, 400, 300), 320, 568, { maxHeight: null, shiftX: 34 }, 'wider than the screen: the left edge stays in sight'],
+    [box(50, -50, 100, 2), 320, 568, { maxHeight: 0, shiftX: 0 }, 'a bottom edge at the margin leaves no height, never a negative one'],
+  ];
+  for (const [rect, w, h, want, why] of table) assert.deepEqual(fit(rect, w, h), want, why);
+});
+
+test('opening a menu on a short, narrow screen keeps it inside: a height limit and a sideways shift, cleared when it fits', async t => {
+  const pg = await trackPage(t), menu = pg.el('trk-menu'), button = pg.el('trk-btn');
+  pg.playback.emit({ type: 'tracks', view: tracksView(SUBS.map(i => ({ ...i, checked: i.id === 10 }))) });
+  Object.assign(pg.window, { innerWidth: 320, innerHeight: 390 });
+  menu.rect = { left: -9, top: -3, right: 217, bottom: 331, width: 226, height: 334 };
+  pg.fire(button, 'click');
+  assert.deepEqual([menu.style.maxHeight, menu.style.right], ['327px', '-13px']);
+  // Closing and opening where it fits leaves no trace of the last fit.
+  pg.fire(button, 'click');
+  menu.rect = { left: 50, top: 100, right: 276, bottom: 331, width: 226, height: 231 };
+  pg.fire(button, 'click');
+  assert.deepEqual([menu.style.maxHeight, menu.style.right], ['', '']);
+  // The screen turning while it is open fits it again.
+  Object.assign(pg.window, { innerWidth: 250 });
+  pg.fire(pg.window, 'resize');
+  assert.deepEqual([menu.style.maxHeight, menu.style.right], ['', '30px']);
 });
 
 test('the tracks menu moves its focus with the arrow keys and wraps, and Escape and Tab close it', async t => {
