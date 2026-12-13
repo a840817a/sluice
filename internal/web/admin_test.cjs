@@ -1645,10 +1645,10 @@ test("a card's tag names its state in the filter pills' words", () => {
   assert.equal(tag({ running: true, mode: 'static_ingesting' }), pill('ingesting'));
   assert.equal(tag({ running: true, mode: 'vod' }), pill('vod'));
   assert.equal(tag({ running: true, mode: 'live', progress: err }), pill('degraded'));
-  assert.equal(tag({ running: false, stopped: true }), pill('stopped'));
-  // A channel that is not running and was not stopped failed to start: it
-  // sits under the same pill and says so.
-  assert.equal(tag({ running: false, stopped: false }), '未執行');
+  assert.equal(tag({ running: false, stopped: false }), pill('stopped'));
+  // A channel an operator stopped is not running either: it sits under the
+  // same pill, and its tag says why.
+  assert.equal(tag({ running: false, stopped: true }), '已停止');
   // Two states have no pill of their own.
   assert.equal(tag({ running: true, mode: 'transitioning' }), '轉 VOD 中');
   assert.equal(tag({ running: true, mode: 'vod_failed' }), 'VOD 失敗');
@@ -1732,7 +1732,8 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   assert.equal(refs.primaryBtn.hidden, true);
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   assert.match(html, /<button class="btn" data-action="stop" data-f="stopBtn" hidden>停止<\/button>/);
-  // Both kinds of channel that are not running offer 啟動 and sit in the stopped group and pill.
+  // Both kinds of channel that are not running offer 啟動 and sit in the
+  // one group and under the one pill for channels that are not running.
   for (const stopped of [true, false]) {
     const st = { running: false, stopped, actions: ['restart'] };
     const v = view(st);
@@ -1913,7 +1914,7 @@ test('channels are grouped: needing attention first, then healthy, then stopped,
   assert.deepEqual(plain(groups), [
     { key: 'attention', label: '需要處理', ids: ['c', 'm'] },
     { key: 'healthy', label: '正常', ids: ['a', 'z'] },
-    { key: 'stopped', label: '已停止', ids: ['b', 'y'] },
+    { key: 'stopped', label: '未執行', ids: ['b', 'y'] },
   ]);
 
   // A group with no channel is left out, so no heading stands over nothing.
