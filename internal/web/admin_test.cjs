@@ -3956,12 +3956,14 @@ test('a row shows the title, and the id only beside a title; a channel without o
   // shows one of the two, and a channel without a title keeps it in both.
   for (const c of [{ title: 'News' }, {}]) assert.deepEqual([v(c).detailId.text, v(c).detailId.hidden], ['abc', undefined]);
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
-  const wide = css.slice(0, css.indexOf('@media (max-width: 1000px)'));
-  const mid = css.slice(css.indexOf('@media (max-width: 1000px)'), css.indexOf('@media (max-width: 760px)'));
-  assert.match(wide, /\.d-id \{ display: none;/, 'over 1000px the detail has no id');
-  assert.match(mid, /\.ch-id[^{]*\{ display: none; \}/, 'up to 1000px the row has no id');
+  const wide = css.slice(0, css.indexOf('@media (max-width: 1100px)'));
+  const mid = css.slice(css.indexOf('@media (max-width: 1100px)'), css.indexOf('@media (max-width: 760px)'));
+  assert.match(wide, /\.d-id \{ display: none;/, 'over 1100px the detail has no id');
+  assert.match(mid, /\.ch-id[^{]*\{ display: none; \}/, 'up to 1100px the row has no id');
   assert.match(mid, /\.d-id \{ display: inline-flex; \}|\.d-src \.tag, \.d-id \{ display: inline-flex; \}/, 'and the detail has it');
   assert.match(css, /\.ch-id \{[^}]*flex: 0 1000000 auto/, 'the id shrinks before the title');
+  assert.match(css, /\.ch-card\.open \.ch-title \{ white-space: normal;/, 'an open row shows its title whole');
+  assert.match(css, /\.ch-title \{ display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/, 'a closed one is a single line');
 });
 
 test('a row counts the sentences of its detail warnings, for 正常 and 未執行 rows only', () => {

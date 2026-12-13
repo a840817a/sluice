@@ -328,6 +328,19 @@ input, select { font: inherit; }
 }
 .ch-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-card.stopped .ch-title { color: var(--text-muted); }
+/* An open row shows its title whole, on as many lines as it needs. The other
+ * cells stay on the title's first line: the row aligns to the top and each
+ * cell is one button high, like the first line of the title. */
+.ch-card.open .ch-title { white-space: normal; overflow-wrap: anywhere; }
+@media (min-width: 761px) {
+  .ch-card.open .ch-row { align-items: start; padding-top: 8px; padding-bottom: 8px; }
+  .ch-card.open .ch-row > * { min-height: var(--h-sm); }
+  .ch-card.open .r-name { align-items: flex-start; }
+  .ch-card.open .r-toggle { padding: 3px 0; }
+  .ch-card.open .ch-id { margin-top: 5px; }
+  .ch-card.open .ch-row > .tag.src { margin-top: 1px; }
+  .ch-card.open .r-fig, .ch-card.open .r-up { line-height: var(--h-sm); }
+}
 .ch-id {
   /* The id gives way first: it shrinks a million times faster than the title. */
   flex: 0 1000000 auto; min-width: 0; margin-left: 10px; font-size: var(--fs-sm); color: var(--text-faint);
@@ -737,10 +750,10 @@ table.tracks .r { text-align: right; }
 .confirm-body { display: flex; flex-direction: column; gap: 10px; font-size: var(--fs-base); color: var(--text-2); }
 
 /* ── Narrow screens ── */
-/* Up to 1000px the row has no room for the id, the source tag and the uptime:
+/* Up to 1100px the row has no room for the id, the source tag and the uptime:
  * the detail has them instead, and the title takes what they and the narrower
  * columns leave. */
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   :root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }
   .ch-row > .tag.src, .r-up, .ch-id, .ch-cols > :nth-child(2), .ch-cols > :nth-child(7) { display: none; }
   .d-src .tag, .d-id { display: inline-flex; }
