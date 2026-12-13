@@ -524,3 +524,25 @@ func TestRefetchPlanUnboundedIgnoresVODStarts(t *testing.T) {
 		t.Errorf("recorded %v, want all kept", got)
 	}
 }
+
+// WithheldCounts says how many segments the records hold now, and how many
+// the safety cap has dropped so far, which only grows.
+func TestWithheldCountsHeldAndCapDropped(t *testing.T) {
+	r := bounded(decryptedVideo(t, t.TempDir(), videoKey), 5)
+	if held, dropped := r.WithheldCounts(); held != 0 || dropped != 0 {
+		t.Fatalf("a fresh registry counts held=%d dropped=%d", held, dropped)
+	}
+	withholdN(t, r, 1, 5)
+	if held, dropped := r.WithheldCounts(); held != 5 || dropped != 0 {
+		t.Errorf("at the cap: held=%d dropped=%d, want 5 and 0", held, dropped)
+	}
+	withholdN(t, r, 6, 12)
+	if held, dropped := r.WithheldCounts(); held != 5 || dropped != 7 {
+		t.Errorf("seven past the cap: held=%d dropped=%d, want 5 and 7", held, dropped)
+	}
+	// Segments that leave the record for another reason are not cap drops.
+	r.SegmentStored(segTask(12), func(string) (float64, bool) { return 0, false })
+	if held, dropped := r.WithheldCounts(); held != 4 || dropped != 7 {
+		t.Errorf("after one is stored: held=%d dropped=%d, want 4 and 7", held, dropped)
+	}
+}
