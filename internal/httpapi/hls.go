@@ -9,6 +9,7 @@ import (
 
 	ch "github.com/a840817a/sluice/internal/channel"
 	"github.com/a840817a/sluice/internal/gwurl"
+	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -94,6 +95,7 @@ func (s *Server) handleKeyProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.Warn("key proxy fetch failed", "channel", channelID, "err", err)
+		metrics.KeyProxyErrors.WithLabelValues(channelID).Inc()
 		http.Error(w, "key unavailable", http.StatusBadGateway)
 		return
 	}

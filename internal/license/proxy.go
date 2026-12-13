@@ -22,6 +22,15 @@ type Proxy struct {
 	extraHeaders     map[string]string // injected into every license request
 	client           *http.Client
 	forwardClientIP  bool
+	// OnError, when set, is called once for each request the proxy could not
+	// forward because of its own configuration or the license server.
+	OnError func()
+}
+
+func (p *Proxy) failed() {
+	if p.OnError != nil {
+		p.OnError()
+	}
 }
 
 // NewProxy creates a license Proxy. headers are injected into every request.
@@ -49,6 +58,7 @@ func (p *Proxy) Handler() http.HandlerFunc {
 		target, err := url.Parse(p.licenseServerURL)
 		if err != nil {
 			slog.Error("license proxy: bad upstream URL", "err", err)
+			p.failed()
 			http.Error(w, "proxy configuration error", http.StatusInternalServerError)
 			return
 		}
@@ -96,6 +106,7 @@ func (p *Proxy) Handler() http.HandlerFunc {
 		if err != nil {
 			slog.Error("license proxy: upstream error",
 				"channel", channelID, "err", err)
+			p.failed()
 			http.Error(w, "upstream license server error", http.StatusBadGateway)
 			return
 		}
