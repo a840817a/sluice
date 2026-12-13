@@ -68,8 +68,7 @@ func NewRouter(
 	servePlayerAssets := orPlaceholder(ui.PlayerAssets, "player assets not loaded")
 
 	r := chi.NewRouter()
-	r.Use(recoveryMiddleware)
-	r.Use(loggingMiddleware)
+	useBaseMiddleware(r)
 
 	// Root landing page
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
