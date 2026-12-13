@@ -1,4 +1,4 @@
-// Channel card rendering.
+// Channel list rendering: a row per channel that opens into its detail.
 //
 // The list is reconciled, not rebuilt. The previous implementation reassigned
 // innerHTML on the whole table every tick, which threw away hover, focus, text
@@ -6,23 +6,45 @@
 // unusable. Here each channel owns a persistent element, and a tick only writes
 // the individual text nodes whose values actually changed.
 //
-// A card includes its track table and its Exports list: this file writes every
-// element of it, through the refs of the card template.
+// A channel's element holds its row and its detail, with the detail's track
+// table and Exports list: this file writes every element of them, through the
+// refs of the channel template. Which rows are open, and how the rows are
+// sorted, are state of this file that a poll does not write.
 //
 // Nothing in this file ever assigns innerHTML or interpolates server data into
 // markup. Channel titles, URLs and file names are operator-supplied strings that
 // reach this page unescaped, so they are written exclusively via textContent.
 
 import { exportFileURL } from './api.js';
-import { cardView, groupChannels, trackRowView } from './card-view.mjs';
+import { DEFAULT_SORT, ariaSort, cardView, groupChannels, nextSort, sortGroups, trackRowView } from './card-view.mjs';
 import { exportRowView, groupExports } from './export-drawer.mjs';
 import * as fmt from './format.mjs';
 
-/** id → { root, refs, trackRows } for every card currently in the DOM. */
+/** id → { root, refs, trackRows } for every channel currently in the DOM. */
 const cards = new Map();
 
-/** group key → the heading its cards sit under. A heading is made once and kept. */
+/** group key → the heading its channels sit under. A heading is made once and kept. */
 const groupHeads = new Map();
+
+/** ids of the channels whose detail is open. Written by the operator's clicks
+ *  only: a poll, a filter and a re-sort leave it alone, and a channel that is
+ *  gone leaves it. */
+const openIDs = new Set();
+
+/** Makes the id of each detail, which its toggle names. */
+let detailSeq = 0;
+
+/** The sort the operator chose in the column header (card-view.mjs). */
+let sort = DEFAULT_SORT;
+
+/** What the last render drew, so a click on a column can sort it again. */
+let drawn = { container: null, groups: [], data: {} };
+
+/** The groups with their channels in display order, and the membership they
+ *  were worked out for: the order is worked out again when that changes or the
+ *  sort does, not on every poll, so a rate that moved does not move a row. */
+let shownGroups = [];
+let shownMembers = '';
 
 /** id → config, as of the last poll. The edit modal reads from here rather than
  *  from a serialised copy stashed in the DOM. */
@@ -140,7 +162,7 @@ export function collectRefs(root) {
   return refs;
 }
 
-/** A named ref of a card; one the template lacks is a bug, not a value to skip. */
+/** A named ref of a channel; one the template lacks is a bug, not a value to skip. */
 function cardRef(card, name) {
   const el = card.refs[name];
   if (!el) throw new Error(`card ref missing: ${name}`);
@@ -152,7 +174,7 @@ function cardRef(card, name) {
 const trackRowTpl = () => document.getElementById('trackRowTpl');
 
 /**
- * Reconciles the per-track table for one card, keyed on the track's identity.
+ * Reconciles the per-track table for one channel, keyed on the track's identity.
  * A track is a <tbody> of two rows. The server sorts tracks stably, so they
  * keep their positions across polls.
  */
@@ -231,7 +253,7 @@ export function renderExportRows(ul, list, showChannel) {
   });
 }
 
-// ── card rendering ──────────────────────────────────────────────────────────
+// ── channel rendering ───────────────────────────────────────────────────────
 
 /**
  * Writes a view's refs into the elements of one template instance. Every ref
@@ -254,7 +276,7 @@ export function applyRefs(refs, viewRefs, what) {
   });
 }
 
-/** Writes a cardView into a card: its refs, then the card element's own keys. */
+/** Writes a cardView into a channel: its refs, then the channel element's own keys. */
 function applyView(card, view) {
   applyRefs(card.refs, view.refs, 'card');
 
@@ -273,8 +295,95 @@ function renderCard(card, id, cfg, status, exports) {
   if (exports) renderExportRows(cardRef(card, 'exportsList'), exports, false);
 }
 
+// ── opening a row ───────────────────────────────────────────────────────────
+
+/** Whether the channel's detail is open. */
+export function isOpen(id) {
+  return openIDs.has(id);
+}
+
 /**
- * The heading of one group. Its count is the number of cards showing under it,
+ * Opens or closes a channel's detail, and writes what shows it: the toggle's
+ * aria-expanded, the detail's hidden and the element's open class. Opening
+ * moves no focus. Closing with the focus inside the detail, which is about to
+ * stop taking it, moves it to the toggle.
+ */
+export function setOpen(id, open) {
+  const card = cards.get(id);
+  if (!card || openIDs.has(id) === open) return;
+  const { toggle, detail } = card.refs;
+  const active = document.activeElement;
+  const focusInside = !open && !!active && detail.contains(active);
+  if (open) openIDs.add(id); else openIDs.delete(id);
+  paintOpen(card, open);
+  if (focusInside) toggle.focus();
+}
+
+/** Writes what shows a row open or closed: aria-expanded, hidden and the open class. */
+function paintOpen(card, open) {
+  patchAttr(card.refs.toggle, 'aria-expanded', String(open));
+  patchHidden(card.refs.detail, !open);
+  card.root.classList.toggle('open', open);
+}
+
+/** Opens a closed detail and closes an open one. */
+export function toggleOpen(id) {
+  setOpen(id, !openIDs.has(id));
+}
+
+/**
+ * Makes a channel's row open and close its detail: its toggle button does, and
+ * so does a click on the row anywhere that is not itself a button or a link
+ * (the play link and the row's action keep their own meaning).
+ */
+function wireToggle(card, id) {
+  card.refs.toggle.addEventListener('click', () => toggleOpen(id));
+  card.refs.row.addEventListener('click', e => {
+    if (e.target.closest('a, button')) return;
+    toggleOpen(id);
+  });
+}
+
+// ── sorting ─────────────────────────────────────────────────────────────────
+
+/** The column header, once main.js has handed it over. */
+let columns = null;
+
+/** Marks the header cell of the sorted column: aria-sort and an arrow. */
+function paintSort() {
+  if (!columns) return;
+  columns.querySelectorAll('[data-sort]').forEach(btn => {
+    const key = btn.dataset.sort;
+    patchAttr(btn, 'aria-sort', ariaSort(sort, key));
+    patchText(btn.querySelector('.col-dir'), sort.key === key ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : '');
+  });
+}
+
+/** A click on a column's name: sort by it, then the other way, then not at all. */
+export function sortBy(key) {
+  sort = nextSort(sort, key);
+  paintSort();
+  shownGroups = sortGroups(drawn.groups, drawn.data, sort);
+  if (drawn.container) place(drawn.container, shownGroups);
+}
+
+/** Gives the column header its clicks. */
+export function initColumns(header) {
+  columns = header;
+  header.addEventListener('click', e => {
+    const btn = e.target.closest('[data-sort]');
+    if (btn) sortBy(btn.dataset.sort);
+  });
+  paintSort();
+}
+
+/** Puts the headings and channels of the groups in the container, in order. */
+function place(container, groups) {
+  placeInOrder(container, groups.flatMap(g => [groupHead(g), ...g.ids.map(id => cards.get(id).root)]));
+}
+
+/**
+ * The heading of one group. Its count is the number of channels showing under it,
  * which depends on the filter, so main.js writes it (and hides a heading with
  * none) each time it filters.
  */
@@ -294,13 +403,13 @@ function groupHead(group) {
 
 /**
  * Puts nodes at the start of container in the order given, moving only the
- * ones that changed place: a card that stays where it is keeps its focus, its
+ * ones that changed place: a channel that stays where it is keeps its focus, its
  * open menu and its text selection. Any other child ends up after them.
  *
  * When the wanted node sits right behind the one in its place, that one is
- * what moved (a card leaving for a later group), so it steps out to the end
+ * what moved (a channel leaving for a later group), so it steps out to the end
  * and is put in its own place when its turn comes. Pulling the wanted node
- * forward instead would move every card the leaving one sat ahead of. A node
+ * forward instead would move every channel the leaving one sat ahead of. A node
  * that stepped out is the one to move when its turn comes, whatever it is
  * behind by then.
  */
@@ -321,14 +430,18 @@ export function placeInOrder(container, nodes) {
 
 /**
  * Renders the whole channel list from one poll response: a heading per group
- * (see groupChannels), each followed by its cards. Headings and cards are all
- * children of the one grid, so a card changes group by moving, not by being
- * rebuilt.
+ * (see groupChannels), each followed by its channels. Headings and channels are
+ * all children of the one list, so a channel changes group by moving, not by
+ * being rebuilt, and keeps its open detail when it does.
+ *
+ * The order inside a group is worked out when the set of channels or one's
+ * group changes, and when the operator sorts: not on every poll, so rows do
+ * not jump because a rate moved.
  *
  * @param {HTMLElement} container the #channelList element
  * @param {Object} data the /admin/api/channels payload: id → {config, status}
  * @param {Array|null} exports the /admin/api/exports payload, newest first, or
- *   null when that fetch failed: each card then keeps the list it shows
+ *   null when that fetch failed: each channel then keeps the list it shows
  */
 export function renderCards(container, data, exports) {
   const groups = groupChannels(data);
@@ -350,7 +463,11 @@ export function renderCards(container, data, exports) {
   if (!ids.length) {
     cards.forEach(card => card.root.remove());
     cards.clear();
+    openIDs.clear();
     groupHeads.clear();
+    drawn = { container, groups: [], data: {} };
+    shownGroups = [];
+    shownMembers = '';
     container.textContent = '';
     // Still .empty, so the first render with channels removes it.
     const box = document.createElement('div');
@@ -380,16 +497,23 @@ export function renderCards(container, data, exports) {
       const root = frag.querySelector('.ch-card');
       root.dataset.channelId = id;
       card = { root, refs: collectRefs(root), trackRows: new Map() };
+      // The toggle names its detail, which the page cannot find by anything
+      // else: one id per channel, made once.
+      cardRef(card, 'detail').id = `ch-detail-${++detailSeq}`;
+      cardRef(card, 'toggle').setAttribute('aria-controls', card.refs.detail.id);
+      wireToggle(card, id);
+      paintOpen(card, false);
       cards.set(id, card);
     }
     renderCard(card, id, data[id].config || {}, data[id].status || {}, byChannel ? byChannel.get(id) || [] : undefined);
   });
 
-  // Remove cards for channels that are gone.
+  // Remove channels that are gone, and forget that they were open.
   cards.forEach((card, id) => {
     if (!(id in data)) {
       card.root.remove();
       cards.delete(id);
+      openIDs.delete(id);
     }
   });
 
@@ -401,5 +525,11 @@ export function renderCards(container, data, exports) {
     }
   });
 
-  placeInOrder(container, groups.flatMap(g => [groupHead(g), ...g.ids.map(id => cards.get(id).root)]));
+  drawn = { container, groups, data };
+  const members = JSON.stringify(groups.map(g => [g.key, g.ids]));
+  if (members !== shownMembers) {
+    shownMembers = members;
+    shownGroups = sortGroups(groups, data, sort);
+  }
+  place(container, shownGroups);
 }

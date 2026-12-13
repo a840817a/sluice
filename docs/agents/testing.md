@@ -71,8 +71,21 @@ or a fake import instead. `cardView`, `exportRowView` and `trackRowView`
 return plain refs, so the test `'every ref a view writes exists in its
 template: card, export row and track row'` ties the refs a view writes to
 `index.html`, and `'renderCards draws a card on the real templates, Exports rows
-included'` clones the card, track row and export row templates from it, so a ref
-the applier reads or writes that a template lacks fails there.
+included'` clones the channel, track row and export row templates from it, so a
+ref the applier reads or writes that a template lacks fails there.
+A channel is a row and a detail in one element (`.ch-card`, still named for the
+old cards). What a row holds in each state, the warning count, the sentence of
+a 需要處理 row, the history and Export rules and the sort order are pure
+functions of the view, tested in tables (`'a row holds, for each state...'` and
+those after it). Opening, filtering, sorting and the column header run through
+`rowsPage()`: `cards.js` and `main.js` on one fake document with the real
+templates, where a click target is `{ closest }` answering for `button` or `a`.
+The fake DOM has no layout, so what only CSS decides (the sentence that goes
+while a row is open, the columns, the phone's two lines) is checked in
+headless Chrome driven over `--remote-debugging-port`, against a stub that
+serves `internal/web/static` and answers `/admin/api/*`, at 1280, 390 and 320
+wide: page height, no sideways scroll, a header column on its row's cell, and
+the 更多 menu inside the viewport.
 The export harness reads the row template and element ids from `index.html`,
 and throws for an id the page does not declare.
 

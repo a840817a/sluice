@@ -1,6 +1,6 @@
 /* Admin UI styles.
  *
- * Dark control-room palette with a top bar and a card grid. Every colour,
+ * Dark control-room palette with a top bar and a list of channel rows. Every colour,
  * radius and spacing step is a custom property declared once in :root; rules
  * below only ever reference tokens, so a palette change is a one-block edit.
  */
@@ -53,7 +53,7 @@
   --shadow-drawer: -24px 0 48px rgba(0, 0, 0, .5);
 
   /* Control heights; use these rather than a literal height. Compact: a
-   * filter pill, a button in a list row. Regular: a card's buttons, the search
+   * filter pill, a button in a list row. Regular: a detail's buttons, the search
    * box, a header row. Form: a field, the main button of a drawer or the
    * page. On a phone, whatever is tapped is --h-touch tall. */
   --h-sm: 28px;
@@ -72,17 +72,19 @@
   --fs-sm: 12px;    /* hints, URLs */
   --fs-md: 13px;    /* buttons, secondary lines, form labels */
   --fs-base: 14px;  /* body, inputs */
-  --fs-lg: 16px;    /* card and drawer titles */
+  --fs-lg: 16px;    /* drawer titles */
   --fs-xl: 20px;    /* live and summary figures, small page title */
   --fs-2xl: 24px;   /* page title, progress headline */
 
-  /* Three cards fit a 1440 window, two on a laptop. */
-  --card-min-width: 440px;
+  /* The channel list's columns, in the row and in the header above it:
+   * channel, source, state, rate, bandwidth, stored, uptime, actions. */
+  --ch-cols: minmax(0, 1fr) 52px 124px 88px 96px 72px 100px 140px;
+  --row-pad: 16px;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-/* The `hidden` attribute is how this page shows and hides parts of a card, and
+/* The `hidden` attribute is how this page shows and hides parts of a channel, and
  * any author rule that sets `display` silently defeats it: the UA stylesheet's
  * `[hidden] { display: none }` loses to every author declaration regardless of
  * specificity. Without this, hidden progress bars and buttons stay visible. */
@@ -219,10 +221,9 @@ input, select { font: inherit; }
 .btn-lg { height: var(--h-lg); padding: 0 16px; font-size: var(--fs-md); }
 .btn-primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 .btn-primary.btn-destructive { background: var(--danger); }
-.btn-play { color: var(--accent); background: var(--accent-bg); border-color: var(--accent-border); }
 .btn-icon { width: var(--h-md); padding: 0; color: var(--text-faint); background: transparent; border-color: transparent; }
 .btn-icon:hover { background: var(--surface-3); color: var(--text); }
-/* A card's headline action when it puts the channel right (start, restart,
+/* A row's action when it puts the channel right (start, restart,
  * retry). Not amber or red: those say something is wrong, and this is the
  * remedy. An export is a choice, so it stays an ordinary button. */
 .btn-main { background: var(--text); color: var(--bg); border-color: transparent; font-weight: 600; }
@@ -265,89 +266,137 @@ input, select { font: inherit; }
 .tag.src        { height: 20px; font-size: var(--fs-xs); color: var(--text-muted); border-color: var(--border); background: transparent; }
 .tag.restart    { height: 18px; padding: 0 7px; font-size: var(--fs-xs); color: var(--warn); border-color: var(--warn-border); background: var(--warn-bg); margin-left: 8px; letter-spacing: 0; }
 
-/* ── Channel cards ── */
-#channelList {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--card-min-width), 1fr));
-  gap: 16px; align-items: start;
-}
+/* ── Channel list ──
+ * One element per channel: its row, which always shows, and its detail, which
+ * opens under it. Group headings are the list's other children. */
+.channels { display: flex; flex-direction: column; min-width: 0; }
+#channelList { display: flex; flex-direction: column; }
 
-/* A group's heading: a full-width row of the same grid as its cards. */
+/* A group's heading. */
 .ch-group {
-  grid-column: 1 / -1; display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 10px; padding-bottom: 8px;
   font-size: var(--fs-md); font-weight: 600; letter-spacing: .04em; color: var(--text-2);
 }
 .ch-group::after { content: ""; flex: 1; height: 1px; background: var(--border-subtle); }
 .ch-group .n { font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .ch-group.attention { color: var(--danger-text); }
 .ch-group.stopped { color: var(--text-muted); }
-/* Room above a heading that follows another group's cards. */
-.ch-card:not([hidden]) ~ .ch-group { margin-top: 12px; }
+/* Room above a heading that follows another group's rows. */
+.ch-card:not([hidden]) ~ .ch-group { margin-top: 20px; }
 
-.ch-card {
-  background: var(--surface); border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg); padding: 20px;
-  display: flex; flex-direction: column; min-width: 0;
+/* The column names, on the grid of the rows below. */
+.ch-cols {
+  display: grid; grid-template-columns: var(--ch-cols); align-items: center; column-gap: 12px;
+  min-height: var(--h-md); padding: 0 calc(var(--row-pad) + 1px); margin-bottom: 8px;
+  font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap;
 }
-.ch-card.degraded { border-color: var(--danger-edge); }
-/* The card's three parts. The space between them is their own margin, not a
- * gap of the card: a part with nothing showing must take no room. */
-.ch-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ch-cols > * { min-width: 0; }
+.ch-cols .r { justify-self: end; text-align: right; }
+.col-sort {
+  display: inline-flex; align-items: center; background: none; border: 0; padding: 0;
+  font: inherit; color: inherit; cursor: pointer;
+}
+.col-sort:hover, .col-sort:not([aria-sort="none"]) { color: var(--text); }
+.col-dir { color: var(--accent); }
+
+/* Rows are stacked with one border between them. */
+.ch-card {
+  min-width: 0; margin-top: -1px;
+  background: var(--surface); border: 1px solid var(--border-subtle);
+}
+.ch-card.open { background: var(--surface-3); }
+.ch-row {
+  display: grid; grid-template-columns: var(--ch-cols); align-items: center; column-gap: 12px;
+  min-height: var(--h-touch); padding: 0 var(--row-pad); cursor: pointer;
+  font-size: var(--fs-base);
+}
+.ch-row > * { min-width: 0; }
+.ch-row:hover { background: var(--surface-3); }
+/* A channel that needs someone: an edge, and its sentence on a line of its own. */
+.ch-card[data-group="attention"] .ch-row {
+  padding-top: 10px; padding-bottom: 10px; row-gap: 8px;
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+.r-note { grid-column: 1 / -1; color: var(--danger-text); font-size: var(--fs-md); }
+.ch-card.open .r-note { display: none; }
+
+/* The title is the toggle. The id sits beside it and gives way first. */
+.r-name { display: flex; align-items: center; align-self: stretch; }
+.r-toggle {
+  flex: 0 1 auto; min-width: 0; padding: 0; background: none; border: 0; cursor: pointer;
+  text-align: left; font: inherit; font-weight: 600; color: inherit;
+}
+.ch-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-card.stopped .ch-title { color: var(--text-muted); }
+/* An open row shows its title whole, on as many lines as it needs. The other
+ * cells stay on the title's first line: the row aligns to the top and each
+ * cell is one button high, like the first line of the title. */
+.ch-card.open .ch-title { white-space: normal; overflow-wrap: anywhere; }
+/* Its id does not give way then: it takes the line under the title, whole. */
+.ch-card.open .r-name { flex-wrap: wrap; }
+.ch-card.open .ch-id { flex: 0 0 100%; margin-left: 0; white-space: normal; overflow-wrap: anywhere; }
+@media (min-width: 761px) {
+  .ch-card.open .ch-row { align-items: start; padding-top: 8px; padding-bottom: 8px; }
+  .ch-card.open .ch-row > * { min-height: var(--h-sm); }
+  .ch-card.open .r-name { align-items: flex-start; }
+  .ch-card.open .r-toggle { padding: 3px 0; }
+  .ch-card.open .ch-row > .tag.src { margin-top: 1px; }
+  .ch-card.open .r-fig, .ch-card.open .r-up { line-height: var(--h-sm); }
+}
+.ch-id {
+  /* The id gives way first: it shrinks a million times faster than the title. */
+  flex: 0 1000000 auto; min-width: 0; margin-left: 10px; font-size: var(--fs-sm); color: var(--text-faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.r-state { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.r-warn { font-size: var(--fs-sm); color: var(--warn); }
+
+/* The figures. A cell shows its name to a screen reader only: the header has it. */
+.r-figs { display: contents; }
+.r-fig, .r-up { position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.r-fig { text-align: right; font-variant-numeric: tabular-nums; }
+.r-fig .u { margin-left: 4px; font-size: var(--fs-sm); color: var(--text-muted); }
+.r-fig[data-none] { color: var(--text-faint); }
+.r-up { text-align: right; font-size: var(--fs-md); color: var(--text-muted); }
+.vh {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+/* A state's headline stands over the rate and bandwidth cells, in muted text,
+ * after the progress bar when there is one. */
+.r-head { grid-column: span 2; display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: var(--fs-md); color: var(--text-muted); }
+.r-head .prog-bar { flex: 1 1 24px; width: auto; min-width: 24px; }
+.r-headline { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.r-act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.r-act .btn { height: var(--h-sm); min-height: 0; padding: 0 12px; }
+.r-play { color: var(--text-2); }
+.r-chev { flex: none; margin-left: 4px; color: var(--text-faint); transition: transform .15s; }
+.ch-card.open .r-chev { transform: rotate(180deg); }
+
+/* The detail, with the open row's background. */
+.ch-detail { display: flex; flex-direction: column; gap: 10px; padding: 6px var(--row-pad) 18px; }
+.ch-detail > * { max-width: 760px; min-width: 0; }
+.d-src { display: flex; align-items: center; gap: 10px; }
+.d-src .tag { display: none; }
+/* The id, for the widths where the row has none: before the URL, never cut before it. */
+.d-id { display: none; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--text-muted); }
+.d-id::after { content: "·"; margin-left: 10px; color: var(--text-faint); }
+.d-up { display: none; }
 .ch-more { min-width: 0; }
 .ch-more > details { margin-top: 12px; }
 
-/* Where the browser has subgrid, the cards of one row share three rows of the
- * list's grid, so their action rows sit on one line however much each card
- * has to say, and the row is as tall as its tallest card. The list's row gap
- * becomes a margin under each item, taken back under the last: a gap would
- * also fall between the three rows inside a card. */
-@supports (grid-template-rows: subgrid) {
-  #channelList { row-gap: 0; margin-bottom: -16px; }
-  #channelList > * { margin-bottom: 16px; }
-  .ch-card { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
-}
-
-.ch-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.ch-title-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ch-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ch-title {
-  font-weight: 600; font-size: var(--fs-lg); min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ch-card.stopped .ch-title { color: var(--text-muted); }
-/* The id, then the source. When the line is too narrow, the source's host
- * and directory are cut short; the id and the file name give way only when
- * one of them alone is too long for the line. */
-.ch-url {
-  display: flex; min-width: 0;
+/* The source: its host and directory may be cut short, and the file name that
+ * tells two sources on one host apart may not. */
+.ch-src {
+  display: flex; flex: 0 1 auto; min-width: 0;
   font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-faint); white-space: nowrap;
 }
-.ch-id { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
-.ch-src { display: flex; flex: 0 1 auto; min-width: 0; }
-.ch-src::before { content: "·"; flex: none; margin: 0 .6em; }
 .ch-src-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ch-src-tail { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 
-/* ── Progress block ── */
-.ch-progress { display: flex; flex-direction: column; gap: 8px; }
-.live-stats {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
-  padding: 12px 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle);
-}
-.live-stats .stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.live-stats dt { font-size: var(--fs-sm); color: var(--text-muted); }
-.live-stats dd { font-size: var(--fs-xl); font-weight: 500; white-space: nowrap; }
-.live-stats .u { margin-left: 4px; font-size: var(--fs-sm); color: var(--text-muted); }
-.prog-primary {
-  font-size: var(--fs-2xl); font-weight: 500; font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
-}
-.prog-primary .unit { font-size: var(--fs-md); font-family: var(--font); font-weight: 400; color: var(--text-muted); }
-.prog-primary .prog-done { color: var(--ok); }
-.prog-primary .prog-idle { color: var(--text-faint); }
-.prog-primary .prog-text { font-family: var(--font); font-size: var(--fs-lg); }
-
+/* ── Progress ── */
 .prog-bar { width: 100%; height: 5px; border-radius: var(--radius-pill); overflow: hidden; }
 progress.prog-bar { appearance: none; border: none; background: var(--track); display: block; }
 progress.prog-bar::-webkit-progress-bar { background: var(--track); border-radius: var(--radius-pill); }
@@ -388,14 +437,6 @@ progress.prog-bar.done::-moz-progress-bar { background: var(--track-fill-done); 
 }
 .ch-keys-form textarea:focus, .field textarea:focus { border-color: var(--accent); }
 
-/* ── Live pulse ── */
-.dot {
-  display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-  background: var(--ok); box-shadow: 0 0 8px var(--ok);
-  animation: pulse 1.6s ease-in-out infinite;
-}
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
-
 /* ── Disk use ── */
 .ch-disk, .ch-disk-figures {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px;
@@ -405,10 +446,10 @@ progress.prog-bar.done::-moz-progress-bar { background: var(--track-fill-done); 
 .ch-disk-head { color: var(--text-2); }
 
 /* ── Actions ── */
-.ch-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 2px; }
-.ch-actions .spacer { flex: 1; }
+.ch-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ch-actions .spacer { display: none; }
 
-/* ── Card sections that expand (keys, exports, tracks) ── */
+/* ── Detail sections that expand (keys, exports, tracks) ── */
 .ch-keys, .ch-exports, .ch-tracks { padding-top: 10px; border-top: 1px solid var(--border-subtle); }
 .ch-keys summary, .ch-exports summary, .ch-tracks summary, .export-limits summary {
   cursor: pointer; font-size: var(--fs-md); color: var(--accent); user-select: none;
@@ -433,7 +474,7 @@ progress.prog-bar.done::-moz-progress-bar { background: var(--track-fill-done); 
 .export-limits ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 
 /* ── Track table ── */
-/* The table fits its card unless its counts are very long; then it scrolls
+/* The table fits its detail unless its counts are very long; then it scrolls
  * sideways. The two "local" layers cover the edge glows while the table sits
  * at that edge; once it can scroll that way, the glow shows, so columns
  * hidden off-screen are visibly there. */
@@ -453,7 +494,7 @@ table.tracks thead th {
   color: var(--text-faint); font-weight: 500; font-size: var(--fs-xs); letter-spacing: .06em;
 }
 /* The id column takes what the four counts leave, and a long id wraps
- * rather than pushing them out of the card. */
+ * rather than pushing them out of the detail. */
 table.tracks thead th:first-child { width: 100%; }
 table.tracks tbody th { color: var(--text); white-space: normal; overflow-wrap: anywhere; }
 /* What the track is, under its id and across the whole table. */
@@ -685,24 +726,24 @@ table.tracks .r { text-align: right; }
 
 /* The server's own words when the page could not translate them: a second,
  * smaller line under the Chinese sentence, so the sentence stays readable and
- * nothing is hidden. Used in the form bands, the card's key box, the toast
+ * nothing is hidden. Used in the form bands, the detail's key box, the toast
  * and the empty list. */
 .error-detail {
   display: block; margin-top: 4px; font-family: var(--mono); font-size: var(--fs-sm);
   color: var(--text-muted); overflow-wrap: anywhere;
 }
 
-/* One sentence of a card note with its server words below; a note that lists
+/* One sentence of a note with its server words below; a note that lists
  * several (one per decrypt warning) stacks them with a gap. */
 .note-entry { display: block; }
 .note-entry + .note-entry { margin-top: 8px; }
 
-/* ── What the channel list shows in place of cards ──
- * Anything standing in for the cards is .empty, and goes when cards come. On
+/* ── What the channel list shows in place of channels ──
+ * Anything standing in for the channels is .empty, and goes when they come. On
  * its own it is a line of text: loading, or nothing matches the filter.
  * .empty.state is the list with no channels or with none it could load: a
  * sentence and a button. */
-.empty { grid-column: 1 / -1; color: var(--text-faint); font-size: var(--fs-base); padding: 24px 0; text-align: center; }
+.empty { color: var(--text-faint); font-size: var(--fs-base); padding: 24px 0; text-align: center; }
 .empty.state { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 48px 16px; }
 .empty.state p { color: var(--text-muted); max-width: 520px; text-wrap: balance; }
 .empty.state.failed p { color: var(--danger-text); }
@@ -711,11 +752,18 @@ table.tracks .r { text-align: right; }
 .confirm-body { display: flex; flex-direction: column; gap: 10px; font-size: var(--fs-base); color: var(--text-2); }
 
 /* ── Narrow screens ── */
+/* Up to 1100px the row has no room for the id, the source tag and the uptime:
+ * the detail has them instead, and the title takes what they and the narrower
+ * columns leave. */
 @media (max-width: 1100px) {
-  :root { --card-min-width: 360px; }
+  :root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }
+  .ch-row > .tag.src, .r-up, .ch-id, .ch-cols > :nth-child(2), .ch-cols > :nth-child(7) { display: none; }
+  .d-src .tag, .d-id { display: inline-flex; }
+  .d-up { display: inline; }
+  .content { padding-left: 16px; padding-right: 16px; }
 }
 @media (max-width: 760px) {
-  :root { --card-min-width: 100%; }
+  :root { --row-pad: 14px; }
   .topbar { gap: 8px; padding: 0 16px; }
   .gw-sub { display: none; }
   .logout-btn { width: var(--h-touch); height: var(--h-touch); padding: 0; justify-content: center; }
@@ -733,10 +781,33 @@ table.tracks .r { text-align: right; }
   .filters { overflow-x: auto; flex-wrap: nowrap; width: calc(100% + 8px); margin: -4px; padding: 4px 4px 6px; }
   .ch-actions .btn { height: var(--h-touch); flex: 1; }
   .export-btns .btn { height: var(--h-touch); flex: 1; }
-  .ch-actions .spacer { display: none; }
   .ch-actions .menu-wrap { flex: 1; display: flex; }
   .menu-item { height: var(--h-touch); }
-  .live-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* A channel is two lines: its name and state, then its figures and its
+   * button. A channel in 需要處理 has its sentence, and the button that puts
+   * it right at the sentence's end, between the two. */
+  .ch-cols, .r-chev, .ch-row > .tag.src, .r-up, .r-fig[data-none] { display: none; }
+  .ch-row {
+    grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "figs act";
+    column-gap: 10px; row-gap: 4px; padding-top: 6px; padding-bottom: 8px;
+  }
+  .ch-card[data-group="attention"] .ch-row { row-gap: 4px; padding-top: 6px; padding-bottom: 8px; }
+  .ch-card[data-group="attention"]:not(.open) .ch-row { grid-template-areas: "name state" "note fix" "figs act"; }
+  .ch-card[data-group="attention"]:not(.open) .r-act { display: contents; }
+  .r-name { grid-area: name; }
+  .r-toggle { padding: 8px 0; }
+  .r-state { grid-area: state; }
+  .r-warn { order: -1; }
+  .r-figs { grid-area: figs; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: var(--fs-md); }
+  .r-figs .r-fig { text-align: left; overflow: visible; }
+  .r-figs .r-head { grid-column: auto; flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
+  .r-act { grid-area: act; }
+  .r-act > [data-f="primaryBtn"] { grid-area: fix; justify-self: end; }
+  .r-act > [data-f="playLink"] { grid-area: act; justify-self: end; }
+  .r-note { grid-area: note; grid-column: auto; align-self: center; }
+  /* A button of a row is --h-lg tall, with --h-touch to hit. */
+  .r-act .btn { height: var(--h-lg); position: relative; }
+  .r-act .btn::before { content: ""; position: absolute; inset: -4px; }
   .grid-2 { grid-template-columns: 1fr; }
   .drawer-head, .drawer-body, .drawer-foot { padding-left: 16px; padding-right: 16px; }
 
@@ -772,10 +843,10 @@ table.tracks .r { text-align: right; }
 }
 
 /* ── Reduced motion ──
- * The live pulse is decoration; the LIVE tag carries the same information. */
+ * The chevron's turn is decoration; the row's expanded state is on its toggle. */
 @media (prefers-reduced-motion: reduce) {
-  .dot { animation: none; }
   .btn { transition: none; }
+  .r-chev { transition: none; }
   .drawer, .drawer-overlay.dialog .drawer { animation: none; }
   .ch-keys summary::after, .ch-exports summary::after, .ch-tracks summary::after,
   .export-limits summary::after { transition: none; }

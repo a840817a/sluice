@@ -1,8 +1,10 @@
-// What a channel card shows, decided from one poll's config and status.
+// What a channel's row and detail show, decided from one poll's config and
+// status.
 //
-// Nothing here touches the DOM. cardView returns, per data-f ref of the card
-// template, the values to write; cards.js applies them. A ref the view leaves
-// out, or a property a ref leaves out, keeps whatever the card already shows.
+// Nothing here touches the DOM. cardView returns, per data-f ref of the
+// channel's template, the values to write; cards.js applies them. A ref the
+// view leaves out, or a property a ref leaves out, keeps whatever the row and
+// the detail already show.
 
 import * as fmt from './format.mjs';
 
@@ -15,7 +17,7 @@ function playerURL(id) {
 // is kept as the second line; a kind this page does not know says only that
 // the content cannot be decrypted, with the kind beside the message.
 const DECRYPT_SENTENCE = new Map([
-  ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在這張卡片的「解密金鑰」新增。'],
+  ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。'],
   ['unsupported_scheme', '不支援這種加密方式，內容維持加密。'],
   ['malformed', '加密資料的格式有問題，無法解密。'],
   ['key_unmatched', '這些金鑰還沒有任何內容用到，請確認 KID 是否正確。'],
@@ -109,7 +111,7 @@ const GROUPS = [
   { key: 'stopped', label: '未執行' },
 ];
 
-/** The group a channel's card sits in. */
+/** The group a channel's row sits in. */
 function groupOf(status) {
   if (!status.running) return 'stopped';
   return isDegraded(status) ? 'attention' : 'healthy';
@@ -128,13 +130,72 @@ export function groupChannels(data) {
     .filter(g => g.ids.length > 0);
 }
 
+/** The sort the list starts in, and returns to: by id inside each group. */
+export const DEFAULT_SORT = { key: '', dir: '' };
+
+/**
+ * The sort after the header cell for `key` is clicked: that column ascending,
+ * again descending, a third time the default order.
+ */
+export function nextSort(sort, key) {
+  if (sort.key !== key) return { key, dir: 'asc' };
+  if (sort.dir === 'asc') return { key, dir: 'desc' };
+  return DEFAULT_SORT;
+}
+
+/** The aria-sort value of the header cell for `key` under `sort`. */
+export function ariaSort(sort, key) {
+  if (sort.key !== key) return 'none';
+  return sort.dir === 'desc' ? 'descending' : 'ascending';
+}
+
+/**
+ * What a column sorts by, as the row shows it: the text of the channel's name,
+ * or the number in its figure cell. null when the cell shows a dash, which
+ * sorts after every figure, in either direction.
+ */
+function sortValue(key, id, { config, status }) {
+  const cfg = config || {};
+  const st = status || {};
+  const p = st.progress;
+  const live = !!st.running && (st.mode || 'live') === 'live' && !!p;
+  const positive = n => (Number(n) > 0 ? Number(n) : null);
+  switch (key) {
+    case 'name': return cfg.title || id;
+    case 'rate': return live ? positive(p.segments_per_sec) : null;
+    case 'bw': return live ? positive(p.bytes_per_sec) : null;
+    case 'stored': return st.running && p && p.bytes_stored != null ? Number(p.bytes_stored) : null;
+    default: return null;
+  }
+}
+
+/**
+ * The groups with their ids in the order `sort` asks for, each group on its
+ * own: a sort never moves a channel into another group. Ties, and channels
+ * with no value, keep id order. The default sort returns the groups as given.
+ */
+export function sortGroups(groups, data, sort) {
+  if (!sort.key) return groups;
+  const sign = sort.dir === 'desc' ? -1 : 1;
+  return groups.map(g => {
+    const value = new Map(g.ids.map(id => [id, sortValue(sort.key, id, data[id])]));
+    const ids = g.ids.slice().sort((a, b) => {
+      const x = value.get(a), y = value.get(b);
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+      const by = sort.key === 'name' ? x.localeCompare(y, 'zh-Hant') : x - y;
+      return sign * by;
+    });
+    return { ...g, ids };
+  });
+}
+
 /**
  * The one action a channel's state calls for, or null when it is fine as it is.
  * Restart doubles as "start" on a stopped channel; a failed rebuild retries
  * with the same stopped ingest and recorded files; only a running VOD channel
  * has stored segments to export. Every action must be one the server offers.
- * `remedy` marks an action that puts the channel right, which the card shows
- * solid; an export is a choice, and looks like any other button.
+ * `remedy` marks an action that puts the channel right: its row carries it,
+ * solid. An export is a choice, and sits with the other buttons of the detail.
  */
 function primaryAction(status, degraded) {
   if (!status.running) return canDo(status, 'restart') ? { action: 'restart', label: '啟動', remedy: true } : null;
@@ -145,13 +206,13 @@ function primaryAction(status, degraded) {
 }
 
 /**
- * The card for one channel: { refs, root }.
+ * The row and the detail of one channel: { refs, root }.
  *
  * refs maps a data-f name to what to write there: text, entries (a note's
  * sentences, each with the server's words below it: fmt.noteEntry), hidden,
  * attrs (a null value removes the attribute), variant (the variable class
- * beside fixed ones) and cls (the whole class name). root holds the card element's filter,
- * group and search keys and its state classes.
+ * beside fixed ones) and cls (the whole class name). root holds the channel
+ * element's filter, group and search keys and its state classes.
  *
  * exports is the channel's Exports, newest first, or undefined when the poll
  * brought no news of them (the fetch failed); the Exports box and its count are
@@ -164,19 +225,26 @@ export function cardView(id, cfg, status, exports) {
     refs[name] = { ...prev, ...props, ...(props.attrs ? { attrs: { ...prev.attrs, ...props.attrs } } : {}) };
   };
 
+  // A channel with no title shows its id as the title, and no second id.
   set('title', { text: cfg.title || id });
-  // The line is too narrow for a whole URL: it shows the two parts that tell
-  // sources apart, and the tooltip has the rest.
+  set('id', { text: id, hidden: !cfg.title });
+  // The detail's own copy, for the widths where the row has no room for the id.
+  set('detailId', { text: id });
+  // The detail's line is too narrow for a whole URL: it shows the two parts
+  // that tell sources apart, and the tooltip has the rest.
   const source = fmt.splitURL(cfg.source_url);
   set('url', { attrs: { title: cfg.source_url || '' } });
   set('urlHead', { text: source.head });
   set('urlTail', { text: source.tail });
-  set('id', { text: id });
 
-  set('sourceBadge', { variant: { fixed: 'tag src', cls: fmt.sourceClass(cfg.source_type) }, text: fmt.sourceLabel(cfg.source_type) });
+  // The row has the source tag; the detail repeats it where the row has none.
+  const srcTag = { variant: { fixed: 'tag src', cls: fmt.sourceClass(cfg.source_type) }, text: fmt.sourceLabel(cfg.source_type) };
+  set('sourceBadge', srcTag);
+  set('detailSourceBadge', srcTag);
 
   const mode = status.mode || 'live';
   const degraded = isDegraded(status);
+  const group = groupOf(status);
 
   // One tag carries the whole state: a channel that is not running has no
   // mode worth showing, and a degraded one is still running, so the warning replaces the
@@ -193,21 +261,24 @@ export function cardView(id, cfg, status, exports) {
   }
   set('modeBadge', { variant: { fixed: 'tag', cls: tagClass }, text: tagText });
 
-  // The green pulse says "healthy and live", so a degraded channel loses it.
-  set('liveDot', { hidden: !(status.running && mode === 'live' && !degraded) });
-
   // A channel that is not running answers every public endpoint as one that is
   // not there (ADR-0018), so its player would only say so.
   set('playLink', { hidden: !status.running, attrs: { href: playerURL(id) } });
 
-  // Edit is always on the card; the state may add one headline
-  // action, and everything else lives in the "more" menu.
+  // The row carries the action that puts the channel right (start, restart,
+  // retry); the detail carries edit, stop, an export, and everything else in
+  // the "more" menu.
   const primary = primaryAction(status, degraded);
-  // Stop is a card button of its own, not the headline: a running channel is
+  const remedy = !!primary && primary.remedy;
+  // Stop is a button of its own, not the headline: a running channel is
   // usually fine, and stopping it is an act, not a remedy.
   set('stopBtn', { hidden: !canDo(status, 'stop') });
-  set('primaryBtn', { hidden: !primary, variant: { fixed: 'btn', cls: primary && primary.remedy ? 'btn-main' : '' } });
-  if (primary) set('primaryBtn', { attrs: { 'data-action': primary.action }, text: primary.label });
+  set('primaryBtn', { hidden: !remedy, variant: { fixed: 'btn', cls: 'btn-main' } });
+  set('detailPrimaryBtn', { hidden: !primary || remedy });
+  if (primary) {
+    const to = remedy ? 'primaryBtn' : 'detailPrimaryBtn';
+    set(to, { attrs: { 'data-action': primary.action }, text: primary.label });
+  }
   const inMenu = action => action !== (primary && primary.action);
   const showRestart = status.running && canDo(status, 'restart') && inMenu('restart');
   const showVod = canDo(status, 'transition_to_vod') && inMenu('vod');
@@ -227,12 +298,19 @@ export function cardView(id, cfg, status, exports) {
   set('keysSummary', { text: `解密金鑰（${kids.length}）` });
   set('keyIds', { text: kids.join('\n') });
 
-  progressView(set, status);
+  const headline = progressView(set, status);
   exportProgressView(set, status.export);
   diskUsageView(set, status.disk);
   set('historyLine', { text: status.history ? fmt.historyText(status.history) : '' });
-  historyTrimView(set, status.history);
+  historyTrimView(set, cfg, status.history);
   ingestHoldView(set, status.ingest_hold);
+
+  // A row says how many warnings its detail holds, and a channel that needs
+  // someone says why in a sentence instead: the warnings are in the detail.
+  const warns = warningCount(refs);
+  set('warnCount', { text: `${warns} 則警告`, hidden: warns === 0 || group === 'attention' });
+  const sentence = group === 'attention' ? attentionSentence(refs, status, headline) : '';
+  set('rowNote', { text: sentence, hidden: !sentence });
 
   const tracks = status.tracks || [];
   set('tracksBox', { hidden: tracks.length === 0 });
@@ -249,11 +327,41 @@ export function cardView(id, cfg, status, exports) {
     root: {
       mode: !status.running ? 'stopped' : mode,
       degraded: degraded ? '1' : '',
-      group: groupOf(status),
+      group,
       search: `${cfg.title || ''} ${cfg.source_url || ''} ${id}`.toLowerCase(),
       classes: { degraded, stopped: !status.running },
     },
   };
+}
+
+/**
+ * How many sentences the detail's warning notes hold (the .note.warn ones):
+ * a segment error, the VOD build's warnings (one sentence over them all), each
+ * decrypt warning, a held ingest, a history over its limit. Counted from what
+ * the view writes, so the row cannot say a number the detail does not show.
+ */
+function warningCount(refs) {
+  const shown = name => refs[name] && refs[name].hidden === false;
+  const entries = name => (shown(name) && refs[name].entries ? refs[name].entries.length : 0);
+  return entries('segError') + entries('vodWarning') + entries('decryptWarning')
+    + (shown('ingestHold') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
+}
+
+/** The headline of a failed VOD build: the row's sentence when nothing says more. */
+const VOD_FAILED_HEADLINE = '轉成 VOD 失敗，可以重試';
+
+/**
+ * The one sentence a row in 需要處理 shows under its line: the source error's
+ * sentence; else, for a failed VOD build, the first sentence of the VOD
+ * warning note; else the headline of the state. The server's own words are
+ * left to the detail.
+ */
+function attentionSentence(refs, status, headline) {
+  const first = name => (refs[name] && refs[name].hidden === false && refs[name].entries ? refs[name].entries[0].text : '');
+  const fromSource = first('sourceError');
+  if (fromSource) return fromSource;
+  if ((status.mode || 'live') === 'vod_failed') return first('vodWarning') || VOD_FAILED_HEADLINE;
+  return headline;
 }
 
 /**
@@ -276,21 +384,32 @@ export function trackRowView(t) {
 }
 
 /**
- * The progress block for one channel.
+ * The progress of one channel: what its row's figure cells hold, the notes
+ * about its source and segments, and the facts line of its detail. Returns the
+ * headline of its state as text, which the row says in place of the figures a
+ * channel of that state has none of.
  *
- * The mode decides the shape, and the important case is `live`: it gets a
- * cumulative count and no bar at all. A live stream has no total, and the bug
- * this replaces came from inventing a denominator for it — so the fix is to stop
+ * The mode decides the shape, and the important case is `live`: it gets
+ * figures and no bar at all. A live stream has no total, and the bug this
+ * replaces came from inventing a denominator for it — so the fix is to stop
  * dividing rather than to divide more carefully.
+ *
+ * The cells (擷取速率, 頻寬, 已存), by state:
+ *   live              the three figures
+ *   ingest, VOD       the headline over the rate and bandwidth cells; 已存
+ *   vod_failed        a dash in the rate and bandwidth cells; 已存
+ *   not running       a dash in each
+ * A figure the gateway did not send is a dash, never 0.
  */
 function progressView(set, status) {
   const p = status.progress;
   const mode = status.mode || 'live';
+  const running = !!status.running;
 
   // A VOD completes even when a restart-safety step fails; say what a restart
   // may lose rather than hiding it behind a finished progress line. A failed
   // attempt keeps its warnings too, since they may explain the failure.
-  const vodWarnings = status.running ? status.vod_warnings || [] : [];
+  const vodWarnings = running ? status.vod_warnings || [] : [];
   set('vodWarning', { hidden: vodWarnings.length === 0 });
   if (vodWarnings.length) {
     set('vodWarning', { entries: [vodWarningEntry(vodWarnings, mode === 'vod_failed')] });
@@ -298,83 +417,93 @@ function progressView(set, status) {
 
   // A DASH decrypt channel says what it keeps encrypted, and why it is not
   // served as HLS, in every mode.
-  const decryptWarnings = status.running ? status.decrypt_warnings || [] : [];
+  const decryptWarnings = running ? status.decrypt_warnings || [] : [];
   set('decryptWarning', { hidden: decryptWarnings.length === 0 });
   if (decryptWarnings.length) {
     set('decryptWarning', { entries: decryptWarnings.map(decryptWarningEntry) });
   }
 
-  const live = mode === 'live' && status.running && !!p;
-  set('liveStats', { hidden: !live });
-  set('progPrimary', { hidden: live });
+  const live = mode === 'live' && running && !!p;
+  // The states whose headline stands over the rate and bandwidth cells.
+  const headed = running && (mode === 'static_ingesting' || mode === 'transitioning' || mode === 'vod');
+  set('cellHead', { hidden: !headed });
+  set('cellRate', { hidden: headed });
+  set('cellBw', { hidden: headed });
 
-  if (!status.running || !p) {
-    set('progMain', { cls: 'prog-idle', text: '—' });
-    set('progUnit', { text: '' });
-    set('progBar', { hidden: true });
+  figure(set, 'cellRate', 'statRate', 'statRateU', live ? fmt.segRate(p.segments_per_sec) : '');
+  figure(set, 'cellBw', 'statBw', 'statBwU', live ? fmt.byteRate(p.bytes_per_sec) : '');
+  figure(set, 'cellStored', 'statBytes', 'statBytesU', running && p && p.bytes_stored != null ? fmt.bytes(p.bytes_stored) : '');
+  // The uptime is not 0 when the gateway did not say: a running channel
+  // without a start time shows a dash, and one that is not running, nothing.
+  set('rowUp', { text: running ? (p && fmt.since(p.started_at)) || '—' : '' });
+
+  const head = headline => {
+    set('progMain', { text: headline.main });
+    set('progUnit', { text: headline.unit || '' });
+    set('progBar', headline.bar || { hidden: true });
+    const text = `${headline.main}${headline.unit ? ` ${headline.unit}` : ''}`;
+    // The cell cuts what does not fit; the tooltip has all of it.
+    set('cellHead', { attrs: { title: text, 'data-none': headline.main === '—' ? '' : null } });
+    return text;
+  };
+
+  if (!running || !p) {
+    set('factSegs', { text: '' });
     ['metaRate', 'metaEta', 'metaQueue', 'metaUptime', 'metaSource', 'metaExtra']
       .forEach(k => set(k, { text: '' }));
-    return;
+    return head({ main: '—' });
   }
 
   const stored = p.segments_stored || 0;
   const total = p.total_segments || 0;
   const hasTotal = !!p.total_known && total > 0 && !p.total_capped;
-
-  set('progMain', {
-    cls: mode === 'vod' ? 'prog-done' : mode === 'transitioning' || mode === 'vod_failed' ? 'prog-text' : '',
-  });
+  let headlineText = '';
 
   if (mode === 'static_ingesting' && p.total_known && total > 0) {
     // A capped total is a floor, so it is shown with a ≥ and drives no bar.
     if (p.total_capped) {
-      set('progMain', { text: `${fmt.int(stored)} / ≥${fmt.int(total)}` });
-      set('progUnit', { text: '段（來源數量過大，總數為下限）' });
-      set('progBar', { hidden: true });
+      headlineText = head({ main: `${fmt.int(stored)} / ≥${fmt.int(total)}`, unit: '段（來源數量過大，總數為下限）' });
     } else {
-      set('progMain', { text: `${fmt.int(stored)} / ${fmt.int(total)}` });
-      set('progUnit', { text: `段（${fmt.pct(stored, total)}%）` });
-      set('progBar', {
-        hidden: false,
-        attrs: { max: String(total), value: String(Math.min(stored, total)) },
-        variant: { fixed: 'prog-bar', cls: stored >= total ? 'done' : '' },
+      headlineText = head({
+        main: `${fmt.int(stored)} / ${fmt.int(total)}`,
+        unit: `段（${fmt.pct(stored, total)}%）`,
+        bar: {
+          hidden: false,
+          attrs: { max: String(total), value: String(Math.min(stored, total)) },
+          variant: { fixed: 'prog-bar', cls: stored >= total ? 'done' : '' },
+        },
       });
     }
   } else if (mode === 'vod_failed') {
-    set('progMain', { text: '轉成 VOD 失敗，可以重試' });
+    headlineText = VOD_FAILED_HEADLINE;
+    // No figures come with a failed build; its headline is the row's sentence.
+    set('progMain', { text: headlineText });
     set('progUnit', { text: '' });
     set('progBar', { hidden: true });
   } else if (mode === 'transitioning') {
-    set('progMain', { text: '正在轉成 VOD…' });
-    set('progUnit', { text: '' });
     // Completion includes draining downloads and rebuilding the index; there
     // is no reliable percentage for the whole operation.
-    set('progBar', { hidden: false, attrs: { value: null }, variant: { fixed: 'prog-bar', cls: '' } });
+    headlineText = head({ main: '正在轉成 VOD…', bar: { hidden: false, attrs: { value: null }, variant: { fixed: 'prog-bar', cls: '' } } });
   } else if (mode === 'vod') {
-    set('progMain', { text: `完成 · ${fmt.int(stored)}` });
-    set('progUnit', {
-      text: hasTotal && total !== stored
-        ? `/ ${fmt.int(total)} 段`
-        : '段',
+    headlineText = head({
+      main: `完成 · ${fmt.int(stored)}`,
+      unit: hasTotal && total !== stored ? `/ ${fmt.int(total)} 段` : '段',
     });
-    set('progBar', { hidden: true });
   } else if (!live) {
     // An ingest whose total is not known yet: a cumulative count, no bar.
-    set('progMain', { text: `已處理 ${fmt.int(stored)}` });
-    set('progUnit', { text: `段 · ${fmt.bytes(p.bytes_stored || 0)}` });
-    set('progBar', { hidden: true });
+    headlineText = head({ main: `已處理 ${fmt.int(stored)}`, unit: `段 · ${fmt.bytes(p.bytes_stored || 0)}` });
   } else {
-    // live: no denominator and no bar. The rate leads, because a cumulative
-    // count only ever grows and says nothing about whether the channel is well.
-    stat(set, 'statRate', 'statRateU', fmt.segRate(p.segments_per_sec));
-    stat(set, 'statBw', 'statBwU', fmt.byteRate(p.bytes_per_sec));
-    set('statSegs', { text: fmt.int(stored) });
-    stat(set, 'statBytes', 'statBytesU', fmt.bytes(p.bytes_stored || 0));
+    headlineText = `已處理 ${fmt.int(stored)} 段`;
+    set('progMain', { text: '' });
+    set('progUnit', { text: '' });
     set('progBar', { hidden: true });
   }
 
-  // ── secondary line ──
-  // A live card shows the rate in its stats, so the line leaves it out.
+  // ── facts line of the detail ──
+  // A live channel has no headline to count by, so the detail says how many
+  // segments it has handled; the rate is in its row.
+  set('factSegs', { text: live ? `已處理 ${fmt.int(stored)} 段` : '' });
+  // Live shows the rate in its row, so the line leaves it out.
   const rate = live ? '' : fmt.segRate(p.segments_per_sec);
   const bps = fmt.byteRate(p.bytes_per_sec);
   set('metaRate', { text: rate ? (bps ? `${rate}（${bps}）` : rate) : '' });
@@ -383,6 +512,8 @@ function progressView(set, status) {
 
   set('metaQueue', { text: p.queue_depth ? `佇列 ${fmt.int(p.queue_depth)}` : '' });
 
+  // The row has the uptime on a wide screen; the detail has it where the row
+  // has no room for it.
   const up = fmt.since(p.started_at);
   set('metaUptime', { text: up ? `已執行 ${up}` : '' });
 
@@ -410,22 +541,25 @@ function progressView(set, status) {
   if (segErr) {
     set('segError', { entries: [segmentErrorEntry(segErr)] });
   }
+  return headlineText;
 }
 
 /**
- * A formatted quantity such as "1.3 MiB/秒" as a figure and a smaller unit. An
- * idle rate formats as '' and shows as a dash.
+ * A formatted quantity such as "1.3 MiB/秒" as a figure and a smaller unit, in
+ * the cell named cellRef. A quantity that is idle or missing formats as '' and
+ * shows as a dash; the cell is marked, so a phone can leave it out.
  */
-function stat(set, numRef, unitRef, formatted) {
+function figure(set, cellRef, numRef, unitRef, formatted) {
   const at = formatted.lastIndexOf(' ');
   set(numRef, { text: formatted ? formatted.slice(0, at) : '—' });
   set(unitRef, { text: formatted ? formatted.slice(at + 1) : '' });
+  set(cellRef, { attrs: { 'data-none': formatted ? null : '' } });
 }
 
 /**
  * The newest Export of the channel, in any state, as one line and a bar. The
  * bar is determinate only while a running Export reports a total; its list of
- * files and their buttons are the card's Exports box, drawn by cards.js.
+ * files and their buttons are the detail's Exports box, drawn by cards.js.
  */
 function exportProgressView(set, job) {
   set('exportBox', { hidden: !job });
@@ -445,9 +579,11 @@ function exportProgressView(set, job) {
 /**
  * What a limited channel has deleted since it started, and, when it is over
  * its limit, that the live window keeps it there. Other modes, and a limited
- * channel that has deleted nothing, show neither.
+ * channel that has deleted nothing, show neither. The history line itself is
+ * there only when it says something a default would not: the channel sets its
+ * own history, or something was deleted, or it is over its limit.
  */
-function historyTrimView(set, history) {
+function historyTrimView(set, cfg, history) {
   const limited = !!history && history.mode === 'limited';
   const files = limited ? Number(history.trimmed_files) || 0 : 0;
   set('historyTrimmed', {
@@ -456,13 +592,14 @@ function historyTrimView(set, history) {
   });
   const over = limited && !!history.over_limit;
   set('historyOver', { hidden: !over, text: over ? '容量超過上限，直播視窗內的片段不會刪除' : '' });
+  set('historyBox', { hidden: !(cfg.history || files > 0 || over) });
 }
 
 /** Why a channel's ingest is held, by the reason the status gives. */
 const HOLD_REASON = { low_disk_space: '磁碟空間不足' };
 
 /**
- * A held ingest is the gateway's doing, not a fault of the channel: the card
+ * A held ingest is the gateway's doing, not a fault of the channel: the detail
  * says so in the warning box and keeps its mode badge and its group. A reason
  * this page has no words for still reads as held.
  */
@@ -478,7 +615,7 @@ function ingestHoldView(set, hold) {
  * What the channel's directory holds on disk, its Exports apart. Unlike 已存
  * (bytes written since the channel last started) it counts what is there now,
  * and it is absent from the status until the first measurement has finished:
- * that says 計算中, never 0.
+ * that says 計算中, never 0. Exports are named only when there are some.
  */
 function diskUsageView(set, disk) {
   set('diskMeasuring', { hidden: !!disk });
@@ -486,6 +623,7 @@ function diskUsageView(set, disk) {
   if (!disk) return;
   set('diskData', { text: fmt.bytes(disk.data_bytes) });
   set('diskExport', { text: fmt.bytes(disk.export_bytes) });
+  set('diskExportBox', { hidden: !(disk.export_bytes > 0) });
 }
 
 /**
