@@ -208,7 +208,7 @@ func TestVODTransitionAsksForAWalk(t *testing.T) {
 	})
 }
 
-// channelSeries counts the mpd_channel_disk_bytes series of channel id.
+// channelSeries counts the sluice_channel_disk_bytes series of channel id.
 func channelSeries(t *testing.T, id string) int {
 	t.Helper()
 	families, err := prometheus.DefaultGatherer.Gather()
@@ -217,7 +217,7 @@ func channelSeries(t *testing.T, id string) int {
 	}
 	n := 0
 	for _, fam := range families {
-		if fam.GetName() != "mpd_channel_disk_bytes" {
+		if fam.GetName() != "sluice_channel_disk_bytes" {
 			continue
 		}
 		for _, metric := range fam.GetMetric() {

@@ -224,7 +224,7 @@ func series(t *testing.T, channel string) int {
 	}
 	n := 0
 	for _, fam := range families {
-		if fam.GetName() != "mpd_channel_disk_bytes" {
+		if fam.GetName() != "sluice_channel_disk_bytes" {
 			continue
 		}
 		for _, m := range fam.GetMetric() {

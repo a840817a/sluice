@@ -152,7 +152,7 @@ for a channel whose history is `window`. For `all` it deletes nothing, and
 holds AES-128 content keys, so it is not merely a disposable cache.
 
 To see the use from the gateway, read `GET /admin/api/disk` or the
-`mpd_channel_disk_bytes` and `mpd_data_dir_free_bytes` metrics (see
+`sluice_channel_disk_bytes` and `sluice_data_dir_free_bytes` metrics (see
 [Disk use](#disk-use)). When free space runs low the gateway warns and then holds
 ingest rather than let writes fail (see [Low free space](#low-free-space)).
 
@@ -717,15 +717,15 @@ material are recorded alongside them.
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
-| `mpd_segments_fetched_total` | Counter | `channel`, `status` | Fetch attempts by result (`ok`, `error`, `write_error`) |
-| `mpd_segments_published_total` | Counter | `channel`, `media_type` | Segments that passed the A/V barrier |
-| `mpd_broker_queue_depth` | Gauge | `channel` | Current task queue depth |
-| `mpd_segment_write_duration_seconds` | Histogram | — | Atomic write latency |
-| `mpd_channel_disk_bytes` | Gauge | `channel`, `kind` | Bytes a configured channel's directory holds; `kind` is `data` or `exports`. Removed when the channel is deleted |
-| `mpd_data_dir_free_bytes` | Gauge | — | Bytes an unprivileged process can still write on the filesystem under `data_dir`; kept as it was where unknown |
-| `mpd_data_dir_total_bytes` | Gauge | — | Size of that filesystem; kept as it was where unknown |
-| `mpd_data_dir_low_space_state` | Gauge | — | `0` ok, `1` below `store.low_space.warn`, `2` below `store.low_space.stop` and not yet back to twice it (ingest held) |
-| `mpd_data_dir_low_space_threshold_bytes` | Gauge | `level` | The two levels, `level` being `warn` or `stop`; `0` for a level that is off |
+| `sluice_segments_fetched_total` | Counter | `channel`, `status` | Fetch attempts by result (`ok`, `error`, `decrypt_error`, `write_error`) |
+| `sluice_segments_published_total` | Counter | `channel`, `media_type` | Segments that passed the A/V barrier |
+| `sluice_broker_queue_depth` | Gauge | `channel` | Current task queue depth |
+| `sluice_segment_write_duration_seconds` | Histogram | — | Atomic write latency |
+| `sluice_channel_disk_bytes` | Gauge | `channel`, `kind` | Bytes a configured channel's directory holds; `kind` is `data` or `exports`. Removed when the channel is deleted |
+| `sluice_data_dir_free_bytes` | Gauge | — | Bytes an unprivileged process can still write on the filesystem under `data_dir`; kept as it was where unknown |
+| `sluice_data_dir_total_bytes` | Gauge | — | Size of that filesystem; kept as it was where unknown |
+| `sluice_data_dir_low_space_state` | Gauge | — | `0` ok, `1` below `store.low_space.warn`, `2` below `store.low_space.stop` and not yet back to twice it (ingest held) |
+| `sluice_data_dir_low_space_threshold_bytes` | Gauge | `level` | The two levels, `level` being `warn` or `stop`; `0` for a level that is off |
 
 Metrics are available at `GET /metrics` (no auth required; restrict via firewall in production).
 
