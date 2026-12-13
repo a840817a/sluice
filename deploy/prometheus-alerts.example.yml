@@ -9,9 +9,9 @@
 groups:
   - name: sluice-channels
     rules:
-      # A channel's VOD transition failed. Look at the channel's card in the
+      # A channel's VOD transition failed. Look at the channel in the
       # admin page (VOD warnings) and the "VOD rebuild failed" log line, fix the
-      # cause, then retry the transition from the card.
+      # cause, then retry the transition from its row.
       - alert: SluiceChannelVODFailed
         expr: sluice_channel_state{state="vod_failed"} == 1
         for: 5m

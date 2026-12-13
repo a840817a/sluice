@@ -16,12 +16,12 @@
 // reach this page unescaped, so they are written exclusively via textContent.
 
 import { exportFileURL } from './api.js';
-import { DEFAULT_SORT, ariaSort, cardView, groupChannels, nextSort, sortGroups, trackRowView } from './card-view.mjs';
+import { DEFAULT_SORT, ariaSort, itemView, groupChannels, nextSort, sortGroups, trackRowView } from './item-view.mjs';
 import { exportRowView, groupExports } from './export-drawer.mjs';
 import * as fmt from './format.mjs';
 
 /** id → { root, refs, trackRows } for every channel currently in the DOM. */
-const cards = new Map();
+const items = new Map();
 
 /** group key → the heading its channels sit under. A heading is made once and kept. */
 const groupHeads = new Map();
@@ -34,7 +34,7 @@ const openIDs = new Set();
 /** Makes the id of each detail, which its toggle names. */
 let detailSeq = 0;
 
-/** The sort the operator chose in the column header (card-view.mjs). */
+/** The sort the operator chose in the column header (item-view.mjs). */
 let sort = DEFAULT_SORT;
 
 /** What the last render drew, so a click on a column can sort it again. */
@@ -163,9 +163,9 @@ export function collectRefs(root) {
 }
 
 /** A named ref of a channel; one the template lacks is a bug, not a value to skip. */
-function cardRef(card, name) {
-  const el = card.refs[name];
-  if (!el) throw new Error(`card ref missing: ${name}`);
+function itemRef(item, name) {
+  const el = item.refs[name];
+  if (!el) throw new Error(`item ref missing: ${name}`);
   return el;
 }
 
@@ -178,29 +178,29 @@ const trackRowTpl = () => document.getElementById('trackRowTpl');
  * A track is a <tbody> of two rows. The server sorts tracks stably, so they
  * keep their positions across polls.
  */
-function renderTracks(card, tracks) {
+function renderTracks(item, tracks) {
   const list = tracks || [];
   const seen = new Set();
   list.forEach(t => {
     const key = `${t.period_id}/${t.as_id}/${t.rep_id}`;
     seen.add(key);
 
-    let row = card.trackRows.get(key);
+    let row = item.trackRows.get(key);
     if (!row) {
       const frag = trackRowTpl().content.cloneNode(true);
       const root = frag.querySelector('tbody');
       row = { root, refs: collectRefs(root) };
-      card.trackRows.set(key, row);
-      cardRef(card, 'tracksTable').appendChild(root);
+      item.trackRows.set(key, row);
+      itemRef(item, 'tracksTable').appendChild(root);
     }
 
     applyRefs(row.refs, trackRowView(t).refs, 'track row');
   });
 
-  card.trackRows.forEach((row, key) => {
+  item.trackRows.forEach((row, key) => {
     if (!seen.has(key)) {
       row.root.remove();
-      card.trackRows.delete(key);
+      item.trackRows.delete(key);
     }
   });
 }
@@ -276,11 +276,11 @@ export function applyRefs(refs, viewRefs, what) {
   });
 }
 
-/** Writes a cardView into a channel: its refs, then the channel element's own keys. */
-function applyView(card, view) {
-  applyRefs(card.refs, view.refs, 'card');
+/** Writes an itemView into a channel: its refs, then the channel element's own keys. */
+function applyView(item, view) {
+  applyRefs(item.refs, view.refs, 'item');
 
-  const root = card.root;
+  const root = item.root;
   if (root.dataset.mode !== view.root.mode) root.dataset.mode = view.root.mode;
   if (root.dataset.degraded !== view.root.degraded) root.dataset.degraded = view.root.degraded;
   if (root.dataset.group !== view.root.group) root.dataset.group = view.root.group;
@@ -289,10 +289,10 @@ function applyView(card, view) {
 }
 
 /** exports: this channel's Exports, newest first, or undefined for no news. */
-function renderCard(card, id, cfg, status, exports) {
-  applyView(card, cardView(id, cfg, status, exports));
-  renderTracks(card, status.tracks);
-  if (exports) renderExportRows(cardRef(card, 'exportsList'), exports, false);
+function renderItem(item, id, cfg, status, exports) {
+  applyView(item, itemView(id, cfg, status, exports));
+  renderTracks(item, status.tracks);
+  if (exports) renderExportRows(itemRef(item, 'exportsList'), exports, false);
 }
 
 // ── opening a row ───────────────────────────────────────────────────────────
@@ -309,21 +309,21 @@ export function isOpen(id) {
  * stop taking it, moves it to the toggle.
  */
 export function setOpen(id, open) {
-  const card = cards.get(id);
-  if (!card || openIDs.has(id) === open) return;
-  const { toggle, detail } = card.refs;
+  const item = items.get(id);
+  if (!item || openIDs.has(id) === open) return;
+  const { toggle, detail } = item.refs;
   const active = document.activeElement;
   const focusInside = !open && !!active && detail.contains(active);
   if (open) openIDs.add(id); else openIDs.delete(id);
-  paintOpen(card, open);
+  paintOpen(item, open);
   if (focusInside) toggle.focus();
 }
 
 /** Writes what shows a row open or closed: aria-expanded, hidden and the open class. */
-function paintOpen(card, open) {
-  patchAttr(card.refs.toggle, 'aria-expanded', String(open));
-  patchHidden(card.refs.detail, !open);
-  card.root.classList.toggle('open', open);
+function paintOpen(item, open) {
+  patchAttr(item.refs.toggle, 'aria-expanded', String(open));
+  patchHidden(item.refs.detail, !open);
+  item.root.classList.toggle('open', open);
 }
 
 /** Opens a closed detail and closes an open one. */
@@ -336,9 +336,9 @@ export function toggleOpen(id) {
  * so does a click on the row anywhere that is not itself a button or a link
  * (the play link and the row's action keep their own meaning).
  */
-function wireToggle(card, id) {
-  card.refs.toggle.addEventListener('click', () => toggleOpen(id));
-  card.refs.row.addEventListener('click', e => {
+function wireToggle(item, id) {
+  item.refs.toggle.addEventListener('click', () => toggleOpen(id));
+  item.refs.row.addEventListener('click', e => {
     if (e.target.closest('a, button')) return;
     toggleOpen(id);
   });
@@ -379,7 +379,7 @@ export function initColumns(header) {
 
 /** Puts the headings and channels of the groups in the container, in order. */
 function place(container, groups) {
-  placeInOrder(container, groups.flatMap(g => [groupHead(g), ...g.ids.map(id => cards.get(id).root)]));
+  placeInOrder(container, groups.flatMap(g => [groupHead(g), ...g.ids.map(id => items.get(id).root)]));
 }
 
 /**
@@ -443,7 +443,7 @@ export function placeInOrder(container, nodes) {
  * @param {Array|null} exports the /admin/api/exports payload, newest first, or
  *   null when that fetch failed: each channel then keeps the list it shows
  */
-export function renderCards(container, data, exports) {
+export function renderItems(container, data, exports) {
   const groups = groupChannels(data);
   const ids = groups.flatMap(g => g.ids);
 
@@ -461,8 +461,8 @@ export function renderCards(container, data, exports) {
   });
 
   if (!ids.length) {
-    cards.forEach(card => card.root.remove());
-    cards.clear();
+    items.forEach(item => item.root.remove());
+    items.clear();
     openIDs.clear();
     groupHeads.clear();
     drawn = { container, groups: [], data: {} };
@@ -487,32 +487,32 @@ export function renderCards(container, data, exports) {
   // Drop the placeholder/empty paragraph once there is something to show.
   container.querySelectorAll('.empty').forEach(el => el.remove());
 
-  const tpl = document.getElementById('channelCardTpl');
+  const tpl = document.getElementById('channelItemTpl');
   const byChannel = exports ? groupExports(exports, data).byChannel : null;
 
   ids.forEach(id => {
-    let card = cards.get(id);
-    if (!card) {
+    let item = items.get(id);
+    if (!item) {
       const frag = tpl.content.cloneNode(true);
-      const root = frag.querySelector('.ch-card');
+      const root = frag.querySelector('.ch-item');
       root.dataset.channelId = id;
-      card = { root, refs: collectRefs(root), trackRows: new Map() };
+      item = { root, refs: collectRefs(root), trackRows: new Map() };
       // The toggle names its detail, which the page cannot find by anything
       // else: one id per channel, made once.
-      cardRef(card, 'detail').id = `ch-detail-${++detailSeq}`;
-      cardRef(card, 'toggle').setAttribute('aria-controls', card.refs.detail.id);
-      wireToggle(card, id);
-      paintOpen(card, false);
-      cards.set(id, card);
+      itemRef(item, 'detail').id = `ch-detail-${++detailSeq}`;
+      itemRef(item, 'toggle').setAttribute('aria-controls', item.refs.detail.id);
+      wireToggle(item, id);
+      paintOpen(item, false);
+      items.set(id, item);
     }
-    renderCard(card, id, data[id].config || {}, data[id].status || {}, byChannel ? byChannel.get(id) || [] : undefined);
+    renderItem(item, id, data[id].config || {}, data[id].status || {}, byChannel ? byChannel.get(id) || [] : undefined);
   });
 
   // Remove channels that are gone, and forget that they were open.
-  cards.forEach((card, id) => {
+  items.forEach((item, id) => {
     if (!(id in data)) {
-      card.root.remove();
-      cards.delete(id);
+      item.root.remove();
+      items.delete(id);
       openIDs.delete(id);
     }
   });

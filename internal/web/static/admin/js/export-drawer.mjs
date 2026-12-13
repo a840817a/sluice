@@ -247,7 +247,7 @@ export function exportActions({ api, confirm, notify, changed }) {
 }
 
 /**
- * Splits one poll's Exports by where they are shown: a card's own list for a
+ * Splits one poll's Exports by where they are shown: an item's own list for a
  * channel that exists, and the page-level list for the Exports whose channel is
  * gone. `channels` is the /admin/api/channels payload, id → {config, status}.
  */
@@ -296,7 +296,7 @@ const STATE_TAG = { queued: 'stopped', running: 'ingesting', completed: 'ok', fa
 /**
  * What one row of an Exports list shows, as { refs } over the data-f names of
  * the row template. `showChannel` is false where the row sits inside its
- * channel's own card, which then names no channel.
+ * channel's own item, which then names no channel.
  */
 export function exportRowView(job, showChannel) {
   let size = '';

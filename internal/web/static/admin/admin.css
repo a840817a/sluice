@@ -282,7 +282,7 @@ input, select { font: inherit; }
 .ch-group.attention { color: var(--danger-text); }
 .ch-group.stopped { color: var(--text-muted); }
 /* Room above a heading that follows another group's rows. */
-.ch-card:not([hidden]) ~ .ch-group { margin-top: 20px; }
+.ch-item:not([hidden]) ~ .ch-group { margin-top: 20px; }
 
 /* The column names, on the grid of the rows below. */
 .ch-cols {
@@ -300,11 +300,11 @@ input, select { font: inherit; }
 .col-dir { color: var(--accent); }
 
 /* Rows are stacked with one border between them. */
-.ch-card {
+.ch-item {
   min-width: 0; margin-top: -1px;
   background: var(--surface); border: 1px solid var(--border-subtle);
 }
-.ch-card.open { background: var(--surface-3); }
+.ch-item.open { background: var(--surface-3); }
 .ch-row {
   display: grid; grid-template-columns: var(--ch-cols); align-items: center; column-gap: 12px;
   min-height: var(--h-touch); padding: 0 var(--row-pad); cursor: pointer;
@@ -313,12 +313,12 @@ input, select { font: inherit; }
 .ch-row > * { min-width: 0; }
 .ch-row:hover { background: var(--surface-3); }
 /* A channel that needs someone: an edge, and its sentence on a line of its own. */
-.ch-card[data-group="attention"] .ch-row {
+.ch-item[data-group="attention"] .ch-row {
   padding-top: 10px; padding-bottom: 10px; row-gap: 8px;
   box-shadow: inset 3px 0 0 var(--danger);
 }
 .r-note { grid-column: 1 / -1; color: var(--danger-text); font-size: var(--fs-md); }
-.ch-card.open .r-note { display: none; }
+.ch-item.open .r-note { display: none; }
 
 /* The title is the toggle. The id sits beside it and gives way first. */
 .r-name { display: flex; align-items: center; align-self: stretch; }
@@ -327,21 +327,21 @@ input, select { font: inherit; }
   text-align: left; font: inherit; font-weight: 600; color: inherit;
 }
 .ch-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-card.stopped .ch-title { color: var(--text-muted); }
+.ch-item.stopped .ch-title { color: var(--text-muted); }
 /* An open row shows its title whole, on as many lines as it needs. The other
  * cells stay on the title's first line: the row aligns to the top and each
  * cell is one button high, like the first line of the title. */
-.ch-card.open .ch-title { white-space: normal; overflow-wrap: anywhere; }
+.ch-item.open .ch-title { white-space: normal; overflow-wrap: anywhere; }
 /* Its id does not give way then: it takes the line under the title, whole. */
-.ch-card.open .r-name { flex-wrap: wrap; }
-.ch-card.open .ch-id { flex: 0 0 100%; margin-left: 0; white-space: normal; overflow-wrap: anywhere; }
+.ch-item.open .r-name { flex-wrap: wrap; }
+.ch-item.open .ch-id { flex: 0 0 100%; margin-left: 0; white-space: normal; overflow-wrap: anywhere; }
 @media (min-width: 761px) {
-  .ch-card.open .ch-row { align-items: start; padding-top: 8px; padding-bottom: 8px; }
-  .ch-card.open .ch-row > * { min-height: var(--h-sm); }
-  .ch-card.open .r-name { align-items: flex-start; }
-  .ch-card.open .r-toggle { padding: 3px 0; }
-  .ch-card.open .ch-row > .tag.src { margin-top: 1px; }
-  .ch-card.open .r-fig, .ch-card.open .r-up { line-height: var(--h-sm); }
+  .ch-item.open .ch-row { align-items: start; padding-top: 8px; padding-bottom: 8px; }
+  .ch-item.open .ch-row > * { min-height: var(--h-sm); }
+  .ch-item.open .r-name { align-items: flex-start; }
+  .ch-item.open .r-toggle { padding: 3px 0; }
+  .ch-item.open .ch-row > .tag.src { margin-top: 1px; }
+  .ch-item.open .r-fig, .ch-item.open .r-up { line-height: var(--h-sm); }
 }
 .ch-id {
   /* The id gives way first: it shrinks a million times faster than the title. */
@@ -373,7 +373,7 @@ input, select { font: inherit; }
 .r-act .btn { height: var(--h-sm); min-height: 0; padding: 0 12px; }
 .r-play { color: var(--text-2); }
 .r-chev { flex: none; margin-left: 4px; color: var(--text-faint); transition: transform .15s; }
-.ch-card.open .r-chev { transform: rotate(180deg); }
+.ch-item.open .r-chev { transform: rotate(180deg); }
 
 /* The detail, with the open row's background. */
 .ch-detail { display: flex; flex-direction: column; gap: 10px; padding: 6px var(--row-pad) 18px; }
@@ -791,9 +791,9 @@ table.tracks .r { text-align: right; }
     grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "figs act";
     column-gap: 10px; row-gap: 4px; padding-top: 6px; padding-bottom: 8px;
   }
-  .ch-card[data-group="attention"] .ch-row { row-gap: 4px; padding-top: 6px; padding-bottom: 8px; }
-  .ch-card[data-group="attention"]:not(.open) .ch-row { grid-template-areas: "name state" "note fix" "figs act"; }
-  .ch-card[data-group="attention"]:not(.open) .r-act { display: contents; }
+  .ch-item[data-group="attention"] .ch-row { row-gap: 4px; padding-top: 6px; padding-bottom: 8px; }
+  .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-areas: "name state" "note fix" "figs act"; }
+  .ch-item[data-group="attention"]:not(.open) .r-act { display: contents; }
   .r-name { grid-area: name; }
   .r-toggle { padding: 8px 0; }
   .r-state { grid-area: state; }

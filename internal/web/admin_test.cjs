@@ -155,22 +155,22 @@ afterEach(() => {
 // the entry points that take Go data checked (checkedNamespace). The real
 // modules hand each other what they were given, so the data stays checked as
 // it travels down.
-// What cards.js imports: the real view modules (set below, once loaded), and a
+// What items.js imports: the real view modules (set below, once loaded), and a
 // fake api for the file URL.
-const cardsImports = { './api.js': { exportFileURL: id => `/admin/api/exports/${id}/file` } };
-let fmt, cardViewModule, cardView, channelForm, dashboard, exportDrawer;
+const itemsImports = { './api.js': { exportFileURL: id => `/admin/api/exports/${id}/file` } };
+let fmt, itemViewModule, itemView, channelForm, dashboard, exportDrawer;
 before(async () => {
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
     trackSpec: [['TrackStats']], reasonText: [['Reason']], exportErrorText: [['Failure']],
     exportActive: [['Job']], exportPercent: [['Job']], exportLine: [['Job']], holeRanges: [['Hole']],
     repOptionLabel: [['RepOption']], includedText: [['IncludedTrack']],
   });
-  cardViewModule = checkedNamespace(await import('./static/admin/js/card-view.mjs'), {
-    cardView: [[null, 'PublicConfig', 'ChannelStatus', '[]Job']], trackRowView: [['TrackStats']],
+  itemViewModule = checkedNamespace(await import('./static/admin/js/item-view.mjs'), {
+    itemView: [[null, 'PublicConfig', 'ChannelStatus', '[]Job']], trackRowView: [['TrackStats']],
     isDegraded: [['ChannelStatus']], groupChannels: [['map[string]ChannelInfo']],
     summarize: [['map[string]ChannelInfo']], sourceLabel: [['SourceStatus']],
   });
-  ({ cardView } = cardViewModule);
+  ({ itemView } = itemViewModule);
   channelForm = checkedNamespace(await import('./static/admin/js/channel-form.mjs'), {
     // What an add or an edit sends: a Config (an add may also send an id,
     // which the form does not).
@@ -198,20 +198,20 @@ before(async () => {
       };
     },
   });
-  Object.assign(cardsImports, {
-    './card-view.mjs': cardViewModule, './export-drawer.mjs': exportDrawer, './format.mjs': fmt,
+  Object.assign(itemsImports, {
+    './item-view.mjs': itemViewModule, './export-drawer.mjs': exportDrawer, './format.mjs': fmt,
   });
 });
-// What cardView writes to each ref of channel c, titled T.
-const view = status => cardView('c', { title: 'T' }, status).refs;
+// What itemView writes to each ref of channel c, titled T.
+const view = status => itemView('c', { title: 'T' }, status).refs;
 // What the page scripts' tests share: the harness, fakeEl, deferred and plain.
 const { domHarness: harness, fakeEl, deferred, plain } = require('./domharness.cjs');
 // The page scripts' entry points that take Go data, checked as the view modules
 // are (checkedNamespace): what each is given, as its types. The scripts call
 // each other through these names too, which only repeats the check.
 const DOM_ENTRIES = {
-  'cards.js': {
-    renderCards: [[null, 'map[string]ChannelInfo', '[]Job']], renderExportRows: [[null, '[]Job']], renderTracks: [[null, '[]TrackStats']],
+  'items.js': {
+    renderItems: [[null, 'map[string]ChannelInfo', '[]Job']], renderExportRows: [[null, '[]Job']], renderTracks: [[null, '[]TrackStats']],
   },
   'exports.js': { renderExports: [['[]Job', 'map[string]ChannelInfo']] },
 };
@@ -256,14 +256,14 @@ function overlayPage() {
       active = el; log.push(name);
     },
   });
-  // A control on the page behind the overlays, such as a card's button.
+  // A control on the page behind the overlays, such as an item's button.
   const onPage = name => focusable(Object.assign(fakeEl('button'), { closest: () => null }), name, shell);
   const overlay = (id, { safe = false, field = false } = {}) => {
     const el = Object.assign(fakeEl(), { id, inert: false, closest: () => null });
     el.safe = safe ? focusable(fakeEl('button'), `${id}.safe`, el) : null;
     el.field = field ? focusable(fakeEl('input'), `${id}.field`, el) : null;
     el.querySelector = sel => (sel === '[data-autofocus]' ? el.safe : sel.startsWith('input') ? el.field : null);
-    // What the click on the card inside the overlay targets.
+    // What the click on the item inside the overlay targets.
     el.drawer = Object.assign(fakeEl(), { closest: () => null });
     overlays[id] = el;
     return el;
@@ -339,7 +339,7 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
   };
   add('headerRowTpl', { content: { cloneNode: () => ({ querySelector: () => row() }) } });
   const document = Object.assign(Object.create(page.document), { getElementById: id => nodes.get(id) || null, createElement: fakeEl });
-  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports });
   // The api's answer is given by the type the names file gives the call, and
   // the body the UI sends is held to the call's request type.
   const request = (call, bodyAt) => (...args) => {
@@ -354,7 +354,7 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
     FormData: FormData || class { entries() { return [['title', 'draft']]; } },
     imports: {
       './api.js': { createChannel: request(CREATE, 0), updateChannel: request(UPDATE, 1), addKeys: request(KEYS) },
-      './cards.js': { configFor: () => named('PublicConfig', config), restartFieldsFor: () => restartFields, historyFor: () => (historyNow && named('HistoryStatus', historyNow)), modeFor: () => modeNow, isStopped: () => stoppedNow, fillError: cards.fillError },
+      './items.js': { configFor: () => named('PublicConfig', config), restartFieldsFor: () => restartFields, historyFor: () => (historyNow && named('HistoryStatus', historyNow)), modeFor: () => modeNow, isStopped: () => stoppedNow, fillError: items.fillError },
       './channel-form.mjs': channelForm,
       './dialog.js': { confirmAction: async () => true },
       './format.mjs': fmt,
@@ -603,7 +603,7 @@ test('closing the top overlay hands focus back to what had it, after the page is
   assert.equal(page.document.activeElement, trigger, 'an inert page takes no focus, so inert must be cleared first');
   assert.deepEqual(page.log.filter(l => l.endsWith('blocked')), []);
 
-  // A trigger that left the page (its card was deleted) is not focused.
+  // A trigger that left the page (its item was deleted) is not focused.
   const gone = page.onPage('gone');
   page.document.activeElement = gone;
   del.open(); gone.isConnected = false;
@@ -777,9 +777,9 @@ test('the stylesheet has one rule each for a message box, the focus ring and a l
   // A disabled button does not light up under the pointer.
   assert.deepEqual(rules.filter(([, body]) => /filter:\s*brightness/.test(body)).map(([sel]) => sel), ['.btn:hover:not(:disabled)']);
 
-  // What stands in for the cards is .empty, alone or as .empty.state, and
+  // What stands in for the items is .empty, alone or as .empty.state, and
   // every class a script or the page gives one has its rule, written once.
-  const sources = ['index.html', 'js/cards.js', 'js/main.js'].map(f => fs.readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
+  const sources = ['index.html', 'js/items.js', 'js/main.js'].map(f => fs.readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
   const placeholders = [...sources.matchAll(/(?:class="|className = ')(empty[^"']*)["']/g)].map(m => m[1]).sort();
   assert.deepEqual(placeholders, ['empty', 'empty filtered', 'empty state', 'empty state failed']);
   for (const sel of ['.empty', '.empty.state', '.empty.state p', '.empty.state.failed p']) {
@@ -788,18 +788,18 @@ test('the stylesheet has one rule each for a message box, the focus ring and a l
   assert.equal(rules.filter(([s]) => /empty-state/.test(s)).length, 0);
 });
 
-test('a card shows when it passes the chip and the search', () => {
+test('an item shows when it passes the chip and the search', () => {
   const { matchesFilter } = dashboard;
-  const card = { mode: 'static_ingesting', degraded: false, search: 'sports 體育台' };
-  assert.equal(matchesFilter(card, 'all', ''), true);
-  assert.equal(matchesFilter(card, 'ingesting', ''), true);
-  assert.equal(matchesFilter(card, 'live', ''), false);
-  assert.equal(matchesFilter(card, 'degraded', ''), false);
-  assert.equal(matchesFilter({ ...card, degraded: true }, 'degraded', ''), true);
-  assert.equal(matchesFilter(card, 'all', 'sport'), true);
-  assert.equal(matchesFilter(card, 'all', 'news'), false);
-  assert.equal(matchesFilter(card, 'live', 'sport'), false, 'both must pass');
-  assert.equal(matchesFilter({ ...card, search: undefined }, 'all', 'x'), false);
+  const item = { mode: 'static_ingesting', degraded: false, search: 'sports 體育台' };
+  assert.equal(matchesFilter(item, 'all', ''), true);
+  assert.equal(matchesFilter(item, 'ingesting', ''), true);
+  assert.equal(matchesFilter(item, 'live', ''), false);
+  assert.equal(matchesFilter(item, 'degraded', ''), false);
+  assert.equal(matchesFilter({ ...item, degraded: true }, 'degraded', ''), true);
+  assert.equal(matchesFilter(item, 'all', 'sport'), true);
+  assert.equal(matchesFilter(item, 'all', 'news'), false);
+  assert.equal(matchesFilter(item, 'live', 'sport'), false, 'both must pass');
+  assert.equal(matchesFilter({ ...item, search: undefined }, 'all', 'x'), false);
 });
 
 test('field visibility follows source type and key mode', () => {
@@ -1030,7 +1030,7 @@ test('create form sends content keys as a list, only for dash decrypt', () => {
   assert.equal('content_keys' in submit('hls', 'decrypt', 'k1:v1'), false);
 });
 
-test('add-keys form posts the lines and shows the server error on the card', async () => {
+test('add-keys form posts the lines and shows the server error on the detail', async () => {
   const h = formsDom();
   const box = { textContent: '', hidden: true };
   const area = { value: 'k1:v1\nk2:v2' };
@@ -1063,10 +1063,10 @@ test('add-keys form posts the lines and shows the server error on the card', asy
 // What a drawn note holds: per entry, its sentence and then its second lines.
 const noteLines = el => el.children.map(entry => entry.children.map(c => c.textContent));
 
-// The entries a card ref holds, as [sentence, ...second lines] each.
+// The entries an item ref holds, as [sentence, ...second lines] each.
 const entriesOf = ref => ref.entries.map(e => [e.text, ...e.details]);
 
-test('decrypt warnings show on the card in every mode, and only while running', () => {
+test('decrypt warnings show on the detail in every mode, and only while running', () => {
   let refs;
   const warnings = [
     { period: '', adaptation_set: '1', kind: 'missing_key', kids: ['2020'], message: 'no content key held for these KIDs' },
@@ -1136,30 +1136,30 @@ test('VOD warnings say how many and what they mean, and list each warning below'
 });
 
 test('the origin signal reads as live or ended, and an unknown value shows nothing', () => {
-  assert.equal(cardViewModule.sourceLabel({ origin_type: 'dynamic' }), '來源直播中');
-  assert.equal(cardViewModule.sourceLabel({ origin_type: 'static' }), '來源已結束');
-  assert.equal(cardViewModule.sourceLabel({ origin_type: 'brand_new' }), '');
-  assert.equal(cardViewModule.sourceLabel({ origin_type: 'constructor' }), '');
-  assert.equal(cardViewModule.sourceLabel({}), '');
-  assert.equal(cardViewModule.sourceLabel(null), '');
-  assert.equal(cardViewModule.sourceLabel({ poll_targets: 3, ended_targets: 1 }), '已結束 1/3 個播放清單');
+  assert.equal(itemViewModule.sourceLabel({ origin_type: 'dynamic' }), '來源直播中');
+  assert.equal(itemViewModule.sourceLabel({ origin_type: 'static' }), '來源已結束');
+  assert.equal(itemViewModule.sourceLabel({ origin_type: 'brand_new' }), '');
+  assert.equal(itemViewModule.sourceLabel({ origin_type: 'constructor' }), '');
+  assert.equal(itemViewModule.sourceLabel({}), '');
+  assert.equal(itemViewModule.sourceLabel(null), '');
+  assert.equal(itemViewModule.sourceLabel({ poll_targets: 3, ended_targets: 1 }), '已結束 1/3 個播放清單');
 });
 
 test('a note that has not changed is left alone, and one that has is redrawn', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const nodes = cardTemplates(html);
+  const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
-  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports });
   const list = fakeEl();
   const data = message => ({ c: { config: { title: 'T' }, status: { running: true, mode: 'live', progress: { source_error: { stage: 'manifest', message } } } } });
   const note = () => list.children.find(c => c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === 'sourceError');
 
-  cards.renderCards(list, plain(data('HTTP 404')), []);
+  items.renderItems(list, plain(data('HTTP 404')), []);
   const first = note().children[0];
   assert.deepEqual(noteLines(note()), [['來源異常：無法讀取來源的 MPD，gateway 會持續重試。', '技術細節：HTTP 404']]);
-  cards.renderCards(list, plain(data('HTTP 404')), []);
+  items.renderItems(list, plain(data('HTTP 404')), []);
   assert.equal(note().children[0], first, 'the same poll again: the same nodes');
-  cards.renderCards(list, plain(data('HTTP 500')), []);
+  items.renderItems(list, plain(data('HTTP 500')), []);
   assert.deepEqual(noteLines(note()), [['來源異常：無法讀取來源的 MPD，gateway 會持續重試。', '技術細節：HTTP 500']]);
   assert.equal(note().children.length, 1, 'redrawn, not appended to');
 });
@@ -1173,29 +1173,35 @@ function templateHTML(html, id) {
   return m[1];
 }
 
-// The card, track row and export row templates as the page has them: cloning
-// one yields a root element (found by the selector cards.js asks for) whose
-// [data-f] descendants are fake elements named exactly as index.html names them.
-function cardTemplates(html) {
-  const tpl = (id, rootSel, tag) => {
-    const names = [...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
+// The item, track row and export row templates as the page has them: cloning
+// one yields a root element whose [data-f] descendants are fake elements named
+// exactly as index.html names them. The root answers only to its own tag name
+// and classes, read from index.html, so a selector in items.js that the page
+// no longer matches finds nothing here either.
+function itemTemplates(html) {
+  const tpl = id => {
+    const src = templateHTML(html, id);
+    const [, tag, attrs] = src.match(/<([a-z]+)([^>]*)>/);
+    const classes = ((attrs.match(/class="([^"]*)"/) || [])[1] || '').split(/\s+/);
+    const isRoot = sel => sel === tag || (sel[0] === '.' && classes.includes(sel.slice(1)));
+    const names = [...src.matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
     return { content: { cloneNode() {
       const root = fakeEl(tag);
       const refs = names.map(f => Object.assign(fakeEl(), { dataset: { f } }));
       root.querySelectorAll = () => refs;
-      return { querySelector: sel => (sel === rootSel ? root : null) };
+      return { querySelector: sel => (isRoot(sel) ? root : null) };
     } } };
   };
   return {
-    channelCardTpl: tpl('channelCardTpl', '.ch-card', 'article'),
-    trackRowTpl: tpl('trackRowTpl', 'tbody', 'tbody'),
-    exportRowTpl: tpl('exportRowTpl', 'li', 'li'),
-    leftoverRowTpl: tpl('leftoverRowTpl', 'li', 'li'),
+    channelItemTpl: tpl('channelItemTpl'),
+    trackRowTpl: tpl('trackRowTpl'),
+    exportRowTpl: tpl('exportRowTpl'),
+    leftoverRowTpl: tpl('leftoverRowTpl'),
   };
 }
 
 // exports.js on a fake document that holds the elements it looks up by id, with
-// the real export-drawer.mjs, cards.js and format.mjs. The api and the confirm
+// the real export-drawer.mjs, items.js and format.mjs. The api and the confirm
 // dialog are fakes the test answers.
 function exportsDom({ page = overlayPage() } = {}) {
   const nodes = new Map(), calls = [], messages = [];
@@ -1209,7 +1215,7 @@ function exportsDom({ page = overlayPage() } = {}) {
     return nodes.get(id);
   };
   const request = name => (...args) => { const d = deferred(); calls.push({ name, args, ...d }); return d.promise; };
-  Object.entries(cardTemplates(html)).forEach(([id, tpl]) => nodes.set(id, tpl));
+  Object.entries(itemTemplates(html)).forEach(([id, tpl]) => nodes.set(id, tpl));
   nodes.set('exportOverlay', page.overlays.exportOverlay);
   // The drawer opens on its close button, which index.html marks with
   // data-autofocus, and not on a control of the form: Enter on the 影像
@@ -1227,14 +1233,14 @@ function exportsDom({ page = overlayPage() } = {}) {
     cancelExport: request('cancel'), deleteExport: request('delete'),
     exportFileURL: id => `/admin/api/exports/${id}/file`,
   };
-  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports });
   const list = fakeEl(); // #channelList
   const dialog = { confirmAction: o => dialog.answer(o), answer: async () => true };
   const ctx = domHarness('exports.js', {
     document,
     imports: {
       './api.js': api,
-      './cards.js': { configFor: id => named('PublicConfig', { title: `<b>${id}</b>` }), renderExportRows: cards.renderExportRows, fillError: cards.fillError },
+      './items.js': { configFor: id => named('PublicConfig', { title: `<b>${id}</b>` }), renderExportRows: items.renderExportRows, fillError: items.fillError },
       './dialog.js': dialog,
       './export-drawer.mjs': exportDrawer,
       './format.mjs': fmt,
@@ -1244,7 +1250,7 @@ function exportsDom({ page = overlayPage() } = {}) {
   ctx.configure({ message: (...a) => messages.push(a), changed() {} });
   ctx.initExports();
   const change = () => node('exportForm').listeners.change();
-  return { ctx, page, cards, list, node, calls, messages, change, dialog, closeButton,
+  return { ctx, page, items, list, node, calls, messages, change, dialog, closeButton,
     submit: () => node('exportForm').listeners.submit({ preventDefault() {} }) };
 }
 
@@ -1576,14 +1582,14 @@ test('why an Export produced no file: the sentence, or the reasons joined, then 
 const job = (id, state, extra = {}) => ({ id, channel_id: 'ch', state, filename: `<img src=x ${id}>.mp4`, estimated_bytes: 5000,
   size_bytes: 4096, created_at: '2026-11-01T10:00:00Z', ...extra });
 
-// A channel the card list can draw: a running VOD channel offering Export.
+// A channel the item list can draw: a running VOD channel offering Export.
 const vodChannel = (extra = {}) => ({ config: { title: 'T' }, status: { running: true, mode: 'vod', actions: ['export'], ...extra } });
 
-test('Export lists: per-card rows, orphan list, buttons by state, all text', async () => {
+test('Export lists: per-item rows, orphan list, buttons by state, all text', async () => {
   const h = exportsDom();
   const data = { ch: vodChannel() };
   const draw = exports => {
-    h.cards.renderCards(h.list, plain(data), exports && plain(exports));
+    h.items.renderItems(h.list, plain(data), exports && plain(exports));
     h.ctx.renderExports(exports && plain(exports), data);
   };
   const jobs = [
@@ -1593,8 +1599,8 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
     job('o1', 'completed', { channel_id: 'gone' }),
   ];
   draw(jobs);
-  const card = h.list.children.find(c => c.dataset.channelId === 'ch');
-  const ref = name => card.querySelectorAll().find(r => r.dataset.f === name);
+  const item = h.list.children.find(c => c.dataset.channelId === 'ch');
+  const ref = name => item.querySelectorAll().find(r => r.dataset.f === name);
   const box = ref('exportsBox'), summary = ref('exportsSummary'), ul = ref('exportsList');
   let asked = null;
   h.dialog.answer = async o => { asked = o; return false; };
@@ -1621,7 +1627,7 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
   assert.equal(rows[2].del.dataset.exportId, 'e1');
   assert.equal(h.node('orphanExports').hidden, false);
   assert.equal(h.node('orphanExportList').children.length, 1);
-  // Only the page-level list names the channel: a card's rows are already in it.
+  // Only the page-level list names the channel: an item's rows are already in it.
   const channelOf = li => li.querySelectorAll().find(r => r.dataset.f === 'channel');
   assert.equal(channelOf(h.node('orphanExportList').children[0]).hidden, false);
   assert.equal(rows[0].channel.hidden, true);
@@ -1639,11 +1645,11 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
   assert.equal(box.hidden, true);
 });
 
-test('renderCards draws a card on the real templates, Exports rows included', () => {
+test('renderItems draws an item on the real templates, Exports rows included', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const nodes = cardTemplates(html);
+  const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
-  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports });
   const list = fakeEl();
   const track = { period_id: '0', as_id: '1', rep_id: 'v1', media_type: 'video', published: 5, committed: 4, expired: 1, max_seg_no: 9 };
   const data = {
@@ -1651,29 +1657,29 @@ test('renderCards draws a card on the real templates, Exports rows included', ()
     live: { config: { title: 'L' }, status: { running: true, mode: 'live' } },
   };
   const exports = [job('e2', 'running', { channel_id: 'vod' }), job('e1', 'completed', { channel_id: 'vod' })];
-  const draw = e => cards.renderCards(list, plain(data), e && plain(e));
-  const cardOf = id => list.children.find(c => c.dataset.channelId === id);
-  const refOf = (id, name) => cardOf(id).querySelectorAll().find(r => r.dataset.f === name);
+  const draw = e => items.renderItems(list, plain(data), e && plain(e));
+  const itemOf = id => list.children.find(c => c.dataset.channelId === id);
+  const refOf = (id, name) => itemOf(id).querySelectorAll().find(r => r.dataset.f === name);
   const names = id => refOf(id, 'exportsList').children.map(li => li.querySelectorAll().find(r => r.dataset.f === 'name').textContent);
 
-  // 1. Each card shows its own Exports, and its root carries what cardView says.
+  // 1. Each item shows its own Exports, and its root carries what itemView says.
   draw(exports);
   assert.equal(refOf('vod', 'exportsBox').hidden, false);
   assert.equal(refOf('vod', 'exportsSummary').textContent, '匯出檔案（2）');
   assert.deepEqual(names('vod'), ['<img src=x e2>.mp4', '<img src=x e1>.mp4']);
   for (const li of refOf('vod', 'exportsList').children) {
-    assert.equal(li.querySelectorAll().find(r => r.dataset.f === 'channel').hidden, true, 'a card row does not name its channel');
+    assert.equal(li.querySelectorAll().find(r => r.dataset.f === 'channel').hidden, true, 'an Export row inside an item does not name its channel');
   }
   assert.equal(refOf('vod', 'tracksTable').children.length, 1);
   assert.equal(refOf('live', 'exportsBox').hidden, true);
   assert.equal(refOf('live', 'exportsList').children.length, 0);
   for (const id of ['vod', 'live']) {
-    const want = cardView(id, data[id].config, data[id].status).root;
+    const want = itemView(id, data[id].config, data[id].status).root;
     for (const k of ['group', 'mode', 'degraded', 'search']) {
-      assert.equal(cardOf(id).dataset[k], want[k], `${id} dataset.${k}`);
+      assert.equal(itemOf(id).dataset[k], want[k], `${id} dataset.${k}`);
     }
   }
-  assert.equal(cardOf('vod').dataset.group, 'healthy');
+  assert.equal(itemOf('vod').dataset.group, 'healthy');
 
   // 2. A failed fetch (null) leaves every list and box as it is.
   const rows = refOf('vod', 'exportsList').children.slice();
@@ -1765,7 +1771,7 @@ test('Exports are grouped by their channel, and a row shows only what its state 
   const running = exportRowView(job('e3', 'running', { progress: { done_bytes: 1024, total_bytes: 4096 } }), false).refs;
   assert.deepEqual([running.cancel.hidden, running.del.hidden, running.download.hidden], [false, true, true]);
   assert.equal(running.size.text, '1.0 KiB / 4.0 KiB');
-  assert.equal(running.channel.hidden, true, 'inside its own card the row names no channel');
+  assert.equal(running.channel.hidden, true, 'inside its own item the row names no channel');
   assert.equal(running.state.cls, 'tag ingesting');
   const done = exportRowView(job('e1', 'completed'), true).refs;
   assert.deepEqual([done.cancel.hidden, done.del.hidden, done.download.hidden], [true, false, false]);
@@ -1793,7 +1799,7 @@ test('the size line is marked over exactly when the server refuses for disk spac
   assert.equal(sizeView({ estimated_bytes: MiB, free_bytes: 0 }).text, '預估最多 1.0 MiB · 可用空間未知');
 });
 
-test('the card shows Export only for a running VOD channel, and its progress as text', () => {
+test('the item shows Export only for a running VOD channel, and its progress as text', () => {
   const exports = refs => !refs.detailPrimaryBtn.hidden && refs.detailPrimaryBtn.attrs['data-action'] === 'export';
   assert.equal(exports(view({ running: true, mode: 'vod', actions: ['export'] })), true);
   assert.equal(exports(view({ running: true, mode: 'live', actions: ['restart'] })), false);
@@ -1809,11 +1815,11 @@ test('the card shows Export only for a running VOD channel, and its progress as 
   assert.equal(queued.exportLine.text, '匯出排隊中');
   assert.equal(queued.exportBar.hidden, true);
   const failed = view({ running: true, mode: 'vod', export: { state: 'failed', error: { code: 'x', detail: '<img src=x>' } } });
-  assert.equal(failed.exportLine.text, '匯出失敗：未知錯誤（x）', 'the card line leaves the server words to the row');
+  assert.equal(failed.exportLine.text, '匯出失敗：未知錯誤（x）', 'the detail line leaves the server words to the row');
   assert.equal(view({ running: true, mode: 'vod', export: { state: 'completed', size_bytes: 2048 } }).exportLine.text, '匯出完成 · 2.0 KiB');
 });
 
-test("a card's tag names its state in the filter pills' words", () => {
+test("a row's tag names its state in the filter pills' words", () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const pill = name => html.match(new RegExp(`data-filter="${name}"[^>]*>([^<]+?) <span`))[1];
   const tag = status => view(status).modeBadge.text;
@@ -1849,13 +1855,13 @@ test('a source URL splits into a part that may be cut short and the file name th
   for (const [url, head, tail] of cases) assert.deepEqual(fmt.splitURL(url), { head, tail }, url);
 });
 
-test('the card shows the source without its scheme and keeps the whole URL as its tooltip', () => {
+test('the detail shows the source without its scheme and keeps the whole URL as its tooltip', () => {
   const url = 'https://cdn.example.com/live/a.mpd?t=1';
-  const refs = cardView('c', { source_url: url }, { running: true, mode: 'live' }).refs;
+  const refs = itemView('c', { source_url: url }, { running: true, mode: 'live' }).refs;
   assert.equal(refs.urlHead.text, 'cdn.example.com/live');
   assert.equal(refs.urlTail.text, '/a.mpd');
   assert.equal(refs.url.attrs.title, url);
-  const none = cardView('c', {}, { running: true, mode: 'live' }).refs;
+  const none = itemView('c', {}, { running: true, mode: 'live' }).refs;
   assert.deepEqual([none.urlHead.text, none.urlTail.text, none.url.attrs.title], ['', '', '']);
 });
 
@@ -1924,12 +1930,12 @@ test('the stop button follows the stop action, and the tag tells an operator sto
     const v = view(st);
     assert.equal(`${v.primaryBtn.attrs['data-action']} ${v.primaryBtn.text}`, 'restart 啟動');
     assert.equal(v.modeBadge.text, stopped ? '已停止' : '未執行');
-    assert.equal(cardView('c', {}, st).root.group, 'stopped');
-    assert.equal(cardView('c', {}, st).root.mode, 'stopped');
+    assert.equal(itemView('c', {}, st).root.group, 'stopped');
+    assert.equal(itemView('c', {}, st).root.mode, 'stopped');
   }
 });
 
-test('the play link is on the card of a running channel in any mode, and not on one that is not running', () => {
+test('the play link is on the row of a running channel in any mode, and not on one that is not running', () => {
   const progress = { segments_stored: 1 };
   const err = { stage: 's', message: 'm' };
   const cases = [
@@ -1951,7 +1957,7 @@ test('the play link is on the card of a running channel in any mode, and not on 
   }
 });
 
-test('every ref a view writes exists in its template: card, export row and track row', () => {
+test('every ref a view writes exists in its template: item, export row and track row', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const fieldsOf = id => new Set([...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]));
   const check = (tpl, minRefs, views) => {
@@ -1988,15 +1994,15 @@ test('every ref a view writes exists in its template: card, export row and track
     { running: true, mode: 'live', progress, actions: all, ingest_hold: { reason: 'low_disk_space', since: '2026-12-08T10:15:00Z', free_bytes: 1, resume_at_bytes: 2 } },
   ];
   const cfg = { title: 'T', source_url: 'u', content_key_ids: ['k'] };
-  check('channelCardTpl', 45, [
-    ...statuses.map(status => cardView('c', cfg, status).refs),
-    ...[[], [job('e', 'completed')]].map(exports => cardView('c', cfg, statuses[1], exports).refs),
+  check('channelItemTpl', 45, [
+    ...statuses.map(status => itemView('c', cfg, status).refs),
+    ...[[], [job('e', 'completed')]].map(exports => itemView('c', cfg, statuses[1], exports).refs),
   ]);
-  const withExports = cardView('c', cfg, statuses[1], [job('e', 'completed')]).refs;
+  const withExports = itemView('c', cfg, statuses[1], [job('e', 'completed')]).refs;
   assert.deepEqual([withExports.exportsBox, withExports.exportsSummary], [{ hidden: false }, { text: '匯出檔案（1）' }]);
-  assert.deepEqual(cardView('c', cfg, statuses[1], []).refs.exportsBox, { hidden: true });
-  assert.equal('exportsBox' in cardView('c', cfg, statuses[1]).refs, false, 'no Export news writes neither ref');
-  assert.equal('exportsSummary' in cardView('c', cfg, statuses[1]).refs, false);
+  assert.deepEqual(itemView('c', cfg, statuses[1], []).refs.exportsBox, { hidden: true });
+  assert.equal('exportsBox' in itemView('c', cfg, statuses[1]).refs, false, 'no Export news writes neither ref');
+  assert.equal('exportsSummary' in itemView('c', cfg, statuses[1]).refs, false);
 
   const { exportRowView } = exportDrawer;
   const jobs = ['queued', 'running', 'completed', 'failed', 'canceled'].map(state =>
@@ -2009,19 +2015,19 @@ test('every ref a view writes exists in its template: card, export row and track
     .flatMap(d => diskView(d).leftovers.map(l => l.refs)));
   assert.deepEqual([...fieldsOf('leftoverRowTpl')].sort(), ['name', 'size']);
 
-  const { trackRowView } = cardViewModule;
+  const { trackRowView } = itemViewModule;
   check('trackRowTpl', 6, [trackRowView(track).refs, trackRowView({ ...track, language: 'en', media_type: 'audio' }).refs]);
   // A track's two rows hold nothing the view leaves empty, and the row of
   // counts has a cell under each of the table's headings.
   assert.deepEqual([...fieldsOf('trackRowTpl')].sort(), Object.keys(trackRowView(track).refs).sort());
-  const heads = templateHTML(html, 'channelCardTpl').match(/<table class="tracks"[\s\S]*?<\/table>/)[0].match(/<th /g).length;
+  const heads = templateHTML(html, 'channelItemTpl').match(/<table class="tracks"[\s\S]*?<\/table>/)[0].match(/<th /g).length;
   const [counts, detail] = templateHTML(html, 'trackRowTpl').split('</tr>');
   assert.equal(counts.match(/<t[hd] /g).length, heads);
   assert.match(detail, new RegExp(`colspan="${heads}" data-f="detail"`));
 });
 
-test('a track row shows its identity and counts as text; a card hides its track box without tracks', () => {
-  const { trackRowView } = cardViewModule;
+test('a track row shows its identity and counts as text; a detail hides its track box without tracks', () => {
+  const { trackRowView } = itemViewModule;
   const t = { period_id: '0', as_id: '1', rep_id: 'v<b>', media_type: 'video', width: 160, height: 90, codecs: 'avc1',
     published: 1500, committed: 4, expired: 1, max_seg_no: 9 };
   const r = trackRowView(t).refs;
@@ -2042,7 +2048,7 @@ test('a track row shows its identity and counts as text; a card hides its track 
   assert.equal(two.tracksSummary.text, '每軌明細（2）');
 });
 
-test("a card's track table holds one tbody per track, and drops a track that is gone", () => {
+test("a detail's track table holds one tbody per track, and drops a track that is gone", () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const names = [...templateHTML(html, 'trackRowTpl').matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
   // The template as the page has it: a <tbody> that holds every ref.
@@ -2053,25 +2059,25 @@ test("a card's track table holds one tbody per track, and drops a track that is 
     return { querySelector: sel => (sel === 'tbody' ? body : null) };
   };
   const document = { getElementById: id => (id === 'trackRowTpl' ? { content: { cloneNode: clone } } : null) };
-  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports });
   const table = fakeEl('table');
-  const card = { refs: { tracksTable: table }, trackRows: new Map() };
+  const item = { refs: { tracksTable: table }, trackRows: new Map() };
   const track = (rep_id, published) => ({ period_id: '0', as_id: '1', rep_id, media_type: 'video', published, committed: 0, expired: 0, max_seg_no: published });
   const shown = () => table.children.map(b => `${b.tag} ${b.querySelectorAll('[data-f]').map(c => c.textContent).join('|')}`);
 
-  cards.renderTracks(card, [track('v1', 5), track('v2', 7)]);
+  items.renderTracks(item, [track('v1', 5), track('v2', 7)]);
   assert.deepEqual(shown(), ['tbody v1|5|0|0|5|影像', 'tbody v2|7|0|0|7|影像']);
   const [first, second] = table.children;
-  cards.renderTracks(card, [track('v1', 6), track('v2', 7)]);
+  items.renderTracks(item, [track('v1', 6), track('v2', 7)]);
   assert.deepEqual(shown(), ['tbody v1|6|0|0|6|影像', 'tbody v2|7|0|0|7|影像']);
   assert.deepEqual(table.children, [first, second], 'a poll rewrites the rows it has, and makes none');
-  cards.renderTracks(card, [track('v2', 8)]);
+  items.renderTracks(item, [track('v2', 8)]);
   assert.deepEqual(table.children, [second]);
   assert.deepEqual(shown(), ['tbody v2|8|0|0|8|影像']);
 });
 
 test('a channel is degraded only while running, in a failed VOD build or with a source error', () => {
-  const { isDegraded, summarize } = cardViewModule;
+  const { isDegraded, summarize } = itemViewModule;
   const err = { source_error: { stage: 's', message: 'm' } };
   const cases = [
     [{ running: true, mode: 'live' }, false],
@@ -2087,12 +2093,12 @@ test('a channel is degraded only while running, in a failed VOD build or with a 
   for (const [status, want] of cases) {
     assert.equal(isDegraded(status), want, JSON.stringify(status));
     assert.equal(summarize({ c: { config: {}, status } }).degraded, want ? 1 : 0, `summary: ${JSON.stringify(status)}`);
-    assert.equal(cardView('c', {}, status).root.degraded, want ? '1' : '', `card: ${JSON.stringify(status)}`);
+    assert.equal(itemView('c', {}, status).root.degraded, want ? '1' : '', `item: ${JSON.stringify(status)}`);
   }
 });
 
 test('the summary adds up what running channels move and hold', () => {
-  const { summarize } = cardViewModule;
+  const { summarize } = itemViewModule;
   const s = summarize({
     a: { status: { running: true, mode: 'live', progress: { bytes_per_sec: 1000, bytes_stored: 4096 } } },
     b: { status: { running: true, mode: 'vod', progress: { bytes_stored: 1024 } } },
@@ -2106,7 +2112,7 @@ test('the summary adds up what running channels move and hold', () => {
 });
 
 test('channels are grouped: needing attention first, then healthy, then stopped, each by id', () => {
-  const { groupChannels } = cardViewModule;
+  const { groupChannels } = itemViewModule;
   const err = { source_error: { stage: 's', message: 'm' } };
   const ch = status => ({ config: {}, status });
   const data = {
@@ -2128,15 +2134,15 @@ test('channels are grouped: needing attention first, then healthy, then stopped,
   assert.deepEqual(groupChannels({ a: data.a, y: data.y }).map(g => g.key), ['healthy', 'stopped']);
   assert.deepEqual(groupChannels({}), []);
 
-  // Each card carries its group's key, which the filter counts headings by.
+  // Each item carries its group's key, which the filter counts headings by.
   for (const g of groups) {
-    for (const id of g.ids) assert.equal(cardView(id, {}, data[id].status).root.group, g.key, id);
+    for (const id of g.ids) assert.equal(itemView(id, {}, data[id].status).root.group, g.key, id);
   }
 });
 
 test('placing the list moves only what is out of place, and leaves other children after it', () => {
   const list = fakeEl();
-  const cards = domHarness('cards.js', { document: {}, imports: cardsImports });
+  const items = domHarness('items.js', { document: {}, imports: itemsImports });
   const [head, a, b, c, note] = ['head', 'a', 'b', 'c', 'note'].map(name => Object.assign(fakeEl(), { name }));
   const names = () => list.children.map(e => e.name);
   let moves = [];
@@ -2145,35 +2151,35 @@ test('placing the list moves only what is out of place, and leaves other childre
 
   // The first placing puts in everything, ahead of a child it does not manage.
   list.appendChild(note);
-  cards.placeInOrder(list, [head, a, b, c]);
+  items.placeInOrder(list, [head, a, b, c]);
   assert.deepEqual(names(), ['head', 'a', 'b', 'c', 'note']);
 
   // Nothing changed: nothing moves, so a focused button keeps its focus.
   moves = [];
-  cards.placeInOrder(list, [head, a, b, c]);
+  items.placeInOrder(list, [head, a, b, c]);
   assert.deepEqual(moves, []);
 
-  // One card goes to the front: that card moves and no other.
-  cards.placeInOrder(list, [head, c, a, b]);
+  // One item goes to the front: that item moves and no other.
+  items.placeInOrder(list, [head, c, a, b]);
   assert.deepEqual(names(), ['head', 'c', 'a', 'b', 'note']);
   assert.deepEqual(moves, ['c']);
 
-  // That card goes back down: again it alone moves, neither the cards it
+  // That item goes back down: again it alone moves, neither the items it
   // passes nor the child it lands in front of.
   moves = [];
-  cards.placeInOrder(list, [head, a, b, c]);
+  items.placeInOrder(list, [head, a, b, c]);
   assert.deepEqual(names(), ['head', 'a', 'b', 'c', 'note']);
   assert.deepEqual([...new Set(moves)], ['c']);
 
-  // The same when it lands in front of a placed card rather than at the end.
-  cards.placeInOrder(list, [head, c, a, b]);
+  // The same when it lands in front of a placed item rather than at the end.
+  items.placeInOrder(list, [head, c, a, b]);
   moves = [];
-  cards.placeInOrder(list, [head, a, c, b]);
+  items.placeInOrder(list, [head, a, c, b]);
   assert.deepEqual(names(), ['head', 'a', 'c', 'b', 'note']);
   assert.deepEqual([...new Set(moves)], ['c']);
 
   // A node no longer placed ends up after the ones that are.
-  cards.placeInOrder(list, [a, b]);
+  items.placeInOrder(list, [a, b]);
   assert.deepEqual(names().slice(0, 2), ['a', 'b']);
 });
 
@@ -2283,20 +2289,20 @@ test('every admin error code the Go side defines reads as text, unless it is lis
   for (const key of Object.keys(NO_TEXT)) assert.ok(defined.has(key), `NO_TEXT lists ${key}, which the Go side no longer defines`);
 });
 
-// A running channel of each kind the names file lists, one card per mode.
-test('every Channel mode the Go side defines has a label, a class and no raw name on its card', () => {
+// A running channel of each kind the names file lists, one item per mode.
+test('every Channel mode the Go side defines has a label, a class and no raw name on its item', () => {
   assert.ok(names.modes.length >= 5, `found only ${names.modes.length} modes`);
   for (const mode of names.modes) {
     assert.notEqual(fmt.modeLabel(mode), mode, `${mode} has no label`);
     assert.ok(fmt.modeClass(mode), `${mode} has no class`);
     const refs = plain(view({ running: true, mode, progress: { segments_stored: 1 }, actions: ['restart'] }));
     for (const [ref, v] of Object.entries(refs)) {
-      assert.ok(!(v.text || '').includes(mode), `the card writes ${mode} as text in ${ref}: ${JSON.stringify(v.text)}`);
+      assert.ok(!(v.text || '').includes(mode), `the item writes ${mode} as text in ${ref}: ${JSON.stringify(v.text)}`);
     }
   }
 });
 
-test('every Export state the Go side defines has a label and a tag class, and no raw name in a row or a card line', () => {
+test('every Export state the Go side defines has a label and a tag class, and no raw name in a row or a detail line', () => {
   assert.ok(names.export_states.length >= 5, `found only ${names.export_states.length} states`);
   for (const state of names.export_states) {
     assert.notEqual(fmt.exportStateLabel(state), state, `${state} has no label`);
@@ -2304,12 +2310,12 @@ test('every Export state the Go side defines has a label and a tag class, and no
     assert.match(row.cls, /^tag \S/, `${state}: the tag has no class of its own: ${JSON.stringify(row.cls)}`);
     assert.ok(!row.text.includes(state), `the row writes ${state} as text: ${JSON.stringify(row.text)}`);
     const line = fmt.exportLine(job('e', state));
-    assert.ok(!line.includes(state), `the card line writes ${state}: ${JSON.stringify(line)}`);
+    assert.ok(!line.includes(state), `the detail line writes ${state}: ${JSON.stringify(line)}`);
   }
 });
 
-test('every action the Go side defines changes the card when it alone is offered', () => {
-  // A status in which the page can show the action; the card of that status
+test('every action the Go side defines changes the item when it alone is offered', () => {
+  // A status in which the page can show the action; the item of that status
   // with no actions offered is what it must differ from.
   const statusFor = {
     restart: { running: true, mode: 'live' },
@@ -2325,7 +2331,7 @@ test('every action the Go side defines changes the card when it alone is offered
     assert.ok(base, `no status is chosen for action ${action}; the page may not know it`);
     const progress = { segments_stored: 1 };
     assert.notDeepEqual(plain(view({ ...base, progress, actions: [action] })), plain(view({ ...base, progress, actions: [] })),
-      `offering ${action} changes nothing on the card`);
+      `offering ${action} changes nothing on the item`);
   }
   for (const action of Object.keys(statusFor)) assert.ok(names.actions.includes(action), `statusFor lists ${action}, which the Go side no longer defines`);
 });
@@ -2725,7 +2731,7 @@ test('shownHistory: the option and limits a form shows, the default spelled as t
   assert.deepEqual(show({ history: 'all' }, { history: 'limited', history_max_age: '1h' }), { ...none, history: 'all' }, 'an own mode owns its limits: none of the default\'s');
 });
 
-test('the card says what history the channel runs under, one limit alone shown alone', () => {
+test('the detail says what history the channel runs under, one limit alone shown alone', () => {
   const line = history => view(diskStatus({ history })).historyLine;
   assert.deepEqual(line({ mode: 'all' }), { text: '全部保留' });
   assert.deepEqual(line({ mode: 'window' }), { text: '只保留直播視窗' });
@@ -2736,7 +2742,7 @@ test('the card says what history the channel runs under, one limit alone shown a
   assert.deepEqual(view(diskStatus()).historyLine, { text: '' }, 'a status without history writes nothing');
 
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(templateHTML(html, 'channelCardTpl'), /歷史保留<\/span>\s*<span data-f="historyLine">/);
+  assert.match(templateHTML(html, 'channelItemTpl'), /歷史保留<\/span>\s*<span data-f="historyLine">/);
 });
 
 test('the restart preview and the error band label the history fields', () => {
@@ -2963,7 +2969,7 @@ test('restoring to live asks as the channel runs: a window deletes only under on
   assert.equal(d.confirmLabel, '還原成直播');
 });
 
-test('the card says what a limited channel has trimmed, and when it is over its limit', () => {
+test('the detail says what a limited channel has trimmed, and when it is over its limit', () => {
   const lines = history => { const r = view(diskStatus({ history })); return [r.historyTrimmed, r.historyOver]; };
   const HIDDEN = { hidden: true, text: '' };
   assert.deepEqual(lines({ mode: 'limited', max_age_seconds: 3600, trimmed_files: 1234, trimmed_bytes: 5 * 2 ** 30 }),
@@ -2980,7 +2986,7 @@ test('the card says what a limited channel has trimmed, and when it is over its 
   assert.deepEqual(view(diskStatus()).historyOver, HIDDEN);
 
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(templateHTML(html, 'channelCardTpl'), /data-f="historyTrimmed"[^>]*>.*\n\s*<\/div>\s*<p class="note warn" data-f="historyOver"/);
+  assert.match(templateHTML(html, 'channelItemTpl'), /data-f="historyTrimmed"[^>]*>.*\n\s*<\/div>\s*<p class="note warn" data-f="historyOver"/);
 });
 
 // What the forms submit: every enabled text control, as FormData gives them.
@@ -3278,7 +3284,7 @@ test('the page leaves validation to the server, labels briefly, and stacks a hea
 
 test('the page has a place for every summary figure and filter count, and no other', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const keys = Object.keys(dashboard.summaryView(cardViewModule.summarize({})));
+  const keys = Object.keys(dashboard.summaryView(itemViewModule.summarize({})));
   const sums = [...html.matchAll(/data-sum="([\w.]+)"/g)].map(m => m[1]);
   const counts = [...html.matchAll(/data-count="(\w+)"/g)].map(m => `count.${m[1]}`);
   assert.deepEqual([...sums, ...counts].sort(), keys.sort());
@@ -3520,16 +3526,16 @@ test('named passes null, scalars, symbols and what every object answers', () => 
 
 test('the entry points the tests use hold what they are given to the names file', () => {
   const bogus = { running: true, mode: 'live', segments_stored_total: 1 };
-  assert.equal(refused(() => cardView('c', {}, bogus)), 'ChannelStatus has no field segments_stored_total');
-  assert.equal(refused(() => cardView('c', { sourceUrl: 'x' }, { running: true })), 'PublicConfig has no field sourceUrl');
+  assert.equal(refused(() => itemView('c', {}, bogus)), 'ChannelStatus has no field segments_stored_total');
+  assert.equal(refused(() => itemView('c', { sourceUrl: 'x' }, { running: true })), 'PublicConfig has no field sourceUrl');
   assert.equal(refused(() => exportDrawer.exportRowView({ id: 'e', bogus_field: 1 }, false)), 'Job has no field bogus_field');
-  assert.equal(refused(() => cardViewModule.trackRowView({ rep_id: 'v', repId: 'v' })), 'TrackStats has no field repId');
-  assert.equal(refused(() => cardViewModule.summarize({ c: { config: {}, status: bogus } })), 'ChannelStatus has no field segments_stored_total');
+  assert.equal(refused(() => itemViewModule.trackRowView({ rep_id: 'v', repId: 'v' })), 'TrackStats has no field repId');
+  assert.equal(refused(() => itemViewModule.summarize({ c: { config: {}, status: bogus } })), 'ChannelStatus has no field segments_stored_total');
   assert.equal(refused(() => fmt.reasonText({ code: 'holes', rep: 'v' })), 'Reason has no field rep');
   assert.equal(refused(() => channelForm.channelBody({ source_type: 'dash', sourceUrl: 'x', fetch_headers: [], license_headers: [] }, { keepEmptyHeaders: false })), 'Config has no field sourceUrl');
-  const cards = domHarness('cards.js', { document: {}, imports: cardsImports });
-  assert.equal(refused(() => cards.renderCards(fakeEl(), { c: { config: { title: 'T' }, status: { running: true, bogus_field: 1 } } }, null)), 'ChannelStatus has no field bogus_field');
-  assert.equal(refused(() => cards.renderExportRows(fakeEl(), [{ id: 'e', bogus_field: 1 }], false)), 'Job has no field bogus_field');
+  const items = domHarness('items.js', { document: {}, imports: itemsImports });
+  assert.equal(refused(() => items.renderItems(fakeEl(), { c: { config: { title: 'T' }, status: { running: true, bogus_field: 1 } } }, null)), 'ChannelStatus has no field bogus_field');
+  assert.equal(refused(() => items.renderExportRows(fakeEl(), [{ id: 'e', bogus_field: 1 }], false)), 'Job has no field bogus_field');
 });
 
 test('an answer the fake api gives is held to the call\'s answer type, even where the UI would swallow the failure', async () => {
@@ -3618,17 +3624,17 @@ test('api.js calls only endpoints the Go side serves, sends each its names, and 
   assert.deepEqual(went, ['/admin/login']);
 });
 
-// The disk: what a card says its directory holds, what the page head and the
+// The disk: what a detail says its directory holds, what the page head and the
 // list of leftover directories say, and how a failed call reads.
 const diskStatus = (extra = {}) => ({ running: true, mode: 'live', actions: [], ...extra });
 
-test('a card shows what its directory holds, 計算中 until it is measured, and 0 B for no Exports', () => {
+test('a detail shows what its directory holds, 計算中 until it is measured, and 0 B for no Exports', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const card = templateHTML(html, 'channelCardTpl');
-  assert.match(card, /磁碟用量/);
-  assert.match(card, /<span data-f="diskMeasuring">計算中<\/span>/);
-  assert.match(card, /頻道資料 <span class="mono" data-f="diskData">/);
-  assert.match(card, /Export <span class="mono" data-f="diskExport">/);
+  const item = templateHTML(html, 'channelItemTpl');
+  assert.match(item, /磁碟用量/);
+  assert.match(item, /<span data-f="diskMeasuring">計算中<\/span>/);
+  assert.match(item, /頻道資料 <span class="mono" data-f="diskData">/);
+  assert.match(item, /Export <span class="mono" data-f="diskExport">/);
 
   const measured = view(diskStatus({ disk: { data_bytes: 1572864, export_bytes: 2048 } }));
   assert.deepEqual([measured.diskMeasuring, measured.diskFigures], [{ hidden: true }, { hidden: false }]);
@@ -3646,10 +3652,10 @@ test('a card shows what its directory holds, 計算中 until it is measured, and
   assert.deepEqual([both.statBytes, both.diskData], [{ text: '4.9' }, { text: '879 KiB' }]);
 
   // On the page's own templates: measuring becomes the figures, and back.
-  const nodes = cardTemplates(html);
-  const cards = domHarness('cards.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: cardsImports });
+  const nodes = itemTemplates(html);
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports });
   const list = fakeEl();
-  const draw = status => cards.renderCards(list, plain({ c: { config: { title: 'T' }, status } }), null);
+  const draw = status => items.renderItems(list, plain({ c: { config: { title: 'T' }, status } }), null);
   const ref = name => list.children.find(c => c.dataset && c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === name);
   draw(diskStatus());
   assert.deepEqual([ref('diskMeasuring').hidden, ref('diskFigures').hidden], [false, true]);
@@ -3679,15 +3685,15 @@ test('the page head says what the disk holds and has free, and 未知 where it c
 function diskDom() {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const declared = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
-  const nodes = new Map(Object.entries(cardTemplates(html)));
+  const nodes = new Map(Object.entries(itemTemplates(html)));
   const node = id => {
     if (!declared.has(id)) throw new Error(`index.html declares no element with id ${id}`);
     if (!nodes.has(id)) nodes.set(id, fakeEl());
     return nodes.get(id);
   };
   const document = { getElementById: node, createElement: fakeEl };
-  const cards = domHarness('cards.js', { document, imports: cardsImports });
-  const disk = domHarness('disk.js', { document, imports: { './cards.js': cards, './dashboard.mjs': dashboard } });
+  const items = domHarness('items.js', { document, imports: itemsImports });
+  const disk = domHarness('disk.js', { document, imports: { './items.js': items, './dashboard.mjs': dashboard } });
   const rowsOf = () => node('leftoverList').children.map(li => Object.fromEntries(li.querySelectorAll().map(r => [r.dataset.f, r.textContent])));
   return { disk, node, rowsOf, rowEls: () => node('leftoverList').children };
 }
@@ -3730,7 +3736,7 @@ test('a leftover directory name is shown as text, and a row is reused while its 
   assert.deepEqual(h.rowsOf(), [{ name: hostile, size: '2.0 KiB' }]);
 });
 
-test('a failed disk call reads 未知 and hides the leftovers, and does not touch the channel cards', () => {
+test('a failed disk call reads 未知 and hides the leftovers, and does not touch the channel items', () => {
   const h = diskDom();
   h.disk.renderDisk(diskAnswer([{ name: 'old', data_bytes: 1, export_bytes: 0 }]));
   h.disk.renderDisk(null);
@@ -3741,7 +3747,7 @@ test('a failed disk call reads 未知 and hides the leftovers, and does not touc
   assert.deepEqual([h.node('diskUsed').textContent, h.node('leftovers').hidden, h.rowEls().length], ['1.0 KiB', false, 1]);
 });
 
-// Low free space: the notice under the page head, and the card of a channel
+// Low free space: the notice under the page head, and the item of a channel
 // whose ingest is held.
 const lowSpace = (state, extra = {}) => ({ state, warn_bytes: 10 * 2 ** 30, stop_bytes: 2 * 2 ** 30, resume_at_bytes: 4 * 2 ** 30,
   ...(state === 'ok' ? {} : { since: '2026-12-08T10:15:00Z' }), ...extra });
@@ -3798,14 +3804,14 @@ test('with ingest held the notice says so, that content stays and nothing is del
   assert.equal(note.hidden, true);
 });
 
-test('a card says its ingest is held for low disk space and since when, and keeps its mode badge and group', () => {
+test('an item says its ingest is held for low disk space and since when, and keeps its mode badge and group', () => {
   const since = '2026-12-08T10:15:00Z';
   const hold = (extra = {}) => ({ reason: 'low_disk_space', since, free_bytes: 1, resume_at_bytes: 2, ...extra });
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(templateHTML(html, 'channelCardTpl'), /<p class="note warn" data-f="ingestHold" hidden><\/p>/);
+  assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="ingestHold" hidden><\/p>/);
 
-  const plainCard = view(diskStatus());
-  assert.deepEqual(plainCard.ingestHold, { hidden: true }, 'no hold, nothing shown');
+  const plainItem = view(diskStatus());
+  assert.deepEqual(plainItem.ingestHold, { hidden: true }, 'no hold, nothing shown');
 
   const when = fmt.shortTime(since);
   assert.match(when, /^\d\d-\d\d \d\d:\d\d$/);
@@ -3821,16 +3827,16 @@ test('a card says its ingest is held for low disk space and since when, and keep
 
   // It is not a fault of the channel: not degraded, not in 需要處理, not counted as 異常.
   const status = diskStatus({ ingest_hold: hold() });
-  assert.equal(cardViewModule.isDegraded(status), false);
-  assert.equal(cardView('c', {}, status).root.degraded, '');
-  assert.deepEqual(plain(cardViewModule.groupChannels({ c: { config: {}, status } })).map(g => g.key), ['healthy']);
-  assert.equal(cardViewModule.summarize({ c: { config: {}, status } }).degraded, 0);
+  assert.equal(itemViewModule.isDegraded(status), false);
+  assert.equal(itemView('c', {}, status).root.degraded, '');
+  assert.deepEqual(plain(itemViewModule.groupChannels({ c: { config: {}, status } })).map(g => g.key), ['healthy']);
+  assert.equal(itemViewModule.summarize({ c: { config: {}, status } }).degraded, 0);
 
   // On the page's own templates: the box shows while the hold lasts and goes after.
-  const nodes = cardTemplates(html);
-  const cards = domHarness('cards.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: cardsImports });
+  const nodes = itemTemplates(html);
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports });
   const list = fakeEl();
-  const draw = s => cards.renderCards(list, plain({ c: { config: { title: 'T' }, status: s } }), null);
+  const draw = s => items.renderItems(list, plain({ c: { config: { title: 'T' }, status: s } }), null);
   const ref = name => list.children.find(c => c.dataset && c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === name);
   draw(status);
   assert.deepEqual([ref('ingestHold').hidden, ref('ingestHold').textContent], [false, `擷取暫停：磁碟空間不足（自 ${when} 起）`]);
@@ -3852,8 +3858,8 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
         listExports: async () => [],
         getDisk: signal => { seen.disk = signal; return diskCall(); },
       },
-      './card-view.mjs': cardViewModule,
-      './cards.js': { fillError: noop, initColumns: noop, patchText: noop, renderCards: (...a) => drawn.push(a) },
+      './item-view.mjs': itemViewModule,
+      './items.js': { fillError: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a) },
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop },
       './exports.js': { configure: noop, initExports: noop, renderExports: noop },
@@ -3891,7 +3897,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
 const cellText = (v, cell, num, unit) => (v[cell].hidden ? null : `${v[num].text}${v[unit].text ? ` ${v[unit].text}` : ''}`);
 // A row's figure cells, as the page shows them.
 const rowOf = (status, cfg = {}) => {
-  const v = cardView('c', cfg, status).refs;
+  const v = itemView('c', cfg, status).refs;
   return {
     rate: cellText(v, 'cellRate', 'statRate', 'statRateU'),
     bw: cellText(v, 'cellBw', 'statBw', 'statBwU'),
@@ -3949,7 +3955,7 @@ test('a row holds, for each state, the figures that state has, and a dash for wh
 });
 
 test('a row shows the title, and the id only beside a title; a channel without one is its id', () => {
-  const v = cfg => cardView('abc', cfg, { running: true, mode: 'live' }).refs;
+  const v = cfg => itemView('abc', cfg, { running: true, mode: 'live' }).refs;
   assert.deepEqual([v({ title: 'News' }).title.text, v({ title: 'News' }).id.text, v({ title: 'News' }).id.hidden], ['News', 'abc', false]);
   assert.deepEqual([v({}).title.text, v({}).id.hidden], ['abc', true]);
   assert.deepEqual([v({ title: '' }).title.text, v({ title: '' }).id.hidden], ['abc', true]);
@@ -3963,8 +3969,8 @@ test('a row shows the title, and the id only beside a title; a channel without o
   assert.match(mid, /\.ch-id[^{]*\{ display: none; \}/, 'up to 1100px the row has no id');
   assert.match(mid, /\.d-id \{ display: inline-flex; \}|\.d-src \.tag, \.d-id \{ display: inline-flex; \}/, 'and the detail has it');
   assert.match(css, /\.ch-id \{[^}]*flex: 0 1000000 auto/, 'the id shrinks before the title');
-  assert.match(css, /\.ch-card\.open \.ch-title \{ white-space: normal;/, 'an open row shows its title whole');
-  assert.match(css, /\.ch-card\.open \.ch-id \{ flex: 0 0 100%;/, 'an open row keeps its id, whole, under the title');
+  assert.match(css, /\.ch-item\.open \.ch-title \{ white-space: normal;/, 'an open row shows its title whole');
+  assert.match(css, /\.ch-item\.open \.ch-id \{ flex: 0 0 100%;/, 'an open row keeps its id, whole, under the title');
   assert.match(css, /\.ch-title \{ display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/, 'a closed one is a single line');
 });
 
@@ -4028,7 +4034,7 @@ test('a row in 需要處理 says one sentence: the source error, else the VOD wa
 
 test('the detail has the history line only when it says more than the default, and Export only when it holds bytes', () => {
   const hist = (extra = {}) => ({ mode: 'limited', max_age_seconds: 3600, ...extra });
-  const refsOf = (cfg, status) => cardView('c', cfg, status).refs;
+  const refsOf = (cfg, status) => itemView('c', cfg, status).refs;
   const shown = (cfg, history) => !refsOf(cfg, { running: true, mode: 'live', history }).historyBox.hidden;
   assert.equal(shown({}, { mode: 'all' }), false, 'the default says nothing');
   assert.equal(shown({}, undefined), false);
@@ -4067,7 +4073,7 @@ test('the row carries the remedy and 播放, the detail everything else, in ever
 });
 
 test('channels sort by a column inside each group: each column both ways, back to the default, and a dash last', () => {
-  const { sortGroups, nextSort, ariaSort, DEFAULT_SORT, groupChannels } = cardViewModule;
+  const { sortGroups, nextSort, ariaSort, DEFAULT_SORT, groupChannels } = itemViewModule;
   const live = (title, rate, bw, stored) => ({ config: { title }, status: { running: true, mode: 'live', progress: { segments_per_sec: rate, bytes_per_sec: bw, bytes_stored: stored } } });
   const off = title => ({ config: { title }, status: { running: false, stopped: true } });
   const data = {
@@ -4116,7 +4122,7 @@ test('channels sort by a column inside each group: each column both ways, back t
 });
 
 test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
-  const { sortGroups, groupChannels } = cardViewModule;
+  const { sortGroups, groupChannels } = itemViewModule;
   const titles = ['新聞台', '兒童台', '音樂台', 'apple', 'Banana', '體育台'];
   const data = Object.fromEntries(titles.map((t, i) => [`id${i}`, { config: { title: t }, status: { running: true, mode: 'live' } }]));
   const sorted = plain(sortGroups(groupChannels(data), data, { key: 'name', dir: 'asc' }))[0].ids.map(id => data[id].config.title);
@@ -4131,28 +4137,28 @@ test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
 
 // ── The channel list as rows: opening, sorting and filtering on the page's own code ──
 
-// cards.js and main.js on one fake document, with the real templates of
+// items.js and main.js on one fake document, with the real templates of
 // index.html. A target for a click has a closest() that answers for the
 // selectors it is asked: a button or a link, or nothing.
 function rowsPage() {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const tpls = cardTemplates(html);
+  const tpls = itemTemplates(html);
   const els = {};
   const list = fakeEl();
   // What main.js asks the list for: its channels, headings and placeholder.
   const isEmpty = c => String(c.className).startsWith('empty');
-  list.querySelectorAll = sel => list.children.filter(c => (sel === '.ch-card' ? c.dataset.channelId !== undefined
+  list.querySelectorAll = sel => list.children.filter(c => (sel === '.ch-item' ? c.dataset.channelId !== undefined
     : sel === '.ch-group' ? c.dataset.channelId === undefined && c.dataset.group : sel === '.empty' ? isEmpty(c) : false));
   // Setting the text of a real element drops its children.
   Object.defineProperty(list, 'textContent', { get: () => '', set: () => { list.children = []; } });
-  list.querySelector = sel => (sel === '.ch-card' ? list.children.find(c => c.dataset.channelId !== undefined) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
+  list.querySelector = sel => (sel === '.ch-item' ? list.children.find(c => c.dataset.channelId !== undefined) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
   const node = id => (els[id] ||= Object.assign(fakeEl(), { querySelector: () => null, value: '' }));
   const document = {
     hidden: false, activeElement: null, addEventListener() {},
     getElementById: id => (tpls[id] || (id === 'channelList' ? list : node(id))),
     querySelector: () => node('any'), createElement: tag => Object.assign(fakeEl(tag), { querySelector: () => null }),
   };
-  const cards = domHarness('cards.js', { document, imports: cardsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports });
   // The column header: four sort buttons.
   const header = node('channelCols');
   header.hidden = true;
@@ -4167,7 +4173,7 @@ function rowsPage() {
   harness('admin/js/main.js', {
     document,
     imports: {
-      './api.js': {}, './card-view.mjs': cardViewModule, './cards.js': cards,
+      './api.js': {}, './item-view.mjs': itemViewModule, './items.js': items,
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './dialog.js': { initDialog: noop }, './disk.js': { renderDisk: noop },
@@ -4181,10 +4187,10 @@ function rowsPage() {
   const target = tag => ({ closest: sel => (sel.split(',').map(s => s.trim()).includes(tag) ? { tag } : null) });
   const plainTarget = target('none');
   const click = (id, name, t = plainTarget) => ref(id, name).dispatch('click', { target: t });
-  const isOpen = id => ({ expanded: ref(id, 'toggle').attrs['aria-expanded'], detailHidden: ref(id, 'detail').hidden, cls: root(id).classList.contains('open'), state: cards.isOpen(id) });
+  const isOpen = id => ({ expanded: ref(id, 'toggle').attrs['aria-expanded'], detailHidden: ref(id, 'detail').hidden, cls: root(id).classList.contains('open'), state: items.isOpen(id) });
   const chip = filter => node('filters').dispatch('click', { target: { closest: () => ({ dataset: { filter } }) } });
   const search = text => { node('search').value = text; node('search').dispatch('input'); };
-  return { document, cards, list, node, header, buttons, poll, root, ref, order, click, isOpen, chip, search, target };
+  return { document, items, list, node, header, buttons, poll, root, ref, order, click, isOpen, chip, search, target };
 }
 
 const liveCh = (title, rate, extra = {}) => ({ config: { title }, status: { running: true, mode: 'live', actions: ['restart', 'stop'], progress: { segments_per_sec: rate, bytes_per_sec: rate * 1000, bytes_stored: rate * 10 }, ...extra } });
@@ -4273,14 +4279,14 @@ test('an open row stays open through a poll, a filter, a re-sort and a move to a
   delete gone.a;
   page.poll(gone);
   assert.equal(page.root('a'), undefined);
-  assert.equal(page.cards.isOpen('a'), false, 'forgotten');
+  assert.equal(page.items.isOpen('a'), false, 'forgotten');
   page.poll(rowsData());
   assert.deepEqual(open('a'), { expanded: 'false', detailHidden: true, cls: false, state: false }, 'a channel that returns is closed');
   stays('a channel that stayed', 'v');
   // And with no channel at all, nothing is remembered.
   page.poll({});
   page.poll(rowsData());
-  assert.equal(page.cards.isOpen('v'), false);
+  assert.equal(page.items.isOpen('v'), false);
 });
 
 test('closing a row while the focus is in its detail moves the focus to its toggle; opening moves none', () => {
@@ -4378,7 +4384,7 @@ test('the column header shows while there are rows, and hides when the list is e
 
 test('the page gives the row its words: a toggle, a column header of buttons, and a note that closes with the row', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const tpl = templateHTML(html, 'channelCardTpl');
+  const tpl = templateHTML(html, 'channelItemTpl');
   assert.match(tpl, /<button type="button" class="r-toggle" data-f="toggle" aria-expanded="false">/);
   assert.match(tpl, /<div class="ch-detail" data-f="detail" hidden>/, 'a closed detail is hidden');
   // Each figure cell names itself for a screen reader, the header having the visible names.
@@ -4388,8 +4394,8 @@ test('the page gives the row its words: a toggle, a column header of buttons, an
     [['name', '頻道'], ['rate', '擷取速率'], ['bw', '頻寬'], ['stored', '已存']]);
   // The stylesheet: the sentence goes while the row is open, the chevron turns, and the turn is not forced on those who ask for less motion.
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
-  assert.match(css, /\.ch-card\.open \.r-note \{ display: none; \}/);
-  assert.match(css, /\.ch-card\.open \.r-chev \{ transform: rotate\(180deg\); \}/);
+  assert.match(css, /\.ch-item\.open \.r-note \{ display: none; \}/);
+  assert.match(css, /\.ch-item\.open \.r-chev \{ transform: rotate\(180deg\); \}/);
   assert.match(css.slice(css.indexOf('prefers-reduced-motion')), /\.r-chev \{ transition: none; \}/);
 });
 

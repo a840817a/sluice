@@ -1,7 +1,7 @@
 // The add form, the edit modal, and the header key/value editor.
 
 import * as api from './api.js';
-import { configFor, fillError, historyFor, isStopped, modeFor, restartFieldsFor } from './cards.js';
+import { configFor, fillError, historyFor, isStopped, modeFor, restartFieldsFor } from './items.js';
 import {
   CHECKBOXES, FormSession, HISTORY_FIELDS, channelBody, drmHints, fieldError, fieldLabel, fieldVisibility,
   historyConfirm, keyModeDescription, parseKeyLines, restartFields, shownHistory, sourceURLPlaceholder,
@@ -105,8 +105,8 @@ function mountFields(form, prefix, { showRestart, editing = false }) {
     btn.dataset.addHeader = btn.previousElementSibling.id;
   });
   if (editing) {
-    // The key mode is fixed at creation and keys are added from the channel
-    // card, so an edit shows the mode read-only (a disabled field is not
+    // The key mode is fixed at creation and keys are added from the channel's
+    // detail, so an edit shows the mode read-only (a disabled field is not
     // submitted) and has no key input.
     frag.querySelectorAll('[data-role="key-mode"] input').forEach(el => { el.disabled = true; });
     frag.querySelector('[data-role="key-mode-hint"]').hidden = false;
@@ -376,7 +376,7 @@ function refreshRestartNote() {
 
 /**
  * Opens the edit modal for a channel. The config comes from the last poll's data
- * held in cards.js — it is never round-tripped through a DOM attribute, which is
+ * held in items.js — it is never round-tripped through a DOM attribute, which is
  * both an escaping hazard and pointless work on every tick.
  */
 export function openEdit(id) {
@@ -612,7 +612,7 @@ export async function stopChannel(id) {
 }
 
 export async function transitionToVOD(id) {
-  // A failed transition is retried from the card, so the dialog says it is a
+  // A failed transition is retried from the item, so the dialog says it is a
   // second try; the first one says what the conversion does.
   const ok = await confirmAction(modeFor(id) === 'vod_failed'
     ? {
@@ -668,13 +668,13 @@ export async function restoreToLive(id) {
 }
 
 /**
- * Submits the card's "add keys" form. Failures (a KID already stored is a 409)
- * are shown on the card, next to the rejected text the operator is looking at.
+ * Submits the detail's "add keys" form. Failures (a KID already stored is a 409)
+ * are shown on the detail, next to the rejected text the operator is looking at.
  */
 async function submitKeys(form) {
-  const card = form.closest('[data-channel-id]');
-  if (!card || form.dataset.busy) return;
-  const id = card.dataset.channelId;
+  const item = form.closest('[data-channel-id]');
+  if (!item || form.dataset.busy) return;
+  const id = item.dataset.channelId;
   const box = form.querySelector('[data-f="keysError"]');
   const keys = parseKeyLines(form.elements['content_keys'].value);
   const fail = (text, detail) => { fillError(box, text, detail); box.hidden = false; };
