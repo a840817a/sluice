@@ -66,10 +66,9 @@ let pipReady = false;           // true once a manifest has loaded
 
 // ── Channel info ──────────────────────────────────────────────────────────
 let channelInfo = {};
-// The small print of every health failure.
-const NO_MANIFEST_DETAIL = 'health 回應沒有 manifest_url';
 // What the viewer is told when the health request fails: nothing answered, or
-// something answered that is no usable health response.
+// something answered that is no usable health response. The small print is
+// the cause itself.
 function healthFailureMessage(answered) {
   return answered ? BAD_ANSWER_MSG : NO_ANSWER_MSG;
 }
@@ -77,16 +76,16 @@ async function fetchHealth() {
   let response;
   try {
     response = await fetch(`/v1/channels/${channelID}/health`);
-  } catch (_) {
-    throw new SourceUnavailable(healthFailureMessage(false), NO_MANIFEST_DETAIL);
+  } catch (err) {
+    throw new SourceUnavailable(healthFailureMessage(false), String(err?.message || err));
   }
   let info;
   try {
-    if (!response.ok) throw new Error(`status ${response.status}`);
+    if (!response.ok) throw new Error(`health 回應 HTTP ${response.status}`);
     info = await response.json();
-    if (info === null || typeof info !== 'object') throw new Error('health body is not an object');
-  } catch (_) {
-    throw new SourceUnavailable(healthFailureMessage(true), NO_MANIFEST_DETAIL);
+    if (info === null || typeof info !== 'object') throw new Error('health 回應不是 JSON 物件');
+  } catch (err) {
+    throw new SourceUnavailable(healthFailureMessage(true), String(err?.message || err));
   }
   channelInfo = info;
   return info;
@@ -118,7 +117,7 @@ function sourceOf(info) {
   // The gateway answers for any id, and says where it would play: one it is
   // not running has no manifest behind that URL.
   if (info.running === false) throw new SourceUnavailable('找不到這個頻道，或頻道已停止。');
-  if (!info.manifest_url) throw new SourceUnavailable(healthFailureMessage(true), NO_MANIFEST_DETAIL);
+  if (!info.manifest_url) throw new SourceUnavailable(healthFailureMessage(true), 'health 回應沒有 manifest_url');
   const drmServers = {};
   if (info.drm.widevine) drmServers['com.widevine.alpha'] = wvLicURL;
   if (info.drm.playready) drmServers['com.microsoft.playready'] = prLicURL;

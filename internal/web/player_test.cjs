@@ -789,16 +789,17 @@ test('a channel the gateway is not running is reported as such instead of being 
     JSON.stringify({ manifestURL: '/m.mpd', drmServers: { 'com.widevine.alpha': '/v1/channels/c1/license/widevine' } }));
   // No answer at all (the fetch failed) is a load failure, not a missing channel.
   await assert.rejects(source({ healthFails: true }),
-    err => err instanceof SourceUnavailable && err.message === '連不上伺服器，請檢查網路後再試。' && err.detail === 'health 回應沒有 manifest_url');
+    err => err instanceof SourceUnavailable && err.message === '連不上伺服器，請檢查網路後再試。' && err.detail === 'offline');
   // An answer that is no health response is the gateway failing, not the network.
   const bad = '伺服器暫時無法回應，請稍後再試。';
-  for (const healthResponse of [
-    { ok: false, status: 503, json: async () => ({ running: true, manifest_url: '/m.mpd', drm: {} }) },
-    { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } },
-    { ok: true, status: 200, json: async () => null },
+  // The small print is the cause, so each of these reads differently.
+  for (const [healthResponse, detail] of [
+    [{ ok: false, status: 503, json: async () => ({ running: true, manifest_url: '/m.mpd', drm: {} }) }, 'health 回應 HTTP 503'],
+    [{ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } }, 'Unexpected token <'],
+    [{ ok: true, status: 200, json: async () => null }, 'health 回應不是 JSON 物件'],
   ]) {
     await assert.rejects(source({ healthResponse }),
-      err => err instanceof SourceUnavailable && err.message === bad && err.detail === 'health 回應沒有 manifest_url');
+      err => err instanceof SourceUnavailable && err.message === bad && err.detail === detail);
   }
   await assert.rejects(source({ health: { running: true, drm: {} } }),
     err => err instanceof SourceUnavailable && err.message === bad && err.detail === 'health 回應沒有 manifest_url');
@@ -821,9 +822,10 @@ test('the error box offers a retry unless playback says the browser can never pl
   // The reason a health request failed reaches the viewer as the first load's error.
   const down = await pageHarness(t, { healthFails: true, real: true });
   assert.deepEqual([down.el('error-msg').textContent, down.el('error-detail').textContent, down.el('btn-retry').hidden],
-    ['連不上伺服器，請檢查網路後再試。', 'health 回應沒有 manifest_url', false]);
+    ['連不上伺服器，請檢查網路後再試。', 'offline', false]);
   const refused = await pageHarness(t, { healthResponse: { ok: false, status: 500, json: async () => ({}) }, real: true });
-  assert.equal(refused.el('error-msg').textContent, '伺服器暫時無法回應，請稍後再試。');
+  assert.deepEqual([refused.el('error-msg').textContent, refused.el('error-detail').textContent],
+    ['伺服器暫時無法回應，請稍後再試。', 'health 回應 HTTP 500']);
 });
 
 const tapsModule = import('./static/player/taps.mjs');
