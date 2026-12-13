@@ -28,25 +28,35 @@ export function retryDelay(n) {
   return Math.min(POLL_ERROR_INTERVAL * 2 ** (n - 1), POLL_ERROR_MAX);
 }
 
-/** Why a poll failed, in a few words: the cause, without what happens next. */
-function pollReason(err, timedOut) {
-  if (timedOut) return '取得頻道狀態逾時';
-  if (err instanceof TypeError) return '無法連線到 gateway（可能正在重啟或已停止）';
-  if (err.status === 401) return fmt.SESSION_ENDED_TEXT;
+/**
+ * Why a poll failed, in a few words, as { text, detail }: the cause without
+ * what happens next, and, for an error this page has no words for, the
+ * server's own message.
+ */
+function pollCause(err, timedOut) {
+  if (timedOut) return { text: '取得頻道狀態逾時', detail: '' };
+  if (err instanceof TypeError) return { text: '無法連線到 gateway（可能正在重啟或已停止）', detail: '' };
+  if (err.status === 401) return { text: fmt.SESSION_ENDED_TEXT, detail: '' };
   // A proxy in front of the gateway answers with a bare status and no JSON
   // body, which api.js reports as just "HTTP 502".
-  if (/^HTTP \d+$/.test(err.message)) return `gateway 回應異常（${err.message}）`;
-  return `無法取得頻道狀態：${err.message}`;
+  if (/^HTTP \d+$/.test(err.message)) return { text: `gateway 回應異常（${err.message}）`, detail: '' };
+  return { text: '無法取得頻道狀態', detail: err.message };
+}
+
+/** A poll's cause on one line, for the empty list that has nowhere for a second. */
+function pollReason(err, timedOut) {
+  const { text, detail } = pollCause(err, timedOut);
+  return detail ? `${text}：${detail}` : text;
 }
 
 /**
- * Turns a failed poll into something an operator can act on. A dropped
- * connection surfaces as the browser's bare "Failed to fetch", which says
- * nothing about which end is at fault.
+ * Turns a failed poll into something an operator can act on, as { text,
+ * detail }. A dropped connection surfaces as the browser's bare "Failed to
+ * fetch", which says nothing about which end is at fault.
  */
 export function pollErrorText(err, timedOut) {
-  const reason = pollReason(err, timedOut);
-  return err && err.status === 401 ? reason : `${reason}，將持續重試…`;
+  const { text, detail } = pollCause(err, timedOut);
+  return { text: err && err.status === 401 ? text : `${text}，將持續重試…`, detail };
 }
 
 /**
@@ -62,7 +72,8 @@ export function pollErrorText(err, timedOut) {
  * left on screen until it recovers; re-announcing every retry made the message
  * re-trigger every few seconds and never settle. Before anything has loaded
  * the empty list says it instead, so `onOutage` gets kind 'load-failed' with
- * the bare reason; after, kind 'toast' with text that says it keeps retrying.
+ * the bare reason; after, kind 'toast' with text that says it keeps retrying
+ * and the server's own words as a third argument.
  * `onRecover` fires on the first success after a failure.
  */
 export function createPoller({ fetch, render, onOutage, onRecover, onHealth, isHidden = () => false, clock = globalThis }) {
@@ -115,7 +126,10 @@ export function createPoller({ fetch, render, onOutage, onRecover, onHealth, isH
       if (err.name === 'AbortError' && !timedOut) return;
       failures++;
       if (failures === 1) {
-        if (loadedOnce) onOutage('toast', pollErrorText(err, timedOut));
+        if (loadedOnce) {
+          const { text, detail } = pollErrorText(err, timedOut);
+          onOutage('toast', text, detail);
+        }
         else onOutage('load-failed', pollReason(err, timedOut));
       }
       onHealth(false);

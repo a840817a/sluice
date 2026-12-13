@@ -37,8 +37,8 @@ const FIELD_LABELS = {
   source_url: '來源 URL',
   source_type: '來源類型',
   key_mode: '加密內容處理',
-  content_keys: 'Content keys',
-  history: '片段保留',
+  content_keys: '解密金鑰',
+  history: '保留多少歷史',
   history_max_age: '最長保存時間',
   history_max_bytes: '容量上限',
 };
@@ -52,7 +52,7 @@ export function fieldLabel(name) {
 // stay short enough to fit side by side in a half-width field.
 const KEY_MODE_DESC = {
   passthrough: '內容維持加密：HLS 由 gateway 代理金鑰，DASH 由 gateway 代理授權請求。',
-  decrypt: '入庫時用 content key 解密，以明文重新發布；需要填 content key。',
+  decrypt: '入庫時用解密金鑰解密，以明文重新發布；需要填解密金鑰。',
 };
 
 /** The description under the key mode control. */
@@ -93,7 +93,7 @@ export function parseKeyLines(text) {
 
 /**
  * Which blocks of the form apply to the chosen source and key mode, by their
- * data-role: DRM licence servers are meaningless for HLS, and content keys
+ * data-role: DRM licence servers are meaningless for HLS, and decryption keys
  * exist only for DASH that decrypts.
  */
 export function fieldVisibility({ source_type, key_mode, history }) {
@@ -259,14 +259,14 @@ export function historyConfirm(old, next, def, cleanup, { name = '', vod = false
     destructive: true,
   });
   if (after.mode === 'limited') {
-    if (before.mode !== 'limited') return dialog(`「片段保留」改為「有上限」：${later('limited')}超過上限的舊片段。`);
+    if (before.mode !== 'limited') return dialog(`「保留多少歷史」改為「有上限」：${later('limited')}超過上限的舊片段。`);
     if (tighter(before.age, after.age) || tighter(before.bytes, after.bytes)) {
       return dialog(`降低上限：${later('limited')}超過新上限的舊片段。`);
     }
     return null;
   }
   if (after.mode === 'window' && before.mode !== 'window' && cleanup !== 'disabled') {
-    return dialog(`「片段保留」改為「只保留滑動視窗」：${later('window')}滑動視窗以外的舊片段。`, '刪除後無法復原。金鑰與 Export 不會刪除。');
+    return dialog(`「保留多少歷史」改為「只保留直播視窗」：${later('window')}直播視窗以外的舊片段。`, '刪除後無法復原。金鑰與 Export 不會刪除。');
   }
   return null;
 }

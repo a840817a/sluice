@@ -54,10 +54,10 @@ export function duration(totalSeconds) {
 
 /**
  * A channel's resolved history (status.history) in words: 全部保留,
- * 上限 7 天・500 GiB (one limit alone shows alone), 滑動視窗.
+ * 上限 7 天・500 GiB (one limit alone shows alone), 只保留直播視窗.
  */
 export function historyText({ mode, max_age_seconds, max_bytes } = {}) {
-  if (mode === 'window') return '滑動視窗';
+  if (mode === 'window') return '只保留直播視窗';
   if (mode === 'limited') {
     const limits = [];
     if (max_age_seconds) limits.push(duration(max_age_seconds));
@@ -84,13 +84,14 @@ export function since(iso) {
 }
 
 // The words on a card's state tag. Where a filter pill names the same state,
-// the tag uses the pill's word.
+// the tag uses the pill's word, except 異常: the pill carries the name of its
+// group (需要處理), while the tag says what is wrong with this one channel.
 const MODE_LABEL = {
   live: '直播',
   vod: 'VOD',
   static_ingesting: '下載中',
-  transitioning: '轉 VOD 中',
-  vod_failed: 'VOD 失敗',
+  transitioning: '轉成 VOD 中',
+  vod_failed: '轉成 VOD 失敗',
   degraded: '異常',
   stopped: '已停止',
   not_running: '未執行',
@@ -160,53 +161,70 @@ export function trackSpec(track) {
 // ── Exports ─────────────────────────────────────────────────────────────────
 
 const REASON_TEXT = {
-  not_vod: '頻道不是 VOD 模式',
-  channel_not_running: '頻道未運行',
-  rep_unknown: '找不到所選的 Representation',
-  rep_missing_in_period: '所選的 Representation 不在這個 Period 內',
-  rep_ambiguous: 'Representation ID 不唯一',
-  missing_key: '缺少解密用的 content key',
-  passthrough_encrypted: '維持加密的內容無法匯出',
+  not_vod: '頻道還不是 VOD，要先轉成 VOD 才能匯出',
+  channel_not_running: '頻道沒有在執行，請先啟動',
+  rep_unknown: '找不到所選的 Representation，請重新選擇',
+  rep_missing_in_period: '所選的 Representation 不在這個 Period 內，請改選另一個',
+  rep_ambiguous: '這個頻道有重複的 Representation ID，無法匯出',
+  missing_key: '缺少解密金鑰，請先在頻道卡片新增',
+  passthrough_encrypted: '這個頻道維持加密，內容無法匯出',
   unsupported_scheme: '不支援的加密方式',
   hls_cenc: 'HLS fMP4 的 CENC 加密不支援匯出',
   ts_sample_aes: 'TS SAMPLE-AES 加密不支援匯出',
   unsupported_codec: '不支援的編碼',
   codec_params_differ: '各 Period 的編碼參數不同，無法接成一個檔案（可改選單一 Period）',
-  discontinuity_mismatch: '影像與音訊的不連續點不一致',
-  disk_insufficient: '磁碟可用空間不足',
-  holes: '所選 Representation 缺少片段',
+  discontinuity_mismatch: '影像與音訊中斷的位置不一致，無法接成一個檔案',
+  disk_insufficient: '磁碟可用空間不足，請先刪除不需要的匯出檔或資料',
+  holes: '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）',
 };
 
 const FAILURE_TEXT = {
-  disk_full: '磁碟已滿',
-  gateway_restarted: 'Gateway 重啟，匯出中斷',
-  file_missing: '檔案已不存在',
-  channel_stopped: '頻道已停止',
-  io_error: '讀寫錯誤',
-  timeline_regression: '時間軸倒退，無法接合',
-  missing_key: '缺少解密用的 content key',
-  internal: '內部錯誤',
+  disk_full: '磁碟已滿，請釋出空間後重新匯出',
+  gateway_restarted: 'gateway 重新啟動，匯出中斷，請重新匯出',
+  file_missing: '匯出檔已經不在磁碟上，請重新匯出',
+  channel_stopped: '頻道在匯出途中停止，請啟動後重新匯出',
+  io_error: '讀寫磁碟時發生錯誤，請檢查磁碟後重新匯出',
+  timeline_regression: '片段的時間倒退，無法接成一個檔案',
+  missing_key: '缺少解密金鑰，請先在頻道卡片新增',
+  internal: 'gateway 內部錯誤，請查看 gateway 的記錄',
   malformed_media: '媒體片段格式損毀，無法讀取',
 };
 
-/** One Reason as text: the readable cause, then the server's detail and where. */
+/**
+ * A card note's entry: the sentence the operator reads, and the server's own
+ * words on smaller lines below it. Falsy details are dropped, so a note with
+ * no server text has no second line.
+ */
+export function noteEntry(text, ...details) {
+  return { text, details: details.filter(Boolean) };
+}
+
+/**
+ * One Reason as { text, detail }: the readable cause and where it applies, and
+ * on its own second line the server's words (detail, '' when it has none).
+ */
 export function reasonText(r) {
   const base = REASON_TEXT[r.code] || r.code || '';
   const where = [r.rep_id && `Representation ${r.rep_id}`, r.period_id && `Period ${r.period_id}`].filter(Boolean).join('、');
-  const bits = [where, r.detail].filter(Boolean);
-  return bits.length ? `${base}（${bits.join('；')}）` : base;
+  return { text: where ? `${base}（${where}）` : base, detail: r.detail || '' };
 }
 
-/** Why a job produced no file, in one line. */
+/**
+ * Why a job produced no file, as { text, detail }: what happened and, where the
+ * operator can act, what to do; then the server's words on their own line.
+ */
 export function exportErrorText(err) {
-  if (!err) return '';
+  if (!err) return { text: '', detail: '' };
   // A failure takes the code of the first Reason that stopped the job, so
   // the Reason texts apply too. A code neither table knows still reads as text.
   const known = FAILURE_TEXT[err.code] || REASON_TEXT[err.code];
   const base = known || (err.code ? `未知錯誤（${err.code}）` : '失敗');
   const reasons = (err.reasons || []).map(reasonText);
-  const detail = reasons.length ? reasons.join('；') : err.detail;
-  return detail ? `${base}：${detail}` : base;
+  if (!reasons.length) return { text: base, detail: err.detail || '' };
+  return {
+    text: reasons.map(r => r.text).join('；'),
+    detail: reasons.map(r => r.detail).filter(Boolean).join('；'),
+  };
 }
 
 const EXPORT_STATE_LABEL = {
@@ -214,7 +232,7 @@ const EXPORT_STATE_LABEL = {
   running: '匯出中',
   completed: '已完成',
   failed: '失敗',
-  canceled: '已取消',
+  canceled: '已中止',
 };
 
 export function exportStateLabel(state) {
@@ -243,8 +261,8 @@ export function exportLine(job) {
     return label;
   }
   if (job.state === 'completed') return `匯出完成 · ${bytes(job.size_bytes)}`;
-  if (job.state === 'failed') return `匯出失敗：${exportErrorText(job.error)}`;
-  if (job.state === 'canceled') return '匯出已取消';
+  if (job.state === 'failed') return `匯出失敗：${exportErrorText(job.error).text}`;
+  if (job.state === 'canceled') return '匯出已中止';
   return `匯出${label}`;
 }
 
@@ -302,34 +320,38 @@ const ERROR_TEXT = {
   'source_url/unsupported_scheme': '來源 URL 必須以 http:// 或 https:// 開頭。',
   'source_url/missing_host': '來源 URL 缺少主機名稱。',
   'source_type/invalid_value': '來源類型只能是 DASH 或 HLS。',
-  'source_type/strands_keys': '入庫時解密的頻道不能改來源類型：加密設定和 key 在建立時就固定了。要換來源類型，請刪除頻道後重新建立。',
+  'source_type/strands_keys': '入庫時解密的頻道不能改來源類型：加密設定和金鑰在新增時就固定了。要換來源類型，請刪除頻道後再新增一次。',
   'key_mode/invalid_value': '加密內容處理的選項不正確。',
-  'key_mode/fixed_at_creation': '加密內容處理在頻道建立後就不能更改。',
-  'history/invalid_value': '片段保留的選項不正確。',
+  'key_mode/fixed_at_creation': '加密內容處理在頻道新增後就不能更改。',
+  'history/invalid_value': '「保留多少歷史」的選項不正確。',
   'history/required': '「有上限」要填最長保存時間或容量上限，至少一項。',
   'history_max_age/invalid_value': '最長保存時間的格式不正確：請用 168h、90m 這樣的時間長度（沒有「天」），不能是負數。',
   'history_max_age/not_applicable': '只有「有上限」才能設定最長保存時間。',
   'history_max_bytes/invalid_value': '容量上限的格式不正確：請用 500GiB、100MiB 這樣的大小。',
   'history_max_bytes/not_applicable': '只有「有上限」才能設定容量上限。',
-  'content_keys/not_applicable': '只有 DASH 來源選擇「入庫時解密」的頻道才能使用 content key。',
-  'content_keys/required': '請輸入至少一組 content key（每行一組 kid:key）。',
-  'content_keys/malformed_key': it => `第 ${it} 組 key 格式不正確：每行一組 kid:key，各 32 位十六進位。`,
-  'content_keys/duplicate_kid': it => `第 ${it} 組 key 的 KID 和前面重複。`,
-  'content_keys/key_exists': it => `第 ${it} 組 key 的 KID 已經有 key，已存在的 KID 不能更改。`,
+  'content_keys/not_applicable': '只有 DASH 來源選擇「入庫時解密」的頻道才能使用解密金鑰。',
+  'content_keys/required': '請輸入至少一組解密金鑰（每行一組 kid:key）。',
+  'content_keys/malformed_key': it => `第 ${it} 組金鑰格式不正確：每行一組 kid:key，各 32 位十六進位。`,
+  'content_keys/duplicate_kid': it => `第 ${it} 組金鑰的 KID 和前面重複。`,
+  'content_keys/key_exists': it => `第 ${it} 組金鑰的 KID 已經有金鑰，不能更改。`,
   'id/invalid_channel_id': '頻道 ID 只能用英數字、- 和 _，最多 64 個字。',
   unauthorized: SESSION_ENDED_TEXT,
   channel_not_found: '找不到這個頻道，可能已經被刪除。',
   channel_exists: '已經有相同 ID 的頻道。',
-  channel_not_running: '這個頻道沒有在執行。',
-  wrong_mode: '頻道目前的狀態不能做這個操作（例如正在轉成 VOD 時不能停止），請重新整理後再試。',
-  purge_incomplete: '頻道已刪除，但部分資料沒能從磁碟移除。',
+  channel_not_running: '這個頻道沒有在執行，請先按「啟動」。',
+  wrong_mode: '頻道現在不能做這個操作（例如正在轉成 VOD 時不能停止），請等目前的工作結束後再試。',
+  purge_incomplete: '頻道已刪除，但有些資料沒能從磁碟移除。留下的資料夾列在本頁最下方的「已刪除頻道留下的資料」，要在主機上手動刪除。',
   export_active: '這個頻道有匯出正在排隊或進行中；要等匯出結束，才能停止、重啟，或儲存需要重啟的修改。',
   export_not_found: '找不到這個匯出，可能已經被刪除。',
-  export_running: '匯出正在排隊或進行中，請先取消。',
-  export_not_active: '這個匯出已經結束，沒有可以取消的工作。',
+  export_running: '匯出正在排隊或進行中，請先中止。',
+  export_not_active: '這個匯出已經結束，不需要中止。',
   export_no_file: '這個匯出沒有產生檔案。',
-  export_runner_closed: 'gateway 正在關閉，無法處理匯出。',
+  export_runner_closed: 'gateway 正在關閉，無法處理匯出。請等 gateway 重新啟動後再試。',
 };
+
+// Errors whose text says the action half worked. A lead such as 「無法刪除頻道：」
+// would contradict that, so the text stands alone.
+const WITHOUT_LEAD = new Set(['purge_incomplete']);
 
 /**
  * An action's failure, for a form band or the toast: { text, field, detail }.
@@ -346,7 +368,7 @@ export function failureText(lead, err) {
   const known = ERROR_TEXT[`${e.field}/${e.code}`] || ERROR_TEXT[e.code];
   if (known) {
     const text = typeof known === 'function' ? known(e.item) : known;
-    return { text: lead ? `${lead}：${text}` : text, field, detail: '' };
+    return { text: lead && !WITHOUT_LEAD.has(e.code) ? `${lead}：${text}` : text, field, detail: '' };
   }
   return { text: lead ? `${lead}。` : '操作失敗。', field, detail: String(e.message || '').trim() };
 }

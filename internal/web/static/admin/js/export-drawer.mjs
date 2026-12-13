@@ -197,17 +197,30 @@ export function createExportDrawer({ api, readSelection, render, notify, changed
 }
 
 /**
- * Cancel and delete of one Export. `confirm(options)` resolves to whether the
- * operator agreed; `job` is the last-seen Job, for its file name.
+ * Stop and delete of one Export. `confirm(options)` resolves to whether the
+ * operator agreed; `job` is the last-seen Job, for its state and file name.
+ * Stopping is 中止 everywhere the operator reads it: 取消 closes a drawer or
+ * a dialog.
  */
 export function exportActions({ api, confirm, notify, changed }) {
   return {
-    async cancel(id) {
+    async cancel(id, job) {
+      // A running Export has written part of its file, which stopping deletes;
+      // a queued one has written nothing.
+      if (job && job.state === 'running') {
+        const ok = await confirm({
+          title: '中止匯出？',
+          body: [`「${job.filename || id}」已寫入的部分會刪除，要再匯出得從頭開始。`],
+          confirmLabel: '中止匯出',
+          destructive: true,
+        });
+        if (!ok) return;
+      }
       try {
         await api.cancel(id);
-        notify('已要求取消匯出', 'ok');
+        notify('已要求中止匯出', 'ok');
       } catch (err) {
-        const failure = fmt.failureText('無法取消匯出', err);
+        const failure = fmt.failureText('無法中止匯出', err);
         notify(failure.text, 'err', { detail: failure.detail });
       }
       changed();
@@ -293,7 +306,7 @@ export function exportRowView(job, showChannel) {
   } else if (job.state === 'queued' || job.state === 'running') size = `預估最多 ${fmt.bytes(job.estimated_bytes)}`;
 
   const active = fmt.exportActive(job);
-  const error = job.state === 'failed' ? fmt.exportErrorText(job.error) : '';
+  const error = job.state === 'failed' ? fmt.exportErrorText(job.error) : { text: '', detail: '' };
   return {
     refs: {
       state: { cls: `tag ${STATE_TAG[job.state] || ''}`, text: fmt.exportStateLabel(job.state) },
@@ -301,7 +314,7 @@ export function exportRowView(job, showChannel) {
       channel: { hidden: !showChannel, text: showChannel ? job.channel_id : '' },
       size: { text: size },
       time: { text: fmt.shortTime(job.created_at) },
-      error: { hidden: !error, text: error },
+      error: { hidden: !error.text, entries: error.text ? [fmt.noteEntry(error.text, error.detail)] : [] },
       download: { hidden: job.state !== 'completed' },
       cancel: { hidden: !active },
       del: { hidden: active },

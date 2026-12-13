@@ -17,7 +17,7 @@ export function showMsg(text, type, { sticky = type === 'err', detail = '' } = {
   document.getElementById('msgText').textContent = text;
   // The server's own words, when this page could not translate them.
   const more = document.getElementById('msgDetail');
-  more.textContent = detail ? `詳細資訊：${detail}` : '';
+  more.textContent = detail ? `技術細節：${detail}` : '';
   more.hidden = !detail;
   el.className = `toast ${type}`;
   el.setAttribute('aria-live', type === 'err' ? 'assertive' : 'polite');

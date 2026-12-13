@@ -85,7 +85,7 @@
       </span>
     </div>
     <div class="ch-disk">
-      <span class="ch-disk-head">片段保留</span>
+      <span class="ch-disk-head">歷史保留</span>
       <span data-f="historyLine"></span>
       <span data-f="historyTrimmed" hidden></span>
     </div>
@@ -110,8 +110,8 @@
         </button>
         <div class="menu" role="menu" aria-label="更多動作" data-menu hidden>
           <button type="button" class="menu-item" role="menuitem" data-action="restart" data-f="menuRestart">重啟</button>
-          <button type="button" class="menu-item" role="menuitem" data-action="vod" data-f="menuVod">轉 VOD</button>
-          <button type="button" class="menu-item" role="menuitem" data-action="restore-live" data-f="menuRestore">還原直播</button>
+          <button type="button" class="menu-item" role="menuitem" data-action="vod" data-f="menuVod">轉成 VOD</button>
+          <button type="button" class="menu-item" role="menuitem" data-action="restore-live" data-f="menuRestore">還原成直播</button>
           <button type="button" class="menu-item" role="menuitem" data-action="export" data-f="menuExport">匯出</button>
           <div class="menu-sep" role="separator" data-f="menuSep"></div>
           <button type="button" class="menu-item danger" role="menuitem" data-action="delete">刪除頻道…</button>
@@ -121,13 +121,13 @@
 
     <div class="ch-more">
     <details class="ch-keys" data-f="keysBox" hidden>
-      <summary data-f="keysSummary">Content keys</summary>
+      <summary data-f="keysSummary">解密金鑰</summary>
       <p class="ch-key-ids mono" data-f="keyIds"></p>
       <form class="ch-keys-form" data-keys-form>
         <textarea name="content_keys" class="mono" rows="2" spellcheck="false" autocomplete="off"
-          placeholder="補 key：每行一組 kid:key（各 32 位十六進位）"></textarea>
+          placeholder="每行一組 kid:key（各 32 位十六進位）"></textarea>
         <p class="note err" data-f="keysError" role="alert" hidden></p>
-        <button type="submit" class="btn">補上 key</button>
+        <button type="submit" class="btn">新增金鑰</button>
       </form>
     </details>
 
@@ -142,7 +142,7 @@
         <table class="tracks" data-f="tracksTable">
           <thead>
             <tr>
-              <th scope="col">軌道</th><th scope="col" class="r">已發布</th><th scope="col" class="r">待發布</th><th scope="col" class="r">已過期</th><th scope="col" class="r">最大序號</th>
+              <th scope="col">軌道</th><th scope="col" class="r">已發布</th><th scope="col" class="r">待發布</th><th scope="col" class="r">已過期</th><th scope="col" class="r">最大片段編號</th>
             </tr>
           </thead>
         </table>
@@ -176,7 +176,7 @@
     <p class="note err" data-f="error" hidden></p>
     <div class="export-btns">
       <a class="btn" data-f="download" download hidden>下載</a>
-      <button type="button" class="btn" data-action="export-cancel" data-f="cancel" hidden>取消</button>
+      <button type="button" class="btn" data-action="export-cancel" data-f="cancel" hidden>中止</button>
       <button type="button" class="btn btn-danger-text" data-action="export-delete" data-f="del" hidden>刪除</button>
     </div>
   </li>
@@ -224,14 +224,14 @@
           <label><input type="radio" name="key_mode" value="decrypt"><span>入庫時解密</span></label>
         </div>
         <span class="hint" data-role="key-mode-desc"></span>
-        <span class="hint" data-role="key-mode-hint" hidden>建立後不可更改。</span>
+        <span class="hint" data-role="key-mode-hint" hidden>新增後不能更改。</span>
       </fieldset>
     </div>
     <div class="field full" data-role="keys-field" hidden>
-      <label>Content keys <span class="req">*</span></label>
+      <label>解密金鑰 <span class="req">*</span></label>
       <textarea name="content_keys" class="mono" rows="3" spellcheck="false" autocomplete="off"
         placeholder="每行一組 kid:key（各 32 位十六進位）"></textarea>
-      <span class="hint">建立後只顯示 KID；之後可在頻道卡片補上新的 key，已存在的 KID 無法更改。</span>
+      <span class="hint">新增後只顯示 KID；之後可以在頻道卡片新增金鑰，已有金鑰的 KID 不能更改。</span>
     </div>
     <div class="field full">
       <label>來源 URL <span class="req">*</span><span class="tag restart" data-restart hidden>需重啟</span></label>
@@ -260,13 +260,13 @@
   </div>
 
   <div class="fsec">
-    <div class="sec-label">片段保留</div>
+    <div class="sec-label">歷史保留</div>
     <div class="field full">
       <label>保留多少歷史<span class="tag restart" data-restart hidden>需重啟</span></label>
-      <select name="history" data-role="history" aria-label="片段保留">
+      <select name="history" data-role="history" aria-label="保留多少歷史">
         <option value="all">全部保留</option>
         <option value="limited">有上限</option>
-        <option value="window">只保留滑動視窗</option>
+        <option value="window">只保留直播視窗</option>
       </select>
     </div>
     <div data-role="history-limits" hidden>
@@ -287,7 +287,7 @@
   <div class="fsec">
     <div class="sec-label">自訂 Headers</div>
     <div class="headers-section">
-      <div class="sub-label">Fetch Headers <span class="hint">來源 MPD / 分段請求</span></div>
+      <div class="sub-label">Fetch Headers <span class="hint">來源的 MPD、播放清單與片段請求</span></div>
       <div data-role="fetch-headers"></div>
       <button type="button" class="btn-add-header" data-add-header>+ 新增</button>
     </div>
@@ -312,7 +312,7 @@
     </div>
     <span class="spacer"></span>
     <div class="gw-status" id="gwStatus" data-state="ok">
-      <span class="gw-dot"></span><span class="gw-name">Gateway</span><span id="gwText">已連線</span>
+      <span class="gw-dot"></span><span class="gw-name">gateway</span><span id="gwText">已連線</span>
       <span class="gw-sub mono">每 2 秒更新</span>
     </div>
     <form class="logout" method="post" action="/admin/logout">
@@ -329,10 +329,10 @@
       <h1>頻道</h1>
       <!-- The page's totals, on the heading's own line so the list starts
            high. Channels that need attention are not counted here: they are
-           the list's first group, and the 異常 filter carries their number. -->
+           the list's first group, and the 需要處理 filter carries their number. -->
       <ul class="summary">
         <li><span class="fig mono" data-sum="total">–</span>頻道</li>
-        <li><span class="fig mono" data-sum="running">–</span>運行中</li>
+        <li><span class="fig mono" data-sum="running">–</span>執行中</li>
         <li><span class="fig mono" data-sum="throughput">–</span>總吞吐</li>
         <li><span class="fig mono" data-sum="stored">–</span>已存</li>
         <li><span class="fig mono" id="diskUsed">–</span>磁碟已用</li>
@@ -355,7 +355,7 @@
       </label>
       <div class="filters" id="filters" role="group" aria-label="狀態篩選">
         <button type="button" class="pill" data-filter="all" aria-pressed="true">全部 <span class="n" data-count="all">0</span></button>
-        <button type="button" class="pill pill-err none" data-filter="degraded" aria-pressed="false">異常 <span class="n" data-count="degraded">0</span></button>
+        <button type="button" class="pill pill-err none" data-filter="degraded" aria-pressed="false">需要處理 <span class="n" data-count="degraded">0</span></button>
         <button type="button" class="pill" data-filter="live" aria-pressed="false">直播 <span class="n" data-count="live">0</span></button>
         <button type="button" class="pill" data-filter="ingesting" aria-pressed="false">下載中 <span class="n" data-count="ingesting">0</span></button>
         <button type="button" class="pill" data-filter="vod" aria-pressed="false">VOD <span class="n" data-count="vod">0</span></button>
@@ -366,7 +366,7 @@
     <div id="channelList"><p class="empty">載入中…</p></div>
 
     <section class="orphan-exports" id="orphanExports" hidden>
-      <h2>已移除頻道的匯出檔</h2>
+      <h2>已刪除頻道的匯出檔</h2>
       <p class="hint">這些頻道已刪除，但匯出的檔案仍保留在磁碟上，刪除後才會釋放空間。</p>
       <ul class="export-list" id="orphanExportList"></ul>
     </section>
@@ -385,7 +385,7 @@
     <div class="drawer-head">
       <div>
         <h2 id="addHeading">新增頻道</h2>
-        <p class="hint">建立後會立即開始從來源抓取。</p>
+        <p class="hint">新增後會立刻開始擷取來源。</p>
       </div>
       <button type="button" class="btn btn-icon" data-action="close-add" title="關閉" aria-label="關閉">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
@@ -395,7 +395,7 @@
       <div class="drawer-body" data-fields></div>
       <p class="form-error" role="alert" data-form-error hidden></p>
       <div class="drawer-foot">
-        <span class="hint">來源類型與 URL 建立後修改需重啟</span>
+        <span class="hint">來源類型與 URL 在新增後修改需要重啟。</span>
         <div class="foot-actions">
           <button type="button" class="btn" data-action="close-add">取消</button>
           <button type="submit" class="btn btn-primary">新增並啟動</button>
@@ -423,7 +423,7 @@
       <div class="drawer-body">
         <label class="inline-checkbox top">
           <input type="checkbox" id="deletePurge">
-          <span>一併刪除磁碟上的資料<br><span class="hint">片段、index、VOD 檔案和金鑰都會移除，無法復原。匯出檔會保留，可在匯出清單另外刪除。不勾選的話資料會留在磁碟上，不會自動清掉。</span></span>
+          <span>一併刪除磁碟上的資料<br><span class="hint">片段、索引、VOD 檔案和金鑰都會移除，無法復原。匯出檔會保留，可在匯出清單另外刪除。不勾選的話資料會留在磁碟上，不會自動清掉。</span></span>
         </label>
         <p class="note err" id="deletePurgeWarning" role="alert" hidden>資料將永久刪除，無法復原。</p>
       </div>

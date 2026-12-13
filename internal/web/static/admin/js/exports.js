@@ -99,7 +99,8 @@ function addOption(select, value, label, { disabled = false } = {}) {
 
 function optionLabel(o) {
   const base = fmt.repOptionLabel(o);
-  return o.selectable || !o.problem ? base : `${base} — ${fmt.reasonText(o.problem)}`;
+  // An option is one line: the reason's own words stay in the list of reasons.
+  return o.selectable || !o.problem ? base : `${base} — ${fmt.reasonText(o.problem).text}`;
 }
 
 /** Rebuilds the three selectors from the server's options, keeping the choice. */
@@ -151,7 +152,7 @@ function renderVerdict(p) {
   fillList($('exportIncluded'), included.map(fmt.includedText));
   $('exportIncludedBox').hidden = included.length === 0;
 
-  fillList($('exportReasons'), reasons.map(fmt.reasonText));
+  fillReasons($('exportReasons'), reasons.map(fmt.reasonText));
   $('exportReasonBox').hidden = reasons.length === 0;
   fillList($('exportHoles'), holes.map(h =>
     `${h.rep_id}${h.period_id ? `，Period ${h.period_id}` : ''}：缺 ${fmt.int(h.count)} 段（${fmt.holeRanges(h)}）`));
@@ -175,6 +176,16 @@ function fillList(ul, lines) {
   });
 }
 
+/** The reasons an Export cannot start, each with the server's words below it. */
+function fillReasons(ul, reasons) {
+  ul.replaceChildren();
+  reasons.forEach(({ text, detail }) => {
+    const li = document.createElement('li');
+    fillError(li, text, detail);
+    ul.appendChild(li);
+  });
+}
+
 // ── actions on one Export ───────────────────────────────────────────────────
 
 /** id → last-seen Job, so a button needs to carry only the id. */
@@ -188,7 +199,7 @@ const actions = exportActions({
 });
 
 export function cancelExport(id) {
-  return actions.cancel(id);
+  return actions.cancel(id, jobs.get(id));
 }
 
 export function deleteExport(id) {
