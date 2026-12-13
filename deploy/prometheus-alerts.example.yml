@@ -44,9 +44,10 @@ groups:
         annotations:
           summary: "Live channel {{ $labels.channel }} stored no segment for 5 minutes"
 
-      # A live channel has been live for ten minutes and has never stored a
-      # segment, so the rule above has nothing to compare. Look at the origin
-      # URL and its first fetches in the logs ("fetch error").
+      # A live channel has been live for ten minutes and has stored no segment
+      # since it was last started, so the rule above has nothing to compare.
+      # Look at the origin URL and its first fetches in the logs ("fetch
+      # error").
       - alert: SluiceLiveChannelNeverStored
         expr: |
           (sluice_channel_state{state="live"} == 1)
@@ -124,6 +125,9 @@ groups:
 
       # Players could not get a content key through the key proxy. Look at the
       # "key proxy fetch failed" log lines and whether the key server is up.
+      # This series and the two below begin at a channel's first failure, so a
+      # single first failure has no rate; these rules fire on failures that
+      # go on.
       - alert: SluiceKeyProxyErrors
         expr: rate(sluice_key_proxy_errors_total[5m]) > 0
         for: 5m
