@@ -351,6 +351,7 @@ func (w *Watcher) noteWritingLocked(v variant, period int) {
 func (w *Watcher) Run(ctx context.Context) error {
 	if err := w.discover(ctx); err != nil {
 		w.prog.SetSourceError("playlist", err.Error())
+		w.prog.RecordPoll(false)
 		return fmt.Errorf("HLS source discovery: %w", err)
 	}
 
@@ -633,14 +634,17 @@ func (w *Watcher) pollVariant(ctx context.Context, v variant) {
 				"err", err,
 			)
 			w.setVariantError(v.RepID, err.Error())
+			w.prog.RecordPoll(false)
 			// RFC 8216 §6.3.4: on failure, retry sooner than the target
 			// duration rather than falling further behind the live edge.
 			interval = halve(interval)
 		} else {
 			if method := unsupportedKeyMethod(media); method != "" {
 				w.setVariantError(v.RepID, "unsupported EXT-X-KEY method "+method)
+				w.prog.RecordPoll(false)
 			} else {
 				w.clearVariantError(v.RepID)
+				w.prog.RecordPoll(true)
 			}
 			// Whether this is the variant's first poll decides if its length can
 			// be trusted as a total. Not !seen: a variant resumed from the index
