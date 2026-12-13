@@ -166,7 +166,7 @@ const REASON_TEXT = {
   rep_unknown: '找不到所選的 Representation，請重新選擇',
   rep_missing_in_period: '所選的 Representation 不在這個 Period 內，請改選另一個',
   rep_ambiguous: '這個頻道有重複的 Representation ID，無法匯出',
-  missing_key: '缺少解密金鑰，請先在頻道卡片新增',
+  missing_key: '缺少解密金鑰，請先在頻道的「解密金鑰」新增',
   passthrough_encrypted: '這個頻道維持加密，內容無法匯出',
   unsupported_scheme: '不支援的加密方式',
   hls_cenc: 'HLS fMP4 的 CENC 加密不支援匯出',
@@ -185,7 +185,7 @@ const FAILURE_TEXT = {
   channel_stopped: '頻道在匯出途中停止，請啟動後重新匯出',
   io_error: '讀寫磁碟時發生錯誤，請檢查磁碟後重新匯出',
   timeline_regression: '片段的時間倒退，無法接成一個檔案',
-  missing_key: '缺少解密金鑰，請先在頻道卡片新增',
+  missing_key: '缺少解密金鑰，請先在頻道的「解密金鑰」新增',
   internal: 'gateway 內部錯誤，請查看 gateway 的記錄',
   malformed_media: '媒體片段格式損毀，無法讀取',
 };

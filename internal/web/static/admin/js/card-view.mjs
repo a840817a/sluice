@@ -15,7 +15,7 @@ function playerURL(id) {
 // is kept as the second line; a kind this page does not know says only that
 // the content cannot be decrypted, with the kind beside the message.
 const DECRYPT_SENTENCE = new Map([
-  ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在這張卡片的「解密金鑰」新增。'],
+  ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。'],
   ['unsupported_scheme', '不支援這種加密方式，內容維持加密。'],
   ['malformed', '加密資料的格式有問題，無法解密。'],
   ['key_unmatched', '這些金鑰還沒有任何內容用到，請確認 KID 是否正確。'],

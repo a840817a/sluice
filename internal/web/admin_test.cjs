@@ -1075,7 +1075,7 @@ test('decrypt warnings show on the card in every mode, and only while running', 
   refs = view({ running: true, mode: 'live', decrypt_warnings: warnings });
   assert.equal(refs.decryptWarning.hidden, false);
   assert.deepEqual(entriesOf(refs.decryptWarning), [
-    ['解密警告（Period —、AdaptationSet 1）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在這張卡片的「解密金鑰」新增。（KID：2020）',
+    ['解密警告（Period —、AdaptationSet 1）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。（KID：2020）',
       'no content key held for these KIDs'],
     ['解密警告：這些金鑰還沒有任何內容用到，請確認 KID 是否正確。（KID：3030）', 'no init segment of this channel uses these keys'],
   ], 'one entry per warning, the server words on its own line');
@@ -1094,7 +1094,7 @@ test('decrypt warnings show on the card in every mode, and only while running', 
 test('each decrypt warning kind says what it means, and an unknown kind says only that it cannot decrypt', () => {
   const entry = w => entriesOf(view({ running: true, mode: 'live', decrypt_warnings: [{ period: '0', message: 'm', ...w }] }).decryptWarning)[0];
   for (const [kind, sentence] of [
-    ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在這張卡片的「解密金鑰」新增。'],
+    ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。'],
     ['unsupported_scheme', '不支援這種加密方式，內容維持加密。'],
     ['malformed', '加密資料的格式有問題，無法解密。'],
     ['key_unmatched', '這些金鑰還沒有任何內容用到，請確認 KID 是否正確。'],
@@ -1563,7 +1563,7 @@ test('why an Export produced no file: the sentence, or the reasons joined, then 
     { code: 'missing_key', detail: 'y' },
     { code: 'not_vod' },
   ] }), {
-    text: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1）；缺少解密金鑰，請先在頻道卡片新增；頻道還不是 VOD，要先轉成 VOD 才能匯出',
+    text: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1）；缺少解密金鑰，請先在頻道的「解密金鑰」新增；頻道還不是 VOD，要先轉成 VOD 才能匯出',
     detail: 'x；y',
   });
   assert.deepEqual(text({ code: 'holes', detail: 'ignored', reasons: [{ code: 'not_vod' }] }),
@@ -2538,7 +2538,7 @@ test('errors and Export reasons say what the operator can do', () => {
     ['rep_unknown', '找不到所選的 Representation，請重新選擇'],
     ['rep_missing_in_period', '所選的 Representation 不在這個 Period 內，請改選另一個'],
     ['rep_ambiguous', '這個頻道有重複的 Representation ID，無法匯出'],
-    ['missing_key', '缺少解密金鑰，請先在頻道卡片新增'],
+    ['missing_key', '缺少解密金鑰，請先在頻道的「解密金鑰」新增'],
     ['passthrough_encrypted', '這個頻道維持加密，內容無法匯出'],
     ['discontinuity_mismatch', '影像與音訊中斷的位置不一致，無法接成一個檔案'],
     ['disk_insufficient', '磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
@@ -2552,7 +2552,7 @@ test('errors and Export reasons say what the operator can do', () => {
     ['channel_stopped', '頻道在匯出途中停止，請啟動後重新匯出'],
     ['io_error', '讀寫磁碟時發生錯誤，請檢查磁碟後重新匯出'],
     ['timeline_regression', '片段的時間倒退，無法接成一個檔案'],
-    ['missing_key', '缺少解密金鑰，請先在頻道卡片新增'],
+    ['missing_key', '缺少解密金鑰，請先在頻道的「解密金鑰」新增'],
     ['internal', 'gateway 內部錯誤，請查看 gateway 的記錄'],
     ['malformed_media', '媒體片段格式損毀，無法讀取'],
   ]) assert.equal(fmt.exportErrorText({ code }).text, text, `failure ${code}`);
