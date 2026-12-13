@@ -257,6 +257,41 @@ func TestLocalMPDJudgesTheRepresentationsItWrites(t *testing.T) {
 	}
 }
 
+// A Period in which local.mpd lists no audio states no configuration, also
+// when a video or text AdaptationSet carries one by mistake: nothing listed
+// there has a channel count. Another Period's configurations are untouched.
+func TestLocalMPDStatesNoConfigurationWhereItListsNoAudio(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		skip []string
+		want int // configurations local.mpd states, all outside p0
+	}{
+		{"no audio in the Period", originOf(
+			period("p0", otherSet("video", "v0", cc("1")), otherSet("text", "t0", cc("2"))),
+			period("p1", audioSet("ja", cc("3"), "b0"))), nil, 1},
+		{"audio with no segment stored", originOf(
+			period("p0", otherSet("video", "v0", cc("1")), audioSet("ja", cc("2"), "a0"))), []string{"a0"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, local := manifestsOf(t, tc.raw, tc.skip...)
+			stated := 0
+			for _, s := range statements(t, local) {
+				if !strings.Contains(s, " cc ") {
+					continue
+				}
+				stated++
+				if strings.HasPrefix(s, "p0/") {
+					t.Errorf("a Period with no audio listed states %s", s)
+				}
+			}
+			if stated != tc.want {
+				t.Errorf("local.mpd states %d configurations, want %d:\n%s", stated, tc.want, local)
+			}
+		})
+	}
+}
+
 // In an AdaptationSet the configurations stand first, then the Labels, then
 // the ContentProtection, Accessibility and Role local.mpd always wrote, then the
 // Representations; in a Representation the configuration stands ahead of its
