@@ -163,7 +163,7 @@ const FILTER_MODE = {
 
 /**
  * Whether a card passes the active chip and the search box. `card` is what
- * cards.js wrote on it as data attributes; `query` is already trimmed and
+ * items.js wrote on it as data attributes; `query` is already trimmed and
  * lower-cased.
  */
 export function matchesFilter({ mode, degraded, search }, filter, query) {

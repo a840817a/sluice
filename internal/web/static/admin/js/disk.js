@@ -6,7 +6,7 @@
 // Directory names come from the disk and reach this page unescaped, so they
 // are written exclusively via textContent, as everything else here is.
 
-import { applyRefs, collectRefs, patchText, placeInOrder } from './cards.js';
+import { applyRefs, collectRefs, patchText, placeInOrder } from './items.js';
 import { diskView } from './dashboard.mjs';
 
 /** directory name → { root, refs } for every row currently in the list. */

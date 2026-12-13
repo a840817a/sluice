@@ -20,15 +20,15 @@
 </template>
 
 <!-- One channel: its row, which is always shown, and its detail, which opens
-     under it. Every element the poll updates carries data-f, which cards.js
+     under it. Every element the poll updates carries data-f, which items.js
      collects once per channel so each tick patches text rather than rebuilding.
      A name is used once. The class names of the row's tags and buttons are the
      ones the view writes back, so a poll leaves them as they are. -->
-<template id="channelCardTpl">
-  <article class="ch-card">
+<template id="channelItemTpl">
+  <article class="ch-item">
     <div class="ch-row" data-f="row">
       <!-- The title is the toggle; a click on the rest of the row opens it too
-           (cards.js). The id sits beside the button, so the button's name is
+           (items.js). The id sits beside the button, so the button's name is
            the title alone. -->
       <div class="r-name">
         <button type="button" class="r-toggle" data-f="toggle" aria-expanded="false"><span class="ch-title" data-f="title"></span></button>
@@ -54,7 +54,7 @@
         <div class="r-fig r-stored" data-f="cellStored"><span class="vh">已存 </span><span class="mono" data-f="statBytes"></span><span class="u" data-f="statBytesU"></span></div>
       </div>
       <div class="r-up"><span class="vh">已執行 </span><span data-f="rowUp"></span></div>
-      <!-- The action that puts a channel right (啟動, 重啟, 重試) is solid; cards.js
+      <!-- The action that puts a channel right (啟動, 重啟, 重試) is solid; items.js
            sets its data-action and text. 播放 is a quiet button. -->
       <div class="r-act">
         <button type="button" class="btn btn-main" data-f="primaryBtn" hidden></button>
@@ -384,7 +384,7 @@
 
     <div class="channels">
       <!-- The column names of the rows, once above the first group. The four
-           with a button sort the rows inside each group (cards.js); the others
+           with a button sort the rows inside each group (items.js); the others
            only name their column. Shown while there are rows to name. -->
       <div class="ch-cols" id="channelCols" hidden>
         <button type="button" class="col-sort" data-sort="name" aria-sort="none">頻道<span class="col-dir" aria-hidden="true"></span></button>

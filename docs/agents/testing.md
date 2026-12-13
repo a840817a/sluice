@@ -58,7 +58,7 @@ document.dispatchEvent(new Event('visibilitychange'));
 and wait about three seconds for the next poll. Check states through the DOM
 rather than screenshots, and find forms by id (`addForm`, `editForm`).
 
-`admin_test.cjs` imports the DOM-free modules (`format.mjs`, `card-view.mjs`,
+`admin_test.cjs` imports the DOM-free modules (`format.mjs`, `item-view.mjs`,
 `channel-form.mjs`, `dashboard.mjs`, `export-drawer.mjs`) natively. The poll
 loop runs on a fake clock and a fetch the test controls, and the Export
 drawer on a `readSelection` the test edits. Code that touches the DOM runs
@@ -67,18 +67,18 @@ through `domHarness(file, {document, imports})` (the harness and `fakeEl` live i
 both use), which binds each import line
 to the namespace given for its path and throws when one is missing. Do not fake a
 module as `globalThis` or replace a function inside one; give a fake document
-or a fake import instead. `cardView`, `exportRowView` and `trackRowView`
+or a fake import instead. `itemView`, `exportRowView` and `trackRowView`
 return plain refs, so the test `'every ref a view writes exists in its
 template: card, export row and track row'` ties the refs a view writes to
-`index.html`, and `'renderCards draws a card on the real templates, Exports rows
+`index.html`, and `'renderItems draws a card on the real templates, Exports rows
 included'` clones the channel, track row and export row templates from it, so a
 ref the applier reads or writes that a template lacks fails there.
-A channel is a row and a detail in one element (`.ch-card`, still named for the
+A channel is a row and a detail in one element (`.ch-item`, still named for the
 old cards). What a row holds in each state, the warning count, the sentence of
 a 需要處理 row, the history and Export rules and the sort order are pure
 functions of the view, tested in tables (`'a row holds, for each state...'` and
 those after it). Opening, filtering, sorting and the column header run through
-`rowsPage()`: `cards.js` and `main.js` on one fake document with the real
+`rowsPage()`: `items.js` and `main.js` on one fake document with the real
 templates, where a click target is `{ closest }` answering for `button` or `a`.
 The fake DOM has no layout, so what only CSS decides (the sentence that goes
 while a row is open, the columns, the phone's two lines) is checked in

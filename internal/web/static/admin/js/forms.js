@@ -1,7 +1,7 @@
 // The add form, the edit modal, and the header key/value editor.
 
 import * as api from './api.js';
-import { configFor, fillError, historyFor, isStopped, modeFor, restartFieldsFor } from './cards.js';
+import { configFor, fillError, historyFor, isStopped, modeFor, restartFieldsFor } from './items.js';
 import {
   CHECKBOXES, FormSession, HISTORY_FIELDS, channelBody, drmHints, fieldError, fieldLabel, fieldVisibility,
   historyConfirm, keyModeDescription, parseKeyLines, restartFields, shownHistory, sourceURLPlaceholder,
@@ -376,7 +376,7 @@ function refreshRestartNote() {
 
 /**
  * Opens the edit modal for a channel. The config comes from the last poll's data
- * held in cards.js — it is never round-tripped through a DOM attribute, which is
+ * held in items.js — it is never round-tripped through a DOM attribute, which is
  * both an escaping hazard and pointless work on every tick.
  */
 export function openEdit(id) {
@@ -672,9 +672,9 @@ export async function restoreToLive(id) {
  * are shown on the card, next to the rejected text the operator is looking at.
  */
 async function submitKeys(form) {
-  const card = form.closest('[data-channel-id]');
-  if (!card || form.dataset.busy) return;
-  const id = card.dataset.channelId;
+  const item = form.closest('[data-channel-id]');
+  if (!item || form.dataset.busy) return;
+  const id = item.dataset.channelId;
   const box = form.querySelector('[data-f="keysError"]');
   const keys = parseKeyLines(form.elements['content_keys'].value);
   const fail = (text, detail) => { fillError(box, text, detail); box.hidden = false; };

@@ -1,8 +1,8 @@
 // Boot: wires the poll loop, the summary and the filters to the page.
 
 import * as api from './api.js';
-import { summarize } from './card-view.mjs';
-import { fillError, initColumns, patchText, renderCards } from './cards.js';
+import { summarize } from './item-view.mjs';
+import { fillError, initColumns, patchText, renderItems } from './items.js';
 import { createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
 import * as forms from './forms.js';
 import * as exportsUI from './exports.js';
@@ -30,7 +30,7 @@ const poller = createPoller({
     return { channels, exports, disk };
   },
   render({ channels, exports, disk }) {
-    renderCards(document.getElementById('channelList'), channels || {}, exports);
+    renderItems(document.getElementById('channelList'), channels || {}, exports);
     exportsUI.renderExports(exports, channels || {});
     renderDisk(disk);
     if (disk && disk.history_default) forms.setHistoryDefault(disk.history_default, disk.cleanup);
@@ -132,7 +132,7 @@ let query = '';
  * Hides channels that fail the active chip or the search box: a channel's
  * element holds its row and its detail, so both go together, and an open
  * detail is still open when the channel shows again. A channel carries its
- * keys as data attributes, written by cards.js on every render, so this never
+ * keys as data attributes, written by items.js on every render, so this never
  * needs the payload and can run on every keystroke. A group's heading counts
  * the channels showing under it, and hides when there are none; so does the
  * column header when there is no row to name.
@@ -141,16 +141,16 @@ function applyFilter() {
   const list = document.getElementById('channelList');
   let shown = 0;
   const shownIn = {};
-  list.querySelectorAll('.ch-card').forEach(card => {
+  list.querySelectorAll('.ch-item').forEach(item => {
     const ok = matchesFilter({
-      mode: card.dataset.mode,
-      degraded: card.dataset.degraded === '1',
-      search: card.dataset.search || '',
+      mode: item.dataset.mode,
+      degraded: item.dataset.degraded === '1',
+      search: item.dataset.search || '',
     }, activeFilter, query);
-    card.hidden = !ok;
+    item.hidden = !ok;
     if (!ok) return;
     shown++;
-    shownIn[card.dataset.group] = (shownIn[card.dataset.group] || 0) + 1;
+    shownIn[item.dataset.group] = (shownIn[item.dataset.group] || 0) + 1;
   });
   const cols = document.getElementById('channelCols');
   if (cols.hidden !== (shown === 0)) cols.hidden = shown === 0;
@@ -161,10 +161,10 @@ function applyFilter() {
   });
 
   // "No match" is distinct from "no channels": the latter is rendered by
-  // cards.js and must not be duplicated here.
+  // items.js and must not be duplicated here.
   let note = list.querySelector('.empty.filtered');
-  const hasCards = list.querySelector('.ch-card') !== null;
-  if (hasCards && shown === 0) {
+  const hasItems = list.querySelector('.ch-item') !== null;
+  if (hasItems && shown === 0) {
     if (!note) {
       note = document.createElement('p');
       note.className = 'empty filtered';
@@ -226,7 +226,7 @@ const ACTIONS = {
  * acts on that Export, any other acts on the channel it sits in, in its row or
  * its detail.
  */
-function initCardActions() {
+function initItemActions() {
   const onClick = e => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
@@ -246,7 +246,7 @@ forms.configure({ message: showMsg, changed: refreshNow });
 forms.initForms();
 exportsUI.configure({ message: showMsg, changed: refreshNow });
 exportsUI.initExports();
-initCardActions();
+initItemActions();
 initColumns(document.getElementById('channelCols'));
 initMenus();
 initDialog();

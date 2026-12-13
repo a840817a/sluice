@@ -1,8 +1,8 @@
 // What a channel's row and detail show, decided from one poll's config and
 // status.
 //
-// Nothing here touches the DOM. cardView returns, per data-f ref of the
-// channel's template, the values to write; cards.js applies them. A ref the
+// Nothing here touches the DOM. itemView returns, per data-f ref of the
+// channel's template, the values to write; items.js applies them. A ref the
 // view leaves out, or a property a ref leaves out, keeps whatever the row and
 // the detail already show.
 
@@ -216,9 +216,9 @@ function primaryAction(status, degraded) {
  *
  * exports is the channel's Exports, newest first, or undefined when the poll
  * brought no news of them (the fetch failed); the Exports box and its count are
- * then left as they are. The rows are filled in by cards.js.
+ * then left as they are. The rows are filled in by items.js.
  */
-export function cardView(id, cfg, status, exports) {
+export function itemView(id, cfg, status, exports) {
   const refs = {};
   const set = (name, props) => {
     const prev = refs[name] || {};
@@ -559,7 +559,7 @@ function figure(set, cellRef, numRef, unitRef, formatted) {
 /**
  * The newest Export of the channel, in any state, as one line and a bar. The
  * bar is determinate only while a running Export reports a total; its list of
- * files and their buttons are the detail's Exports box, drawn by cards.js.
+ * files and their buttons are the detail's Exports box, drawn by items.js.
  */
 function exportProgressView(set, job) {
   set('exportBox', { hidden: !job });
