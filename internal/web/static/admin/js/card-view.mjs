@@ -196,9 +196,11 @@ export function cardView(id, cfg, status, exports) {
   // The green pulse says "healthy and live", so a degraded channel loses it.
   set('liveDot', { hidden: !(status.running && mode === 'live' && !degraded) });
 
-  set('playLink', { attrs: { href: playerURL(id) } });
+  // A channel that is not running answers every public endpoint as one that is
+  // not there (ADR-0018), so its player would only say so.
+  set('playLink', { hidden: !status.running, attrs: { href: playerURL(id) } });
 
-  // Play and edit are always on the card; the state may add one headline
+  // Edit is always on the card; the state may add one headline
   // action, and everything else lives in the "more" menu.
   const primary = primaryAction(status, degraded);
   // Stop is a card button of its own, not the headline: a running channel is

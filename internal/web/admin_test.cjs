@@ -309,8 +309,10 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
   form('editForm'); // an edit has no key input
   form('deleteForm');
   ['addOverlay', 'editOverlay', 'deleteOverlay'].forEach(id => nodes.set(id, page.overlays[id]));
-  ['openAdd', 'editTitle', 'editRestartNote', 'deleteTitle',
+  ['openAdd', 'editTitle', 'editRestartNote', 'deleteTitle', 'deleteHint', 'deleteBody',
     'deletePurge', 'deletePurgeWarning', 'deleteSubmit', 'addKeysField'].forEach(id => add(id));
+  // The dialog's safe button is the one that takes focus when it opens.
+  nodes.set('deleteCancel', Object.assign(page.overlays.deleteOverlay.safe, { textContent: '取消' }));
   for (const prefix of ['add', 'edit']) {
     ['SourceType', 'KeyMode', 'SourceURL', 'DrmSection', 'KeyModeDesc', 'FetchHeaders', 'LicenseHeaders']
       .forEach(name => add(`${prefix}${name}`));
@@ -1922,6 +1924,28 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   }
 });
 
+test('the play link is on the card of a running channel in any mode, and not on one that is not running', () => {
+  const progress = { segments_stored: 1 };
+  const err = { stage: 's', message: 'm' };
+  const cases = [
+    [{ running: true, mode: 'live', progress }, true],
+    [{ running: true, mode: 'live', progress: { ...progress, source_error: err } }, true], // degraded
+    [{ running: true, mode: 'static_ingesting', progress }, true],
+    [{ running: true, mode: 'transitioning', progress }, true],
+    [{ running: true, mode: 'vod', progress }, true],
+    [{ running: true, mode: 'vod_failed', progress }, true],
+    // Not running answers every public endpoint as a channel that is not there.
+    [{ running: false, stopped: true, actions: ['restart'] }, false],
+    [{ running: false, stopped: false, actions: ['restart'] }, false],
+  ];
+  for (const [status, shown] of cases) {
+    const refs = view(status);
+    const name = `${status.running ? status.mode : status.stopped ? 'stopped' : 'failed to start'}${status.progress?.source_error ? ' degraded' : ''}`;
+    assert.equal(refs.playLink.hidden, !shown, name);
+    assert.equal(refs.playLink.attrs.href, '/player/c', `${name}: href`);
+  }
+});
+
 test('every ref a view writes exists in its template: card, export row and track row', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const fieldsOf = id => new Set([...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]));
@@ -2444,6 +2468,62 @@ test('a purge that left data behind says so without a failure lead and keeps the
   assert.equal(box.textContent, text);
   assert.equal(h.node('deleteOverlay').classList.contains('open'), true, 'the dialog stays open');
   assert.equal(changed, 1, 'the list refreshes: the channel is gone');
+});
+
+test('after a purge that left data behind the delete dialog offers only to close', async () => {
+  const h = formsDom();
+  let changed = 0;
+  h.ctx.configure({ message: (...args) => h.messages.push(args), changed: () => { changed++; } });
+  const box = Object.assign(fakeEl(), { hidden: true });
+  h.node('deleteForm').querySelector = sel => (sel === '[data-form-error]' ? box : null);
+  const parts = ['deleteHint', 'deleteBody', 'deleteSubmit'].map(id => h.node(id));
+  const cancel = h.node('deleteCancel');
+  const overlay = h.node('deleteOverlay');
+  const closeClick = { closest: sel => (sel === '[data-action="close-delete"]' ? cancel : null) };
+  const fail = code => { h.ctx.api.deleteChannel = async () => { throw Object.assign(new Error('server words'), { code, status: 500 }); }; };
+
+  // Another failure leaves the form as it is.
+  fail('export_active');
+  h.node('deletePurge').checked = true;
+  h.ctx.deleteChannel('a');
+  await h.submit('deleteForm');
+  assert.match(box.textContent, /^無法刪除頻道：/);
+  assert.deepEqual(parts.map(p => p.hidden), [false, false, false]);
+  assert.equal(cancel.textContent, '取消');
+  assert.equal(overlay.classList.contains('open'), true);
+  h.page.click(closeClick);
+  assert.equal(overlay.classList.contains('open'), false);
+
+  // The purge that left data behind: the channel is gone, only closing is left.
+  fail('purge_incomplete');
+  h.node('deletePurge').checked = true;
+  h.ctx.deleteChannel('b');
+  h.page.document.activeElement = h.node('deleteSubmit');
+  await h.submit('deleteForm');
+  assert.equal(box.textContent.startsWith('頻道已刪除'), true);
+  assert.deepEqual(parts.map(p => p.hidden), [true, true, true], 'hint, purge box with its warning, and the submit button');
+  assert.equal(cancel.textContent, '關閉');
+  assert.equal(h.page.document.activeElement, cancel, 'the button that is left has focus');
+  assert.equal(overlay.classList.contains('open'), true);
+  assert.equal(changed, 2, 'the list refreshes for both failures');
+  let sent = 0;
+  h.ctx.api.deleteChannel = async () => { sent++; };
+  await h.submit('deleteForm');
+  assert.equal(overlay.classList.contains('open'), true);
+  h.page.click(closeClick);
+  assert.equal(overlay.classList.contains('open'), false, 'the button closes the dialog');
+  assert.equal(sent, 0, 'and sends no request');
+
+  // The × button closes it too, and another channel gets the normal form.
+  fail('purge_incomplete');
+  h.ctx.deleteChannel('c');
+  await h.submit('deleteForm');
+  h.page.click(closeClick);
+  assert.equal(overlay.classList.contains('open'), false);
+  h.ctx.deleteChannel('d');
+  assert.deepEqual(parts.map(p => p.hidden), [false, false, false]);
+  assert.equal(cancel.textContent, '取消');
+  assert.equal(h.node('deletePurge').checked, false);
 });
 
 test('errors and Export reasons say what the operator can do', () => {

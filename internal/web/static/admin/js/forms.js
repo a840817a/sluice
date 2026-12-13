@@ -501,6 +501,7 @@ export function deleteChannel(id) {
   document.getElementById('deleteTitle').textContent = (cfg && cfg.title) || id;
   document.getElementById('deletePurge').checked = false;
   refreshPurgeWarning();
+  showDeleteGone(false);
   clearFormError(document.getElementById('deleteForm'));
   openOverlay(document.getElementById('deleteOverlay'), { dismiss: closeDelete });
 }
@@ -510,6 +511,19 @@ function refreshPurgeWarning() {
   const purge = document.getElementById('deletePurge').checked;
   document.getElementById('deletePurgeWarning').hidden = !purge;
   document.getElementById('deleteSubmit').textContent = purge ? '永久刪除頻道和資料' : '刪除';
+}
+
+// After a purge that left data behind the channel is already gone, so the
+// dialog stops offering to delete it: the title and the message stay, and the
+// one button left closes it. Focus moves there because the button that had it
+// is hidden.
+function showDeleteGone(gone) {
+  document.getElementById('deleteHint').hidden = gone;
+  document.getElementById('deleteBody').hidden = gone;
+  document.getElementById('deleteSubmit').hidden = gone;
+  const close = document.getElementById('deleteCancel');
+  close.textContent = gone ? '關閉' : '取消';
+  if (gone) close.focus();
 }
 
 function closeDelete() {
@@ -535,6 +549,10 @@ function initDeleteModal() {
       // A failed purge still deleted the channel, so the list must refresh
       // either way. The dialog stays open with the reason in it.
       showFormError(document.getElementById('deleteForm'), r.error, '無法刪除頻道');
+      if (r.error.code === 'purge_incomplete') {
+        deletingID = null;
+        showDeleteGone(true);
+      }
     }
     onChanged();
   });
