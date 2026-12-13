@@ -3,6 +3,7 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -88,12 +89,28 @@ func corsMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// recoveryMiddleware catches panics and returns 500.
+// useBaseMiddleware gives r the two middlewares every route has. Logging is
+// the outer one: recovery answers a panicking handler with 500 inside it, so
+// that request is logged and counted as a 500 like any other.
+func useBaseMiddleware(r chi.Router) {
+	r.Use(loggingMiddleware)
+	r.Use(recoveryMiddleware)
+}
+
+// recoveryMiddleware catches a handler's panic, logs it with the request and
+// the stack, and answers 500. A handler that had already sent its status
+// cannot take it back: the client keeps that status and a body cut short,
+// while the request is logged and counted as the 500 it became.
 func recoveryMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				slog.Error("panic in handler", "recover", rec)
+				slog.Error("panic in handler",
+					"recover", rec,
+					"method", r.Method,
+					"path", r.URL.Path,
+					"stack", string(debug.Stack()),
+				)
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 			}
 		}()
