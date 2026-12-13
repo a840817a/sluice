@@ -110,8 +110,8 @@
         </button>
         <div class="menu" role="menu" aria-label="更多動作" data-menu hidden>
           <button type="button" class="menu-item" role="menuitem" data-action="restart" data-f="menuRestart">重啟</button>
-          <button type="button" class="menu-item" role="menuitem" data-action="vod" data-f="menuVod">轉 VOD</button>
-          <button type="button" class="menu-item" role="menuitem" data-action="restore-live" data-f="menuRestore">還原直播</button>
+          <button type="button" class="menu-item" role="menuitem" data-action="vod" data-f="menuVod">轉成 VOD</button>
+          <button type="button" class="menu-item" role="menuitem" data-action="restore-live" data-f="menuRestore">還原成直播</button>
           <button type="button" class="menu-item" role="menuitem" data-action="export" data-f="menuExport">匯出</button>
           <div class="menu-sep" role="separator" data-f="menuSep"></div>
           <button type="button" class="menu-item danger" role="menuitem" data-action="delete">刪除頻道…</button>
@@ -127,7 +127,7 @@
         <textarea name="content_keys" class="mono" rows="2" spellcheck="false" autocomplete="off"
           placeholder="每行一組 kid:key（各 32 位十六進位）"></textarea>
         <p class="note err" data-f="keysError" role="alert" hidden></p>
-        <button type="submit" class="btn">補上 key</button>
+        <button type="submit" class="btn">新增金鑰</button>
       </form>
     </details>
 
@@ -224,7 +224,7 @@
           <label><input type="radio" name="key_mode" value="decrypt"><span>入庫時解密</span></label>
         </div>
         <span class="hint" data-role="key-mode-desc"></span>
-        <span class="hint" data-role="key-mode-hint" hidden>建立後不可更改。</span>
+        <span class="hint" data-role="key-mode-hint" hidden>新增後不能更改。</span>
       </fieldset>
     </div>
     <div class="field full" data-role="keys-field" hidden>
@@ -395,7 +395,7 @@
       <div class="drawer-body" data-fields></div>
       <p class="form-error" role="alert" data-form-error hidden></p>
       <div class="drawer-foot">
-        <span class="hint">來源類型與 URL 建立後修改需重啟</span>
+        <span class="hint">來源類型與 URL 在新增後修改需要重啟。</span>
         <div class="foot-actions">
           <button type="button" class="btn" data-action="close-add">取消</button>
           <button type="submit" class="btn btn-primary">新增並啟動</button>

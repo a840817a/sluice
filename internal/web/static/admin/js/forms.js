@@ -282,7 +282,7 @@ function initAddForm() {
     setSubmitting(form, false);
     if (r.status === 'ok') {
       const d = r.value;
-      showMsg(`頻道「${(d && (d.title || d.id)) || ''}」已建立`, 'ok');
+      showMsg(`已新增頻道「${(d && (d.title || d.id)) || ''}」`, 'ok');
       if (r.current) {
         form.reset();
         showHistory('add', null);
@@ -454,8 +454,8 @@ function initEditModal() {
       const fields = ((d && d.restart_fields) || []).map(fieldLabel);
       // A channel the operator stopped stays stopped: the edit is only stored.
       showMsg(d && d.restarted
-        ? (fields.length ? `已更新並重啟（${fields.join('、')} 已變更）` : '已更新並重啟')
-        : isStopped(id) ? '已更新（頻道仍是停止狀態，按「啟動」才會開始執行）' : '已更新（即時套用，未中斷）', 'ok');
+        ? (fields.length ? `已儲存並重啟（${fields.join('、')} 已變更）` : '已儲存並重啟')
+        : isStopped(id) ? '已儲存（頻道仍然停止，按「啟動」才會開始執行）' : '已儲存（即時套用，未中斷）', 'ok');
       if (r.current) closeEdit();
       onChanged();
     } else if (r.current) {
@@ -530,7 +530,7 @@ function initDeleteModal() {
     });
     if (r.status === 'ok') {
       closeDelete();
-      showMsg(purge ? '已刪除頻道和它的資料' : '已刪除', 'ok');
+      showMsg(purge ? '已刪除頻道和它的資料' : '已刪除頻道', 'ok');
     } else {
       // A failed purge still deleted the channel, so the list must refresh
       // either way. The dialog stays open with the reason in it.
@@ -573,7 +573,7 @@ export async function restartChannel(id) {
     showMsg(starting ? '已啟動' : '已重啟', 'ok');
     onChanged();
   } catch (err) {
-    toastFailure('重啟失敗', err);
+    toastFailure(starting ? '啟動失敗' : '重啟失敗', err);
   }
 }
 
@@ -594,11 +594,19 @@ export async function stopChannel(id) {
 }
 
 export async function transitionToVOD(id) {
-  const ok = await confirmAction({
-    title: `把「${channelName(id)}」轉成 VOD？`,
-    body: ['頻道會停止擷取直播，用已錄下的片段建立 VOD。之後可以從「更多」還原直播。'],
-    confirmLabel: '轉成 VOD',
-  });
+  // A failed transition is retried from the card, so the dialog says it is a
+  // second try; the first one says what the conversion does.
+  const ok = await confirmAction(modeFor(id) === 'vod_failed'
+    ? {
+      title: `再試一次把「${channelName(id)}」轉成 VOD？`,
+      body: ['會用已錄下的片段再試一次。之後可以從「更多」還原成直播。'],
+      confirmLabel: '重試',
+    }
+    : {
+      title: `把「${channelName(id)}」轉成 VOD？`,
+      body: ['頻道會停止擷取直播，把已錄下的片段轉成 VOD。之後可以從「更多」還原成直播。'],
+      confirmLabel: '轉成 VOD',
+    });
   if (!ok) return;
   try {
     await api.transitionToVOD(id);
@@ -637,7 +645,7 @@ export async function restoreToLive(id) {
     showMsg('已還原成直播', 'ok');
     onChanged();
   } catch (err) {
-    toastFailure('還原直播失敗', err);
+    toastFailure('還原成直播失敗', err);
   }
 }
 
@@ -660,10 +668,10 @@ async function submitKeys(form) {
   try {
     const d = await api.addKeys(id, keys);
     form.elements['content_keys'].value = '';
-    showMsg(`已新增 ${((d && d.added_kids) || keys).length} 把 key`, 'ok');
+    showMsg(`已新增 ${((d && d.added_kids) || keys).length} 把金鑰`, 'ok');
     onChanged();
   } catch (err) {
-    const failure = fmt.failureText('補 key 失敗', err);
+    const failure = fmt.failureText('無法新增金鑰', err);
     fail(failure.text, failure.detail);
   } finally {
     delete form.dataset.busy;

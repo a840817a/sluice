@@ -83,7 +83,7 @@ export function groupChannels(data) {
  */
 function primaryAction(status, degraded) {
   if (!status.running) return canDo(status, 'restart') ? { action: 'restart', label: '啟動', remedy: true } : null;
-  if (status.mode === 'vod_failed' && canDo(status, 'transition_to_vod')) return { action: 'vod', label: '重試 VOD', remedy: true };
+  if (status.mode === 'vod_failed' && canDo(status, 'transition_to_vod')) return { action: 'vod', label: '重試', remedy: true };
   if (degraded && canDo(status, 'restart')) return { action: 'restart', label: '重啟', remedy: true };
   if (canDo(status, 'export')) return { action: 'export', label: '匯出', remedy: false };
   return null;
@@ -236,8 +236,8 @@ function progressView(set, status) {
   set('vodWarning', { hidden: vodWarnings.length === 0 });
   if (vodWarnings.length) {
     const lead = mode === 'vod_failed'
-      ? 'VOD 建立失敗，過程中的問題'
-      : 'VOD 已完成，但重啟後可能缺少部分資料';
+      ? '轉成 VOD 失敗，過程中的問題'
+      : '已轉成 VOD，但重啟後可能缺少部分資料';
     set('vodWarning', { text: `${lead}：${vodWarnings.join('；')}` });
   }
 
@@ -286,11 +286,11 @@ function progressView(set, status) {
       });
     }
   } else if (mode === 'vod_failed') {
-    set('progMain', { text: 'VOD 建立失敗，可重試' });
+    set('progMain', { text: '轉成 VOD 失敗，可以重試' });
     set('progUnit', { text: '' });
     set('progBar', { hidden: true });
   } else if (mode === 'transitioning') {
-    set('progMain', { text: '正在完成 VOD…' });
+    set('progMain', { text: '正在轉成 VOD…' });
     set('progUnit', { text: '' });
     // Completion includes draining downloads and rebuilding the index; there
     // is no reliable percentage for the whole operation.

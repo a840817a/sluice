@@ -1039,7 +1039,7 @@ test('add-keys form posts the lines and shows the server error on the card', asy
   assert.equal(form.button.disabled, true);
   h.calls[0].reject(Object.assign(new Error('content key already exists: KID 00'), { code: 'key_exists', field: 'content_keys', item: 1 })); await first;
   assert.equal(box.hidden, false);
-  assert.equal(box.textContent, '補 key 失敗：第 1 組金鑰的 KID 已經有金鑰，不能更改。', 'the server error, in words');
+  assert.equal(box.textContent, '無法新增金鑰：第 1 組金鑰的 KID 已經有金鑰，不能更改。', 'the server error, in words');
   assert.equal(area.value, 'k1:v1\nk2:v2', 'a rejected request keeps the text');
   assert.equal(form.button.disabled, false);
 
@@ -1653,8 +1653,8 @@ test("a card's tag names its state in the filter pills' words", () => {
   // same pill, and its tag says why.
   assert.equal(tag({ running: false, stopped: true }), '已停止');
   // Two states have no pill of their own.
-  assert.equal(tag({ running: true, mode: 'transitioning' }), '轉 VOD 中');
-  assert.equal(tag({ running: true, mode: 'vod_failed' }), 'VOD 失敗');
+  assert.equal(tag({ running: true, mode: 'transitioning' }), '轉成 VOD 中');
+  assert.equal(tag({ running: true, mode: 'vod_failed' }), '轉成 VOD 失敗');
 });
 
 test('a source URL splits into a part that may be cut short and the file name that may not', () => {
@@ -1699,7 +1699,7 @@ test('each state shows at most one headline action, solid only for a remedy, and
     [{ running: true, mode: 'vod', progress, actions: A('restart', 'restore_to_live', 'export') }, 'export 匯出', ['restart', 'restore']],
     [{ running: true, mode: 'vod', progress, actions: A('export') }, 'export 匯出', []],
     [{ running: true, mode: 'vod', progress: { ...progress, source_error: err }, actions: A('restart', 'restore_to_live', 'export') }, 'restart 重啟', ['restore', 'export']],
-    [{ running: true, mode: 'vod_failed', progress, actions: A('restart', 'transition_to_vod') }, 'vod 重試 VOD', ['restart']],
+    [{ running: true, mode: 'vod_failed', progress, actions: A('restart', 'transition_to_vod') }, 'vod 重試', ['restart']],
     // An action the server does not offer is not shown, whatever the mode says.
     [{ running: true, mode: 'vod', progress, actions: A('restart', 'restore_to_live') }, null, ['restart', 'restore']],
     [{ running: true, mode: 'vod', progress: { ...progress, source_error: err }, actions: A('restore_to_live') }, null, ['restore']],
@@ -2210,6 +2210,45 @@ test('the restart action starts a channel that is not running, and says so', asy
   assert.deepEqual(h.messages.at(-1), ['已重啟', 'ok']);
 });
 
+test('a failed start says it was a start, a failed restart a restart', async () => {
+  const h = formsDom();
+  h.ctx.configFor = () => ({ title: '體育台' });
+  h.ctx.confirmAction = async () => true;
+  h.ctx.api.restartChannel = async () => { throw Object.assign(new Error('boom'), { code: 'internal_error' }); };
+  h.setMode('');
+  await h.ctx.restartChannel('ch1');
+  assert.deepEqual(plain(h.messages.at(-1)), ['啟動失敗。', 'err', { detail: 'boom' }]);
+  h.setMode('live');
+  await h.ctx.restartChannel('ch1');
+  assert.deepEqual(plain(h.messages.at(-1)), ['重啟失敗。', 'err', { detail: 'boom' }]);
+});
+
+test('converting asks what it does; retrying a failed conversion says it is a second try', async () => {
+  const h = formsDom();
+  const asked = [], sent = [];
+  h.ctx.configFor = () => ({ title: '體育台' });
+  h.ctx.api.transitionToVOD = async id => { sent.push(id); };
+  h.ctx.confirmAction = async o => { asked.push(o); return false; };
+  h.setMode('live');
+  await h.ctx.transitionToVOD('ch1');
+  h.setMode('vod_failed');
+  await h.ctx.transitionToVOD('ch1');
+  assert.deepEqual(sent, [], 'declining sends nothing');
+  assert.deepEqual(plain(asked[0]), {
+    title: '把「體育台」轉成 VOD？',
+    body: ['頻道會停止擷取直播，把已錄下的片段轉成 VOD。之後可以從「更多」還原成直播。'],
+    confirmLabel: '轉成 VOD',
+  });
+  assert.deepEqual(plain(asked[1]), {
+    title: '再試一次把「體育台」轉成 VOD？',
+    body: ['會用已錄下的片段再試一次。之後可以從「更多」還原成直播。'],
+    confirmLabel: '重試',
+  });
+  h.ctx.confirmAction = async () => true;
+  await h.ctx.transitionToVOD('ch1');
+  assert.deepEqual(sent, ['ch1']);
+});
+
 test('a refused stop says why in the words of its error code', async () => {
   for (const [code, text] of [
     ['wrong_mode', /不能做這個操作/], ['export_active', /匯出/], ['channel_not_running', /沒有在執行/],
@@ -2228,8 +2267,8 @@ test('a refused stop says why in the words of its error code', async () => {
 
 test('saving an edit of a stopped channel does not say it was restarted or applied live', async () => {
   for (const [stopped, want] of [
-    [true, '已更新（頻道仍是停止狀態，按「啟動」才會開始執行）'],
-    [false, '已更新（即時套用，未中斷）'],
+    [true, '已儲存（頻道仍然停止，按「啟動」才會開始執行）'],
+    [false, '已儲存（即時套用，未中斷）'],
   ]) {
     const h = formsDom({ config: { source_type: 'hls', key_mode: 'passthrough', source_url: 'https://origin.example/x.m3u8' } });
     h.setStopped(stopped);
@@ -3060,9 +3099,9 @@ function toastDom() {
 
 test('the toast shows untranslated server words on their own line, and errors stay until closed', () => {
   const h = toastDom();
-  h.ctx.showMsg('還原直播失敗。', 'err', { detail: 'channel is not in VOD mode' });
+  h.ctx.showMsg('還原成直播失敗。', 'err', { detail: 'channel is not in VOD mode' });
   assert.equal(h.el('msg').hidden, false);
-  assert.equal(h.el('msgText').textContent, '還原直播失敗。');
+  assert.equal(h.el('msgText').textContent, '還原成直播失敗。');
   assert.equal(h.el('msgDetail').textContent, '詳細資訊：channel is not in VOD mode');
   assert.equal(h.el('msgDetail').hidden, false);
   assert.equal(h.timers.size, 0, 'an error has no timer: it stays until closed');
