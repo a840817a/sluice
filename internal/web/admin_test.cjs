@@ -1353,7 +1353,7 @@ test('preflight is single-flight: changes made meanwhile cost one more request, 
   h.calls[2].resolve(answer({ reasons: [{ code: 'codec_params_differ', detail: 'x', rep_id: 'v2' }], eligible: false }));
   await tick();
   assert.deepEqual(plain(fmt.reasonText(h.last().answer.reasons[0])),
-    { text: '各 Period 的編碼參數不同，無法接成一個檔案（可改選單一 Period）（Representation v2）', detail: 'x' });
+    { text: '各 Period 的編碼參數不同，無法接成一個檔案，可以改選單一 Period（Representation v2）', detail: 'x' });
   assert.equal(h.last().canSubmit, false);
 });
 
@@ -1538,7 +1538,7 @@ test('why an Export cannot start: each reason with the server words on a second 
   }));
   await new Promise(r => setImmediate(r));
   assert.deepEqual(h.node('exportReasons').children.map(li => [li.textContent, ...li.children.map(c => c.textContent)]), [
-    ['所選 Representation 缺少片段（可以勾選「仍要匯出」略過）（Representation v1、Period 0）', '技術細節：3 segments missing'],
+    ['所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1、Period 0）', '技術細節：3 segments missing'],
     ['磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
   ]);
   assert.match(h.node('exportVideo').children[0].textContent, / — 不支援的編碼$/, 'a one-line option has no room for the server words');
@@ -1546,7 +1546,7 @@ test('why an Export cannot start: each reason with the server words on a second 
 
 test('the reason of a reason: sentence and place on the main line, server words on their own', () => {
   assert.deepEqual(plain(fmt.reasonText({ code: 'holes', rep_id: 'v1', period_id: '0', detail: 'd' })),
-    { text: '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）（Representation v1、Period 0）', detail: 'd' });
+    { text: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1、Period 0）', detail: 'd' });
   assert.deepEqual(plain(fmt.reasonText({ code: 'not_vod', period_id: '2' })),
     { text: '頻道還不是 VOD，要先轉成 VOD 才能匯出（Period 2）', detail: '' });
   assert.deepEqual(plain(fmt.reasonText({ code: 'brand_new', detail: 'd' })), { text: 'brand_new', detail: 'd' });
@@ -1561,7 +1561,7 @@ test('why an Export produced no file: the sentence, or the reasons joined, then 
     { code: 'missing_key', detail: 'y' },
     { code: 'not_vod' },
   ] }), {
-    text: '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）（Representation v1）；缺少解密金鑰，請先在頻道卡片新增；頻道還不是 VOD，要先轉成 VOD 才能匯出',
+    text: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1）；缺少解密金鑰，請先在頻道卡片新增；頻道還不是 VOD，要先轉成 VOD 才能匯出',
     detail: 'x；y',
   });
   assert.deepEqual(text({ code: 'holes', detail: 'ignored', reasons: [{ code: 'not_vod' }] }),
@@ -2462,7 +2462,7 @@ test('errors and Export reasons say what the operator can do', () => {
     ['passthrough_encrypted', '這個頻道維持加密，內容無法匯出'],
     ['discontinuity_mismatch', '影像與音訊中斷的位置不一致，無法接成一個檔案'],
     ['disk_insufficient', '磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
-    ['holes', '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）'],
+    ['holes', '所選 Representation 缺少片段，可以勾選「仍要匯出」略過'],
     ['unsupported_scheme', '不支援的加密方式'],
   ]) assert.equal(fmt.reasonText({ code }).text, text, `reason ${code}`);
   for (const [code, text] of [

@@ -172,10 +172,10 @@ const REASON_TEXT = {
   hls_cenc: 'HLS fMP4 的 CENC 加密不支援匯出',
   ts_sample_aes: 'TS SAMPLE-AES 加密不支援匯出',
   unsupported_codec: '不支援的編碼',
-  codec_params_differ: '各 Period 的編碼參數不同，無法接成一個檔案（可改選單一 Period）',
+  codec_params_differ: '各 Period 的編碼參數不同，無法接成一個檔案，可以改選單一 Period',
   discontinuity_mismatch: '影像與音訊中斷的位置不一致，無法接成一個檔案',
   disk_insufficient: '磁碟可用空間不足，請先刪除不需要的匯出檔或資料',
-  holes: '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）',
+  holes: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過',
 };
 
 const FAILURE_TEXT = {
