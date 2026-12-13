@@ -1482,7 +1482,7 @@ test('Export lists: per-card rows, orphan list, buttons by state, all text', asy
   assert.equal(rows[0].name.textContent, '<img src=x e3>.mp4');
   assert.equal(rows[0].cancel.hidden, false); assert.equal(rows[0].del.hidden, true); assert.equal(rows[0].download.hidden, true);
   assert.equal(rows[0].size.textContent, '1.0 KiB / 4.0 KiB');
-  assert.equal(rows[1].error.hidden, false); assert.match(rows[1].error.textContent, /^磁碟已滿：<script>$/);
+  assert.equal(rows[1].error.hidden, false); assert.match(rows[1].error.textContent, /^磁碟已滿，請釋出空間後重新匯出：<script>$/);
   assert.equal(rows[1].del.hidden, false); assert.equal(rows[1].cancel.hidden, true);
   assert.equal(rows[2].download.hidden, false);
   assert.equal(rows[2].download.attrs.href, '/admin/api/exports/e1/file');
@@ -1641,7 +1641,7 @@ test('Exports are grouped by their channel, and a row shows only what its state 
   assert.equal(done.size.text, '4.0 KiB');
   assert.equal(done.name.attrs.title, '<img src=x e1>.mp4');
   const failed = exportRowView(job('e2', 'failed', { error: { code: 'disk_full', detail: '<script>' } }), false).refs;
-  assert.deepEqual([failed.error.hidden, failed.error.text], [false, '磁碟已滿：<script>']);
+  assert.deepEqual([failed.error.hidden, failed.error.text], [false, '磁碟已滿，請釋出空間後重新匯出：<script>']);
   assert.equal(failed.state.cls, 'tag failed');
   assert.equal(exportRowView(job('e4', 'queued'), false).refs.size.text, '預估最多 4.9 KiB');
   assert.equal(exportRowView(job('e4', 'queued'), false).refs.error.hidden, true);
@@ -2212,7 +2212,7 @@ test('a failed create shows its error under the field it names, and names the fi
   assert.deepEqual([notes.length, invalid.length, described.length], [0, 0, 0], 'and every mark it left');
   h.calls[1].reject(new Error('store error: disk full')); await second;
   assert.equal(band.textContent, '無法新增頻道。', 'an error about no field goes in the band');
-  assert.equal(band.children[0].textContent, '詳細資訊：store error: disk full', 'with the server words on their own line');
+  assert.equal(band.children[0].textContent, '技術細節：store error: disk full', 'with the server words on their own line');
   assert.equal(notes.length, 0);
 });
 
@@ -2314,6 +2314,38 @@ test('a purge that left data behind says so without a failure lead and keeps the
   assert.equal(box.textContent, text);
   assert.equal(h.node('deleteOverlay').classList.contains('open'), true, 'the dialog stays open');
   assert.equal(changed, 1, 'the list refreshes: the channel is gone');
+});
+
+test('errors and Export reasons say what the operator can do', () => {
+  for (const [code, text] of [
+    ['channel_not_running', '這個頻道沒有在執行，請先按「啟動」。'],
+    ['wrong_mode', '頻道現在不能做這個操作（例如正在轉成 VOD 時不能停止），請等目前的工作結束後再試。'],
+    ['export_runner_closed', 'gateway 正在關閉，無法處理匯出。請等 gateway 重新啟動後再試。'],
+  ]) assert.equal(fmt.failureText('', { code }).text, text, code);
+  for (const [code, text] of [
+    ['not_vod', '頻道還不是 VOD，要先轉成 VOD 才能匯出'],
+    ['channel_not_running', '頻道沒有在執行，請先啟動'],
+    ['rep_unknown', '找不到所選的 Representation，請重新選擇'],
+    ['rep_missing_in_period', '所選的 Representation 不在這個 Period 內，請改選另一個'],
+    ['rep_ambiguous', '這個頻道有重複的 Representation ID，無法匯出'],
+    ['missing_key', '缺少解密金鑰，請先在頻道卡片新增'],
+    ['passthrough_encrypted', '這個頻道維持加密，內容無法匯出'],
+    ['discontinuity_mismatch', '影像與音訊中斷的位置不一致，無法接成一個檔案'],
+    ['disk_insufficient', '磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
+    ['holes', '所選 Representation 缺少片段（可以勾選「仍要匯出」略過）'],
+    ['unsupported_scheme', '不支援的加密方式'],
+  ]) assert.equal(fmt.reasonText({ code }), text, `reason ${code}`);
+  for (const [code, text] of [
+    ['disk_full', '磁碟已滿，請釋出空間後重新匯出'],
+    ['gateway_restarted', 'gateway 重新啟動，匯出中斷，請重新匯出'],
+    ['file_missing', '匯出檔已經不在磁碟上，請重新匯出'],
+    ['channel_stopped', '頻道在匯出途中停止，請啟動後重新匯出'],
+    ['io_error', '讀寫磁碟時發生錯誤，請檢查磁碟後重新匯出'],
+    ['timeline_regression', '片段的時間倒退，無法接成一個檔案'],
+    ['missing_key', '缺少解密金鑰，請先在頻道卡片新增'],
+    ['internal', 'gateway 內部錯誤，請查看 gateway 的記錄'],
+    ['malformed_media', '媒體片段格式損毀，無法讀取'],
+  ]) assert.equal(fmt.exportErrorText({ code }), text, `failure ${code}`);
 });
 
 test('a refused stop says why in the words of its error code', async () => {
@@ -3169,7 +3201,7 @@ test('the toast shows untranslated server words on their own line, and errors st
   h.ctx.showMsg('還原成直播失敗。', 'err', { detail: 'channel is not in VOD mode' });
   assert.equal(h.el('msg').hidden, false);
   assert.equal(h.el('msgText').textContent, '還原成直播失敗。');
-  assert.equal(h.el('msgDetail').textContent, '詳細資訊：channel is not in VOD mode');
+  assert.equal(h.el('msgDetail').textContent, '技術細節：channel is not in VOD mode');
   assert.equal(h.el('msgDetail').hidden, false);
   assert.equal(h.timers.size, 0, 'an error has no timer: it stays until closed');
 

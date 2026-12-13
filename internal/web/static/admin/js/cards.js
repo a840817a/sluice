@@ -101,7 +101,7 @@ export function fillError(el, text, detail = '') {
   if (!detail) return;
   const d = document.createElement('span');
   d.className = 'error-detail';
-  d.textContent = `詳細資訊：${detail}`;
+  d.textContent = `技術細節：${detail}`;
   el.append(d);
 }
 
