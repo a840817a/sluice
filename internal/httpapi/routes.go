@@ -2,9 +2,12 @@ package httpapi
 
 import (
 	"net/http"
+	"sync"
 
+	ch "github.com/a840817a/sluice/internal/channel"
 	"github.com/a840817a/sluice/internal/config"
 	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -40,6 +43,18 @@ func orPlaceholder(h http.Handler, msg string) http.HandlerFunc {
 	return h.ServeHTTP
 }
 
+// metricsHandler serves the default registry's metrics together with the
+// ones m reads from its channels. It looks m up when first asked, so a router
+// built over a server without a manager (as route tests do) still builds.
+func metricsHandler(m func() *ch.Manager) http.Handler {
+	build := sync.OnceValue(func() http.Handler {
+		gatherers := prometheus.Gatherers{prometheus.DefaultGatherer, m().MetricsGatherer()}
+		return promhttp.InstrumentMetricHandler(prometheus.DefaultRegisterer,
+			promhttp.HandlerFor(gatherers, promhttp.HandlerOpts{}))
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { build().ServeHTTP(w, r) })
+}
+
 // NewRouter builds and returns the chi router with all routes attached.
 // License proxies are created per-request from each channel's stored config.
 func NewRouter(
@@ -69,7 +84,7 @@ func NewRouter(
 	})
 
 	// Prometheus metrics (unauthenticated; scope to internal network via firewall)
-	r.Get("/metrics", promhttp.Handler().ServeHTTP)
+	r.Get("/metrics", metricsHandler(func() *ch.Manager { return srv.manager }).ServeHTTP)
 
 	// --- Public DASH endpoints + standalone player (CORS enabled) ---
 	r.Group(func(r chi.Router) {

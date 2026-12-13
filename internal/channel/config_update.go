@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/a840817a/sluice/internal/export"
+	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/a840817a/sluice/internal/store"
 )
 
@@ -303,6 +304,8 @@ func (m *Manager) Delete(id string, opts DeleteOptions) error {
 	// A channel created under this ID later is a new channel: it is not held
 	// to the target durations this one advertised.
 	m.presentations.ForgetChannel(id)
+	// Nor does it inherit the error counts of this one.
+	metrics.ForgetChannel(id)
 	// Nor does it inherit these Exports as its latest.
 	if err := m.exports.Detach(id); err != nil {
 		slog.Warn("could not mark a deleted channel's exports", "channel", id, "err", err)
