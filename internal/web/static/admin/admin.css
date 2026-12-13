@@ -332,12 +332,14 @@ input, select { font: inherit; }
  * cells stay on the title's first line: the row aligns to the top and each
  * cell is one button high, like the first line of the title. */
 .ch-card.open .ch-title { white-space: normal; overflow-wrap: anywhere; }
+/* Its id does not give way then: it takes the line under the title, whole. */
+.ch-card.open .r-name { flex-wrap: wrap; }
+.ch-card.open .ch-id { flex: 0 0 100%; margin-left: 0; white-space: normal; overflow-wrap: anywhere; }
 @media (min-width: 761px) {
   .ch-card.open .ch-row { align-items: start; padding-top: 8px; padding-bottom: 8px; }
   .ch-card.open .ch-row > * { min-height: var(--h-sm); }
   .ch-card.open .r-name { align-items: flex-start; }
   .ch-card.open .r-toggle { padding: 3px 0; }
-  .ch-card.open .ch-id { margin-top: 5px; }
   .ch-card.open .ch-row > .tag.src { margin-top: 1px; }
   .ch-card.open .r-fig, .ch-card.open .r-up { line-height: var(--h-sm); }
 }

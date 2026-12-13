@@ -3936,9 +3936,10 @@ test('a row holds, for each state, the figures that state has, and a dash for wh
       { rate: null, bw: null, head: '—', bar: false, stored: '—', up: '—', none: ['head', 'stored'] }],
     ['VOD failed', { running: true, mode: 'vod_failed', progress: p },
       { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up, none: ['rate', 'bw'] }],
-    ['stopped', { running: false, stopped: true, mode: 'live', progress: p },
+    // What the directory holds on disk is the detail's, never the row's 已存.
+    ['stopped', { running: false, stopped: true, mode: 'live', progress: p, disk: { data_bytes: 7 * 1024 ** 3, export_bytes: 1024 ** 3 } },
       { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] }],
-    ['failed to start', { running: false, stopped: false },
+    ['failed to start', { running: false, stopped: false, disk: { data_bytes: 7 * 1024 ** 3, export_bytes: 1024 ** 3 } },
       { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] }],
   ];
   for (const [name, status, want] of cases) assert.deepEqual(rowOf(status), want, name);
@@ -3963,6 +3964,7 @@ test('a row shows the title, and the id only beside a title; a channel without o
   assert.match(mid, /\.d-id \{ display: inline-flex; \}|\.d-src \.tag, \.d-id \{ display: inline-flex; \}/, 'and the detail has it');
   assert.match(css, /\.ch-id \{[^}]*flex: 0 1000000 auto/, 'the id shrinks before the title');
   assert.match(css, /\.ch-card\.open \.ch-title \{ white-space: normal;/, 'an open row shows its title whole');
+  assert.match(css, /\.ch-card\.open \.ch-id \{ flex: 0 0 100%;/, 'an open row keeps its id, whole, under the title');
   assert.match(css, /\.ch-title \{ display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/, 'a closed one is a single line');
 });
 
