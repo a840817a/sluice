@@ -274,6 +274,12 @@ type Manager struct {
 	// that RestoreToLive performs. It cannot live on the channelRuntime because that
 	// restart builds a new one; start consumes the entry and clears it.
 	suppressVOD map[string]bool
+	// startFailures is, per channel, its last failed start: why it is not
+	// running although the store says it should. Memory only, so a gateway
+	// restart forgets it, as boot's own start would record it again. Guarded
+	// by mu, like runtimes: a start registers the runtime and clears the entry
+	// in one critical section, so a status never shows both.
+	startFailures map[string]StartFailure
 	// exports queues and runs the Exports of every channel, one at a time.
 	exports *export.Runner
 	// usage measures what each directory of the data dir holds. Boot starts
@@ -298,6 +304,7 @@ func NewManager(gwCfg gocfg.Config, chStore *Store) *Manager {
 		store:          chStore,
 		runtimes:       make(map[string]*channelRuntime),
 		suppressVOD:    make(map[string]bool),
+		startFailures:  make(map[string]StartFailure),
 		operationLocks: make(map[string]*channelOperationLock),
 	}
 	m.exports = export.NewRunner(gwCfg.Store.DataDir, m.holdForExport)
@@ -356,11 +363,9 @@ func (m *Manager) startEnabled(ctx context.Context) {
 			slog.Error("channel start refused", "id", id, "err", err)
 			continue
 		}
-		_, err = m.start(ctx, id, cfg)
+		// start logs a failure; boot has nothing to add to it.
+		_, _ = m.start(ctx, id, cfg)
 		op.end()
-		if err != nil {
-			slog.Error("channel start failed", "id", id, "err", err)
-		}
 	}
 }
 
@@ -369,10 +374,10 @@ func (m *Manager) startEnabled(ctx context.Context) {
 // and cfg must be the channel's stored configuration: every entry point that
 // calls it (Create, startEnabled, the restarts) persists first.
 //
-// The order here carries meaning that is easy to break: the ingest machinery is
-// built before the runtime that publishes it, the runtime is registered before
-// ingest starts, and a VOD channel returns before any ingest goroutine is
-// launched at all. What each piece is made of lives in newIngestPipeline.
+// A start that fails is logged here, once whoever asked for it, and
+// remembered for the channel's status: the caller's error reaches the
+// operator once, in a response or not at all, and the channel then sits in
+// the list with nothing to say why.
 func (m *Manager) start(parentCtx context.Context, id string, cfg Config) (*channelRuntime, error) {
 	m.mu.RLock()
 	if rt, ok := m.runtimes[id]; ok {
@@ -381,6 +386,24 @@ func (m *Manager) start(parentCtx context.Context, id string, cfg Config) (*chan
 	}
 	m.mu.RUnlock()
 
+	rt, err := m.launch(parentCtx, id, cfg)
+	if err != nil {
+		slog.Error("channel start failed", "id", id, "err", err)
+		m.mu.Lock()
+		m.startFailures[id] = StartFailure{Message: err.Error(), At: time.Now()}
+		m.mu.Unlock()
+		return nil, err
+	}
+	return rt, nil
+}
+
+// launch is the start of a channel that is not running.
+//
+// The order here carries meaning that is easy to break: the ingest machinery is
+// built before the runtime that publishes it, the runtime is registered before
+// ingest starts, and a VOD channel returns before any ingest goroutine is
+// launched at all. What each piece is made of lives in newIngestPipeline.
+func (m *Manager) launch(parentCtx context.Context, id string, cfg Config) (*channelRuntime, error) {
 	// A conversion a crash interrupted is finished or undone before the
 	// index is rebuilt, so it sees whole AdaptationSet directories. One that
 	// cannot be keeps the channel down: ingest would write into a directory
@@ -439,6 +462,7 @@ func (m *Manager) start(parentCtx context.Context, id string, cfg Config) (*chan
 
 	m.mu.Lock()
 	m.runtimes[id] = rt
+	delete(m.startFailures, id)
 	m.launchDecrypt(lifecycleCtx, rt)
 
 	// VOD channels are fully served from disk; no ingest goroutines needed.

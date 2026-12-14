@@ -299,6 +299,10 @@ func (m *Manager) Delete(id string, opts DeleteOptions) error {
 	if err := m.store.Delete(id); err != nil {
 		return fmt.Errorf("store error: %w", err)
 	}
+	// A channel created under this ID later has not failed to start.
+	m.mu.Lock()
+	delete(m.startFailures, id)
+	m.mu.Unlock()
 	// Whatever stays of the directory is a leftover now, however Delete ends.
 	defer m.usage.ChannelDeleted(id)
 	// A channel created under this ID later is a new channel: it is not held

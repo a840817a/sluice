@@ -33,6 +33,8 @@ func (m *Manager) info(id string, cfg Config, rt *channelRuntime) ChannelInfo {
 	if rt != nil {
 		st = buildStatus(rt)
 		st.IngestHold = m.ingestHold(rt)
+	} else {
+		st.StartFailure = m.startFailure(id)
 	}
 	st.Stopped = !cfg.Enabled
 	st.Export = m.latestExport(id)
@@ -172,6 +174,12 @@ type ChannelStatus struct {
 	// Its mode is unchanged. Absent otherwise, and for a channel that does not
 	// ingest (VOD, Transitioning, VOD failed).
 	IngestHold *IngestHold `json:"ingest_hold,omitempty"`
+	// StartFailure is why the channel's last start failed, kept until a start
+	// of it succeeds or it is deleted. Present only on a channel that is not
+	// running, and only after a start failed since the gateway began: an
+	// operator's stop does not clear it, and a restart of the gateway forgets
+	// it. Absent otherwise.
+	StartFailure *StartFailure `json:"start_failure,omitempty"`
 	// History is the history the channel runs under: its own setting, or the
 	// gateway's default when it sets none. Present for every configured
 	// channel, a VOD and a stopped one included.
@@ -180,6 +188,24 @@ type ChannelStatus struct {
 	// when there is none (an export is running on a stopped channel), and on
 	// a status that info did not put together.
 	Actions []Action `json:"actions,omitempty"`
+}
+
+// StartFailure is a failed start of a channel: the error's text, which the
+// admin API answered the request with as well, and when it happened.
+type StartFailure struct {
+	Message string    `json:"message"`
+	At      time.Time `json:"at"`
+}
+
+// startFailure is id's last failed start, or nil when there is none.
+func (m *Manager) startFailure(id string) *StartFailure {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	f, ok := m.startFailures[id]
+	if !ok {
+		return nil
+	}
+	return &f
 }
 
 // HistoryStatus is a channel's resolved history. The limits are left out
