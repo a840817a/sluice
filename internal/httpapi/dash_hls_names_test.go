@@ -184,8 +184,8 @@ func TestDASHSourceLabelWhiteSpaceIsTrimmedOnlyInTheMaster(t *testing.T) {
 		lines := f.masterAudio(id)
 		return len(lines) == 1 && strings.Contains(lines[0], "NAME=\"Main　track\",")
 	})
-	// The audio set is the second: the manifest lists it alone while the audio
-	// is stored ahead of the video with a hole, so wait for both.
+	// The audio set is the second. A live manifest can list one track alone
+	// (waitServedSets), so wait for both.
 	if got := f.waitServedSets(id, "p0", 2)[1].Labels; len(got) != 1 || got[0] != "|"+raw {
 		t.Errorf("served Labels = %q, want the origin's text %q", got, "|"+raw)
 	}

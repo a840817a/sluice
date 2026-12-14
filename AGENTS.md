@@ -38,7 +38,7 @@ covers. The repository directory is still named `mpd` (the project's old name);
   fixtures". A wrong key decrypts without error, so compare with `clear/`.
 - A channel reports VOD before the transition writes its local playlists, so a
   test that hashes the whole channel directory right after VOD races them.
-- A live DASH manifest may list one track alone for a moment: `waitServedSets`.
+- A live DASH manifest may list less than is stored, even one track: `waitServedSets`.
 - Front-end logic is tested with `node --test`: the admin UI in
   `internal/web/admin_test.cjs`, the player in `internal/web/player_test.cjs`.
   Both import the `.mjs` modules. The admin tests' contract checks and the

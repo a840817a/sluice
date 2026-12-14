@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"slices"
+	"time"
 
 	"github.com/a840817a/sluice/internal/index"
 	imdp "github.com/a840817a/sluice/internal/mpd"
@@ -27,6 +28,22 @@ import (
 // run and clipped to that time. Which period is cut in is decided by holes in
 // the numbers alone, so a period without one lists what the index holds, even
 // where its time goes back.
+//
+// A live cut waits for the tracks. Audio and video are not stored in step, so
+// one can be listed past a hole before the other has a segment there, and the
+// cut would then leave that AdaptationSet out: a player that loads such a
+// manifest does not take the track up when it is listed again. While the cut
+// would leave an audio or video AdaptationSet of its period with nothing, the
+// manifest lists what it would if the segments after the cut were not stored
+// yet. The wait ends when every such AdaptationSet has a segment after the
+// cut, when more than liveCutWait is listed after it (the track that is
+// behind is then taken to have stopped), or when a later period lists a
+// segment. One Representation is enough for its AdaptationSet. Text is not
+// waited for, nor is a Representation whose segments carry no timing.
+
+// liveCutWait is how much a live manifest may list after a cut that an audio
+// or video AdaptationSet has not reached before the cut is made without it.
+const liveCutWait = 10 * time.Second
 
 // repKey is one Representation of the index.
 type repKey struct {
@@ -72,10 +89,6 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 
 	// What each Representation holds, before any cut: what the live window
 	// shows of the index, or all of it.
-	type member struct {
-		key  repKey
-		text bool
-	}
 	members := make([][]member, len(orig.Periods))
 	for i, period := range orig.Periods {
 		for _, as := range period.AdaptationSets {
@@ -95,13 +108,48 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 		}
 	}
 
+	holed, cutAt, runs := locateCut(members, run.lists, fromOldest)
+	for cfg.Mode == ModeLive && holed >= 0 && waitForTracks(orig, members, holed, run.lists, runs, cutAt) {
+		holed, cutAt, runs = locateCut(members, run.lists, fromOldest)
+	}
+
+	for i, period := range orig.Periods {
+		if holed >= 0 && (fromOldest && i > holed || !fromOldest && i < holed) {
+			run.dropped[period.ID] = true
+			continue
+		}
+		for _, m := range members[i] {
+			list := run.lists[m.key]
+			if i == holed {
+				list.segs = cutKeeps(list.segs, runs, m.key, cutAt, fromOldest)
+				run.cut[period.ID] = true
+			} else if hasHole(list.segs) {
+				list.segs = index.ContiguousRun(list.segs, fromOldest)
+			}
+			run.lists[m.key] = list
+		}
+	}
+	return run
+}
+
+// member is one Representation of a period of the origin description.
+type member struct {
+	key  repKey
+	text bool
+}
+
+// locateCut finds where lists, what each member holds, are cut: holed is the
+// index of the period, or -1 when no timed audio or video has a hole in its
+// numbers, cutAt the time in that period, and runs the rising run of each of
+// its timed audio and video Representations.
+func locateCut(members [][]member, lists map[repKey]servedList, fromOldest bool) (holed int, cutAt float64, runs map[repKey][]index.SegmentState) {
 	// The period the presentation is cut in, decided by holes in the numbers
 	// of timed audio and video alone: one run for the whole presentation, so
 	// a VOD ends at its first hole and live starts at its newest.
-	holed := -1
-	for i := range orig.Periods {
+	holed = -1
+	for i := range members {
 		for _, m := range members[i] {
-			segs := run.lists[m.key].segs
+			segs := lists[m.key].segs
 			if !m.text && hasHole(segs) && timed(segs) {
 				if holed < 0 || !fromOldest {
 					holed = i
@@ -116,12 +164,11 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 	// rewind: where the shortest oldest run ends, or where the latest newest
 	// run starts. A Representation that is not shortened does not move it, or
 	// one that joined late would.
-	var cutAt float64
-	runs := make(map[repKey][]index.SegmentState)
+	runs = make(map[repKey][]index.SegmentState)
 	if holed >= 0 {
 		found := false
 		for _, m := range members[holed] {
-			segs := run.lists[m.key].segs
+			segs := lists[m.key].segs
 			if m.text || len(segs) == 0 || !timed(segs) {
 				continue
 			}
@@ -140,30 +187,75 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 			}
 		}
 	}
+	return holed, cutAt, runs
+}
 
-	for i, period := range orig.Periods {
-		if holed >= 0 && (fromOldest && i > holed || !fromOldest && i < holed) {
-			run.dropped[period.ID] = true
-			continue
-		}
-		for _, m := range members[i] {
-			list := run.lists[m.key]
-			// In the cut period, timed audio and video keep their rising run.
-			// Anything else with a hole (text, an untimed Representation, in
-			// any period) keeps its own run of numbers.
-			if r, ok := runs[m.key]; i == holed && ok {
-				list.segs = r
-			} else if hasHole(list.segs) {
-				list.segs = index.ContiguousRun(list.segs, fromOldest)
+// cutKeeps is what a cut at cutAt leaves of segs, the list of Representation
+// key in the cut period. Timed audio and video keep their rising run;
+// anything else with a hole (text, an untimed Representation) keeps its own
+// run of numbers. Either is then clipped to the cut.
+func cutKeeps(segs []index.SegmentState, runs map[repKey][]index.SegmentState, key repKey, cutAt float64, fromOldest bool) []index.SegmentState {
+	if r, ok := runs[key]; ok {
+		segs = r
+	} else if hasHole(segs) {
+		segs = index.ContiguousRun(segs, fromOldest)
+	}
+	return clipToCut(segs, cutAt, fromOldest)
+}
+
+// waitForTracks reports whether the live cut at cutAt in period holed waits
+// for a track (see liveCutWait), and when it does takes from lists what the
+// cut would keep, the segments after it, so that the lists are those of a
+// channel that has not stored them yet. The caller then locates the cut again:
+// an older hole may be behind this one.
+func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists map[repKey]servedList,
+	runs map[repKey][]index.SegmentState, cutAt float64) bool {
+	for _, later := range members[holed+1:] {
+		for _, m := range later {
+			if len(lists[m.key].segs) > 0 {
+				return false
 			}
-			if i == holed {
-				list.segs = clipToCut(list.segs, cutAt, fromOldest)
-				run.cut[period.ID] = true
-			}
-			run.lists[m.key] = list
 		}
 	}
-	return run
+	period := orig.Periods[holed]
+	kept := make(map[repKey][]index.SegmentState)
+	for _, m := range members[holed] {
+		kept[m.key] = cutKeeps(lists[m.key].segs, runs, m.key, cutAt, false)
+	}
+	behind := false
+	var listedTo float64
+	for _, as := range period.AdaptationSets {
+		if as.MediaType != imdp.MediaVideo && as.MediaType != imdp.MediaAudio || len(as.Representations) == 0 {
+			continue
+		}
+		reached := false
+		for _, rep := range as.Representations {
+			key := repKey{period.ID, as.ID, rep.ID}
+			if k := kept[key]; len(k) > 0 {
+				reached = true
+				listedTo = max(listedTo, k[len(k)-1].EndSec())
+			} else if !timed(lists[key].segs) {
+				// It cannot say where its segments lie, so it is not waited for.
+				reached = true
+			}
+		}
+		if !reached {
+			behind = true
+		}
+	}
+	if !behind || listedTo-cutAt > liveCutWait.Seconds() {
+		return false
+	}
+	waits := false
+	for _, m := range members[holed] {
+		if n := len(kept[m.key]); n > 0 {
+			list := lists[m.key]
+			list.segs = list.segs[:len(list.segs)-n]
+			lists[m.key] = list
+			waits = true
+		}
+	}
+	return waits
 }
 
 // timed reports whether every segment of segs says where it lies in time:

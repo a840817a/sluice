@@ -164,29 +164,93 @@ func TestDASHManifestOfAStoredHoleListsOneRun(t *testing.T) {
 	}
 }
 
-// A live channel that has stored one track ahead of the other, with a hole in
-// its numbers, serves a manifest that lists that track alone: live starts
-// after the newest hole, and the other track has nothing there to list yet.
-// Once the origin delivers what it held back, the manifest lists both
-// AdaptationSets again.
-func TestDASHLiveManifestListsATrackAloneWhileItIsAheadWithAHole(t *testing.T) {
-	// The origin holds back every video segment and audio segment 2, so the
-	// gateway stores audio 1 and 3 to 10, and no video.
-	var released atomic.Bool
+// listedBySet reads which segment numbers a served manifest lists for each
+// AdaptationSet, by contentType: none for one it announces by a template
+// without a timeline, and no entry for one it leaves out.
+func listedBySet(t *testing.T, mpd []byte) map[string][]uint64 {
+	t.Helper()
+	var doc struct {
+		Sets []struct {
+			ContentType string `xml:"contentType,attr"`
+			Template    struct {
+				StartNumber uint64 `xml:"startNumber,attr"`
+				S           []struct {
+					R int `xml:"r,attr"`
+				} `xml:"SegmentTimeline>S"`
+			} `xml:"Representation>SegmentTemplate"`
+		} `xml:"Period>AdaptationSet"`
+	}
+	if err := xml.Unmarshal(mpd, &doc); err != nil {
+		t.Fatalf("parse manifest: %v\n%s", err, mpd)
+	}
+	out := make(map[string][]uint64)
+	for _, set := range doc.Sets {
+		var numbers []uint64
+		number := set.Template.StartNumber
+		for _, s := range set.Template.S {
+			for i := 0; i <= s.R; i++ {
+				numbers = append(numbers, number)
+				number++
+			}
+		}
+		out[set.ContentType] = numbers
+	}
+	return out
+}
+
+// A live channel that has stored one track past a hole in its numbers, before
+// the other track has a segment there, keeps both AdaptationSets in its
+// manifest: it lists what it would without the segments after the hole. A
+// player that loaded a manifest of one track would not take up the other when
+// it came. The manifest stops waiting once more than ten seconds are stored
+// after the hole, and lists both tracks again when the origin delivers what it
+// held back.
+func TestDASHLiveManifestWaitsForATrackBehindAHole(t *testing.T) {
+	// The origin holds back every video segment and audio segment 2. At
+	// first it also holds back audio from 6, so the gateway stores audio 1
+	// and 3 to 5: six seconds after the hole.
+	const audioTo5, audioTo10, everything = 0, 1, 2
+	var let atomic.Int32
 	origin := liveAudioVideoOrigin(t, func() string { return "<Label>Main</Label>" }, func(rep string, n int) bool {
-		return !released.Load() && (rep == "v0" || n == 2)
+		switch let.Load() {
+		case audioTo5:
+			return rep == "v0" || n == 2 || n > 5
+		case audioTo10:
+			return rep == "v0" || n == 2
+		}
+		return false
 	})
 	const id = "ahead"
 	f := newFixture(t, withStoredChannel(id, ch.Config{SourceURL: origin.URL + "/manifest.mpd", Enabled: true}))
-
-	video := setTracks{Reps: [][]string{nil}}
-	audio := setTracks{Labels: []string{"|Main"}, Reps: [][]string{nil}}
-	waitFor(t, "the manifest to list the audio AdaptationSet alone", func() bool {
+	listed := func() map[string][]uint64 {
+		t.Helper()
 		code, body := f.get("/v1/channels/" + id + "/manifest.mpd")
-		return code == http.StatusOK && reflect.DeepEqual(servedTracks(t, body)["p0"], []setTracks{audio})
+		if code != http.StatusOK {
+			t.Fatalf("manifest: %d", code)
+		}
+		return listedBySet(t, body)
+	}
+
+	for _, n := range []int{1, 3, 4, 5} {
+		f.waitServed(fmt.Sprintf("/v1/channels/%s/segments/p0/a0/%09d.m4s", id, n))
+	}
+	if got, want := listed(), map[string][]uint64{"video": nil, "audio": {1}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with audio 1 and 3 to 5 stored and no video, the manifest lists %v, want %v", got, want)
+	}
+
+	// Audio 3 to 10 is sixteen seconds: the video is waited for no longer.
+	let.Store(audioTo10)
+	waitFor(t, "the manifest to list the audio alone, from segment 3", func() bool {
+		return reflect.DeepEqual(listed(), map[string][]uint64{"audio": {3, 4, 5, 6, 7, 8, 9, 10}})
 	})
 
-	released.Store(true)
+	let.Store(everything)
+	all := []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	waitFor(t, "the manifest to list every segment of both tracks", func() bool {
+		return reflect.DeepEqual(listed(), map[string][]uint64{"video": all, "audio": all})
+	})
+	video := setTracks{Reps: [][]string{nil}}
+	audio := setTracks{Labels: []string{"|Main"}, Reps: [][]string{nil}}
 	if got, want := f.waitServedSets(id, "p0", 2), []setTracks{video, audio}; !reflect.DeepEqual(got, want) {
 		t.Errorf("with every segment delivered the manifest lists %+v, want %+v", got, want)
 	}

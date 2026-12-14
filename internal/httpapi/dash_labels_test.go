@@ -69,10 +69,11 @@ func (f *fixture) servedTracks(id string) map[string][]setTracks {
 }
 
 // waitServedSets waits until the served manifest lists want AdaptationSets in
-// period, and returns them. A live manifest can list fewer for a moment:
-// while one track is stored ahead of another with a hole in its numbers, the
-// manifest starts after the hole and leaves out a track that has nothing
-// there yet. A test that reads a set by position waits for it here.
+// period, and returns them. A live manifest can list fewer: once one track is
+// stored more than ten seconds past a hole in its numbers and another has no
+// segment there, the manifest starts after the hole and leaves that track
+// out until it gets there. A test that reads a set by position waits for it
+// here.
 func (f *fixture) waitServedSets(id, period string, want int) []setTracks {
 	f.t.Helper()
 	var sets []setTracks
