@@ -27,7 +27,7 @@ const DECRYPT_SENTENCE = new Map([
 
 /** One decrypt warning as a note entry: what it means, where, and the server's words. */
 function decryptWarningEntry(w) {
-  const where = w.adaptation_set ? `（Period ${w.period || '—'}、AdaptationSet ${w.adaptation_set}）` : '';
+  const where = w.adaptation_set ? `（時段 ${w.period || '—'}、AdaptationSet ${w.adaptation_set}）` : '';
   const kids = w.kids && w.kids.length ? `（KID：${w.kids.join('、')}）` : '';
   const sentence = DECRYPT_SENTENCE.get(w.kind);
   return fmt.noteEntry(`解密警告${where}：${sentence || '無法解密。'}${kids}`, sentence ? w.message : `${w.kind}: ${w.message}`);

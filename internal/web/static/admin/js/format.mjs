@@ -1,6 +1,8 @@
 // Pure formatting helpers. Nothing here touches the DOM or fetches anything, so
 // each function can be reasoned about (and eyeballed in a console) on its own.
 
+import { codecName, languageName, languageUnknown, qualityName } from './track-names.mjs';
+
 const NUM = new Intl.NumberFormat('zh-Hant');
 
 /** Thousands-separated integer. */
@@ -163,19 +165,19 @@ export function trackSpec(track) {
 const REASON_TEXT = {
   not_vod: '頻道還不是 VOD，要先轉成 VOD 才能匯出',
   channel_not_running: '頻道沒有在執行，請先啟動',
-  rep_unknown: '找不到所選的 Representation，請重新選擇',
-  rep_missing_in_period: '所選的 Representation 不在這個 Period 內，請改選另一個',
-  rep_ambiguous: '這個頻道有重複的 Representation ID，無法匯出',
+  rep_unknown: '找不到所選的軌道，請重新選擇',
+  rep_missing_in_period: '所選的軌道不在這個時段內，請改選另一個',
+  rep_ambiguous: '這個頻道有重複的軌道 ID，無法匯出',
   missing_key: '缺少解密金鑰，請先在頻道的「解密金鑰」新增',
   passthrough_encrypted: '這個頻道維持加密，內容無法匯出',
   unsupported_scheme: '不支援的加密方式',
   hls_cenc: 'HLS fMP4 的 CENC 加密不支援匯出',
   ts_sample_aes: 'TS SAMPLE-AES 加密不支援匯出',
   unsupported_codec: '不支援的編碼',
-  codec_params_differ: '各 Period 的編碼參數不同，無法接成一個檔案，可以改選單一 Period',
+  codec_params_differ: '各時段的編碼參數不同，無法接成一個檔案，可以改選單一時段',
   discontinuity_mismatch: '影像與音訊中斷的位置不一致，無法接成一個檔案',
   disk_insufficient: '磁碟可用空間不足，請先刪除不需要的匯出檔或資料',
-  holes: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過',
+  holes: '所選軌道缺少片段，可以勾選「仍要匯出」略過',
 };
 
 const FAILURE_TEXT = {
@@ -205,7 +207,7 @@ export function noteEntry(text, ...details) {
  */
 export function reasonText(r) {
   const base = REASON_TEXT[r.code] || r.code || '';
-  const where = [r.rep_id && `Representation ${r.rep_id}`, r.period_id && `Period ${r.period_id}`].filter(Boolean).join('、');
+  const where = [r.rep_id && `軌道 ${r.rep_id}`, r.period_id && `時段 ${r.period_id}`].filter(Boolean).join('、');
   return { text: where ? `${base}（${where}）` : base, detail: r.detail || '' };
 }
 
@@ -303,18 +305,24 @@ export function holeRanges(hole, limit = 6) {
   return r.length > limit ? `${r.slice(0, limit).join('、')}…` : r.join('、');
 }
 
-/** A Representation as one option label: id, codec and size, what it costs. */
+/**
+ * A track as one option label, what it is first and its id last: a video reads
+ * "1080p · H.264 · 2.0 GiB · 1,800 段 · v1080", an audio track "中文 · AAC ·
+ * 120 MiB · 1,800 段 · a-zh". A muxed video adds its language when it has one.
+ */
 export function repOptionLabel(o) {
-  const spec = [o.codec, o.width && o.height ? `${o.width}×${o.height}` : '', o.language].filter(Boolean).join(' ');
-  const parts = [o.rep_id, spec, `${int(o.segments)} 段`, bytes(o.bytes)];
+  const audio = o.kind === 'audio';
+  const language = audio ? languageName(o.language) : o.muxed && !languageUnknown(o.language) ? languageName(o.language) : '';
+  const parts = [audio ? '' : qualityName(o.height), language, codecName(o.codec), bytes(o.bytes), `${int(o.segments)} 段`];
   if (o.muxed) parts.push(`影音合封（內嵌音訊${o.audio_codec ? ` ${o.audio_codec}` : ''}）`);
   if (o.encrypted) parts.push('加密');
+  parts.push(o.rep_id);
   return parts.filter(Boolean).join(' · ');
 }
 
 /** One track the file will hold, as a line: where it comes from and what it is. */
 export function includedText(t) {
-  const kind = t.kind === 'audio' ? '音訊' : t.kind === 'video' ? '影像' : 'Representation';
+  const kind = t.kind === 'audio' ? '音訊' : t.kind === 'video' ? '影像' : '軌道';
   const head = t.embedded ? `${kind}（內嵌於 ${t.rep_id}）` : `${kind}：${t.rep_id}`;
   return [head, t.codec, t.language].filter(Boolean).join(' ');
 }

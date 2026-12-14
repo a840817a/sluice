@@ -108,7 +108,7 @@ function buildControls(p, sel) {
   const video = $('exportVideo');
   video.replaceChildren();
   const videos = p.options.filter(o => o.kind === 'video');
-  if (!videos.length) addOption(video, '', '沒有可匯出的影像 Representation', { disabled: true });
+  if (!videos.length) addOption(video, '', '沒有可匯出的影像軌', { disabled: true });
   videos.forEach(o => addOption(video, o.rep_id, optionLabel(o), { disabled: !o.selectable }));
   if (sel.video_rep) video.value = sel.video_rep;
 
@@ -118,7 +118,7 @@ function buildControls(p, sel) {
   if (!audios.length) {
     const none = document.createElement('span');
     none.className = 'hint';
-    none.textContent = '沒有音訊 Representation';
+    none.textContent = '沒有音軌';
     audio.appendChild(none);
   }
   audios.forEach(o => {
@@ -137,7 +137,7 @@ function buildControls(p, sel) {
 
   const period = $('exportPeriod');
   period.replaceChildren();
-  addOption(period, '', '全部 Period（依序接成一個檔案）');
+  addOption(period, '', '全部時段（依序接成一個檔案）');
   (p.periods || []).forEach(id => addOption(period, id, id === '' ? '（未命名）' : id));
   period.value = sel.period_id || '';
   $('exportPeriodField').hidden = (p.periods || []).length <= 1;
@@ -155,7 +155,7 @@ function renderVerdict(p) {
   fillReasons($('exportReasons'), reasons.map(fmt.reasonText));
   $('exportReasonBox').hidden = reasons.length === 0;
   fillList($('exportHoles'), holes.map(h =>
-    `${h.rep_id}${h.period_id ? `，Period ${h.period_id}` : ''}：缺 ${fmt.int(h.count)} 段（${fmt.holeRanges(h)}）`));
+    `軌道 ${h.rep_id}${h.period_id ? `，時段 ${h.period_id}` : ''}：缺 ${fmt.int(h.count)} 段（${fmt.holeRanges(h)}）`));
   $('exportHoleBox').hidden = holes.length === 0;
   $('exportProblems').hidden = reasons.length === 0 && holes.length === 0;
 
