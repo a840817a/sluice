@@ -349,7 +349,7 @@
       <!-- The page's totals, on the heading's own line so the list starts
            high. Channels that need attention are not counted here: they are
            the list's first group, and the 需要處理 filter carries their number. -->
-      <ul class="summary">
+      <ul class="summary" id="summary">
         <li><span class="fig mono" data-sum="total">—</span>頻道</li>
         <li><span class="fig mono" data-sum="running">—</span>執行中</li>
         <li><span class="fig mono" data-sum="throughput">—</span>總吞吐</li>
@@ -366,7 +366,7 @@
          not one channel's, so it is said here once as well as on each channel. -->
     <p class="note warn" id="lowSpaceNote" role="status" hidden></p>
 
-    <div class="toolbar">
+    <div class="toolbar" id="toolbar">
       <label class="search">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input type="search" id="search" aria-label="搜尋標題、URL 或 ID" placeholder="搜尋標題、URL 或 ID" autocomplete="off">

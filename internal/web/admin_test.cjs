@@ -3445,7 +3445,7 @@ test('the page words its Chinese with full-width brackets and colons, an em dash
   assert.deepEqual(offences, []);
   // The summary's placeholders are the em dash, as a row's missing figure is.
   const html = fs.readFileSync(`${dir}/index.html`, 'utf8');
-  assert.equal([...html.matchAll(/<ul class="summary">([\s\S]*?)<\/ul>/g)][0][1].match(/>—<\/span>/g).length, 5);
+  assert.equal([...html.matchAll(/<ul class="summary"[^>]*>([\s\S]*?)<\/ul>/g)][0][1].match(/>—<\/span>/g).length, 5);
   });
 
 test('the page has a place for every summary figure and filter count, and no other', () => {
@@ -4648,6 +4648,39 @@ test('the column header shows while there are rows, and hides when the list is e
   assert.equal(page.header.hidden, true, 'no channels');
   page.poll(rowsData());
   assert.equal(page.header.hidden, false);
+});
+
+test('with no channels the summary, search, filters and header add button are hidden and the empty list has the one 新增頻道; any channel brings them back', () => {
+  // Before the first answer, and after a failed one, the page shows everything.
+  assert.deepEqual(plain(dashboard.chromeView(null)), { summary: { hidden: false }, toolbar: { hidden: false }, headerAdd: { hidden: false } });
+  assert.deepEqual(plain(dashboard.chromeView(1)), plain(dashboard.chromeView(null)));
+  assert.deepEqual(plain(dashboard.chromeView(0)), { summary: { hidden: true }, toolbar: { hidden: true }, headerAdd: { hidden: true } });
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  for (const tag of ['<ul class="summary" id="summary"', '<div class="toolbar" id="toolbar"', '<button class="btn btn-primary btn-lg" id="openAdd"']) {
+    assert.ok(html.includes(tag), tag);
+  }
+  assert.doesNotMatch(html, /id="(summary|toolbar|openAdd)"[^>]* hidden/, 'nothing starts hidden: a gateway with channels never flashes the empty page');
+  // The search box and the pills are both in the toolbar.
+  const toolbar = html.match(/<div class="toolbar" id="toolbar">([\s\S]*?)\n    <\/div>\n\n    <div class="channels">/)[1];
+  assert.match(toolbar, /id="search"/);
+  assert.match(toolbar, /id="filters"/);
+
+  const page = rowsPage();
+  const shown = () => ['summary', 'toolbar', 'openAdd'].map(id => !page.node(id).hidden);
+  assert.deepEqual(shown(), [true, true, true]);
+  page.poll(rowsData());
+  assert.deepEqual(shown(), [true, true, true]);
+  page.search('zzz');
+  assert.deepEqual(shown(), [true, true, true], 'a filter that matches nothing is not an empty list');
+  page.search('');
+  page.poll({});
+  assert.deepEqual(shown(), [false, false, false], 'the gateway answered with no channels');
+  const adds = page.list.children.flatMap(c => c.children).filter(c => c.dataset && c.dataset.openAdd !== undefined);
+  assert.deepEqual(adds.map(b => b.textContent), ['新增頻道'], 'the empty list has the one add button');
+  page.poll({ a: liveCh('Alpha', 1) });
+  assert.deepEqual(shown(), [true, true, true], 'the first channel brings the page back');
+  page.poll({});
+  assert.deepEqual(shown(), [false, false, false], 'and an emptied list takes it away again');
 });
 
 test('the page gives the row its words: a toggle, a column header of buttons, and a note that closes with the row', () => {

@@ -3,7 +3,7 @@
 import * as api from './api.js';
 import { summarize } from './item-view.mjs';
 import { fillError, initColumns, patchText, renderItems } from './items.js';
-import { createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
+import { chromeView, createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
 import * as forms from './forms.js';
 import * as exportsUI from './exports.js';
 import { initMenus } from './menu.js';
@@ -35,6 +35,7 @@ const poller = createPoller({
     renderDisk(disk);
     if (disk && disk.history_default) forms.setHistoryDefault(disk.history_default, disk.cleanup);
     renderSummary(summarize(channels || {}));
+    renderChrome(channels ? Object.keys(channels).length : null);
     applyFilter();
   },
   onOutage(kind, text, detail) {
@@ -128,6 +129,15 @@ function renderSummary(s) {
 
   for (const chip of ['all', 'live', 'ingesting', 'vod', 'degraded', 'stopped']) {
     setCount(chip, v[`count.${chip}`].text);
+  }
+}
+
+/** Hides the summary, the toolbar and the header's add button while there are no channels. */
+function renderChrome(count) {
+  const view = chromeView(count);
+  for (const [id, part] of [['summary', view.summary], ['toolbar', view.toolbar], ['openAdd', view.headerAdd]]) {
+    const el = document.getElementById(id);
+    if (el.hidden !== part.hidden) el.hidden = part.hidden;
   }
 }
 

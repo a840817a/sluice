@@ -202,6 +202,19 @@ export function summaryView(s) {
   return view;
 }
 
+/**
+ * Which parts of the page head and toolbar show, from how many channels the
+ * gateway has: null before its first answer (and after one that failed), which
+ * shows everything as the page loads. With none at all the summary, the search
+ * box and the filter pills have nothing to say or find, and the empty list's own
+ * 新增頻道 button is the one way to add, so the header's goes too. A filter that
+ * matches nothing is not this: there are channels, and the toolbar stays.
+ */
+export function chromeView(channelCount) {
+  const none = channelCount === 0;
+  return { summary: { hidden: none }, toolbar: { hidden: none }, headerAdd: { hidden: none } };
+}
+
 /** What a directory no channel owns holds, as the part that is not zero says. */
 function leftoverSize(l) {
   const data = Number(l.data_bytes) || 0;
