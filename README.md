@@ -602,6 +602,12 @@ While a channel's ingest is held, its status (in both `GET /admin/api/channels` 
 
 `free_bytes` is the last reading of the free space.
 
+A channel whose last start failed has a `start_failure` object in the same two places, and
+has none otherwise: `message` is the error the failed request was answered with (at boot,
+the one in the log) and `at` when it happened. It stays until a start of the channel works
+or the channel is deleted, so an operator's stop does not clear it; the gateway keeps it in
+memory only, and a restart of the gateway forgets it unless that boot's own start fails again.
+
 The admin page shows both: each channel's detail has a 「磁碟用量」 line with 「頻道資料」 and 「Export」
 (「計算中」 until the first walk ends), the page head shows 「磁碟已用」 and 「磁碟剩餘」
 (「未知」 when the call fails or the host cannot say), and 「已刪除頻道留下的資料」 lists the
