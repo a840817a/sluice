@@ -475,10 +475,11 @@ func timelineTemplate(cfg GeneratorConfig, periodID, asID, repID string, publish
 		StartNumber:     &startNo,
 		SegmentTimeline: buildTimeline(published),
 	}
-	// Align PresentationTimeOffset with the actual media StartPTS so that
-	// players compute (T - PTO) / timescale = seconds from window start, not
-	// seconds since epoch (which would show seekbar as "N years"). It is the
-	// start of the first segment before any cut (servedList.anchorPTS).
+	// presentationTimeOffset follows the media's own timestamps, so that
+	// players compute (T - PTO) / timescale = seconds from the start of what
+	// the Period lists, not seconds since epoch (which would show the seekbar
+	// as "N years"). It is the Period's one anchor in this Representation's
+	// timescale (servedList.anchorPTS).
 	if anchorPTS > 0 {
 		pto := uint64(anchorPTS)
 		st.PresentationTimeOffset = &pto
