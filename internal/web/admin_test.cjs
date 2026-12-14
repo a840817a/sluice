@@ -3972,6 +3972,11 @@ test('a row shows the title, and the id only beside a title; a channel without o
   assert.match(css, /\.ch-item\.open \.ch-title \{ white-space: normal;/, 'an open row shows its title whole');
   assert.match(css, /\.ch-item\.open \.ch-id \{ flex: 0 0 100%;/, 'an open row keeps its id, whole, under the title');
   assert.match(css, /\.ch-title \{ display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/, 'a closed one is a single line');
+  // On a narrow screen the state shares its column with the buttons under it,
+  // which are wider than most tags: the tag keeps to the row's edge.
+  const narrow = css.slice(css.indexOf('@media (max-width: 760px)'), css.indexOf('@media (max-width: 360px)'));
+  assert.match(narrow, /\.r-state \{ grid-area: state; justify-content: flex-end; \}/, 'a narrow row ends its state tag at its edge');
+  assert.match(narrow, /\.ch-item\.open \.r-state \{ align-self: start; min-height: calc\(1\.45em \+ 16px\); \}/, 'and an open one keeps it beside the first line of a wrapped title');
 });
 
 test('a row counts the sentences of its detail warnings, for 正常 and 未執行 rows only', () => {
