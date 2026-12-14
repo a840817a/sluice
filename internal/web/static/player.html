@@ -5,6 +5,89 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sluice — 播放器</title>
 <style>
+
+:root {
+  /* Colour: page and text. A dark-only page, so the text is white and the
+     lighter greys below are that white at less than full strength. */
+  --bg: #000;
+  --text: #fff;
+  --text-status: rgba(255,255,255,.9);
+  --text-menu: rgba(255,255,255,.8);
+  --text-placeholder: rgba(255,255,255,.75);
+  --text-behind: rgba(255,255,255,.7);
+  --text-detail: rgba(255,255,255,.6);
+  --text-muted: rgba(255,255,255,.55);
+  --on-light: #111;
+  /* The red of the progress fill and the LIVE dot, and of what went wrong. */
+  --accent: #dc2626;
+  --error: #fca5a5;
+  --focus: #fff;
+
+  /* Surfaces, shades and scrims over the video */
+  --surface: rgba(12,12,12,.96);
+  --hint-bg: rgba(255,255,255,.92);
+  --scrim: rgba(0,0,0,.55);
+  --toast-bg: rgba(0,0,0,.6);
+  --start-bg: rgba(0,0,0,.48);
+  --tip-bg: rgba(0,0,0,.78);
+  --shade-top: rgba(0,0,0,.72);
+  --shade-bottom: rgba(0,0,0,.85);
+  --badge-bg: #3f3f46;
+  --badge-text: #f4f4f5;
+
+  /* Fills and edges of controls */
+  --border: rgba(255,255,255,.1);
+  --hover: rgba(255,255,255,.13);
+  --hover-menu: rgba(255,255,255,.1);
+  --ghost-bg: rgba(255,255,255,.12);
+  --ghost-hover: rgba(255,255,255,.2);
+  --ghost-border: rgba(255,255,255,.2);
+  --track: rgba(255,255,255,.4);
+  --track-buf: rgba(255,255,255,.32);
+
+  /* Shadows */
+  --shadow-focus: 0 0 0 5px rgba(0,0,0,.65);
+  --shadow-track-edge: 0 0 0 1px rgba(0,0,0,.5);
+  --shadow-thumb: 0 1px 4px rgba(0,0,0,.5);
+  --shadow-title: 0 1px 3px rgba(0,0,0,.9);
+  --shadow-msg: 0 1px 3px rgba(0,0,0,.8);
+  --shadow-float: 0 4px 16px rgba(0,0,0,.35);
+  --shadow-menu: 0 6px 24px rgba(0,0,0,.55);
+  --shadow-start: 0 10px 36px rgba(0,0,0,.45);
+
+  /* Type scale */
+  --fs-badge: 9px;
+  --fs-2xs: .7rem;
+  --fs-xs: .72rem;
+  --fs-sm: .78rem;
+  --fs-sm2: .8rem;
+  --fs-item: .82rem;
+  --fs-base: .85rem;
+  --fs-md: .9rem;
+  --fs-lg: .95rem;
+  --fs-xl: 1rem;
+
+  /* Radii */
+  --radius-2xs: 2px;
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-round: 50%;
+
+  /* Sizes of what is touched or drawn as a bar */
+  --hit: 44px;
+  --h-prog: 20px;
+  --h-track: 4px;
+  --h-track-hover: 6px;
+
+  /* Durations */
+  --dur-quick: .1s;
+  --dur-base: .12s;
+  --dur-fade: .25s;
+  --dur-start: .18s;
+}
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
@@ -12,10 +95,10 @@ html, body {
   color-scheme: dark;
   width: 100%; height: 100%;
   overflow: hidden;
-  background: #000;
+  background: var(--bg);
   /* The admin UI's stack, so both pages set Chinese in the same face. */
   font-family: "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
-  color: #fff;
+  color: var(--text);
 }
 /* A button takes the browser's own font unless told to take the page's. */
 button { font-family: inherit; }
@@ -23,7 +106,7 @@ button { font-family: inherit; }
 #wrap {
   position: relative;
   width: 100%; height: 100dvh;
-  background: #000;
+  background: var(--bg);
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -41,7 +124,7 @@ button { font-family: inherit; }
   inset: 0;
   display: flex;
   flex-direction: column;
-  transition: opacity .25s;
+  transition: opacity var(--dur-fade);
 }
 #overlay.hidden { opacity: 0; pointer-events: none; }
 /* A finger's run of taps often starts by revealing the bars; the taps that
@@ -55,14 +138,14 @@ button { font-family: inherit; }
   align-items: center;
   justify-content: space-between;
   padding: .75rem 1rem;
-  background: linear-gradient(to bottom, rgba(0,0,0,.72) 0%, transparent 100%);
+  background: linear-gradient(to bottom, var(--shade-top) 0%, transparent 100%);
   gap: .75rem;
 }
 
 #channel-title {
-  font-size: .95rem;
+  font-size: var(--fs-lg);
   font-weight: 600;
-  text-shadow: 0 1px 3px rgba(0,0,0,.9);
+  text-shadow: var(--shadow-title);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -83,15 +166,15 @@ button { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: .45rem;
-  background: rgba(255,255,255,.92);
-  color: #111;
+  background: var(--hint-bg);
+  color: var(--on-light);
   border: none;
-  border-radius: 8px;
-  font-size: .85rem;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-base);
   font-weight: 600;
   padding: .45rem .8rem;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0,0,0,.35);
+  box-shadow: var(--shadow-float);
 }
 #unmute-hint[hidden] { display: none; }
 #unmute-hint svg { width: 18px; height: 18px; fill: currentColor; }
@@ -99,9 +182,9 @@ button { font-family: inherit; }
 /* One focus ring for every control of the player: white with a dark edge on
    both sides, so it shows on a bright frame and on a dark one. */
 #wrap :focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px rgba(0,0,0,.65);
+  box-shadow: var(--shadow-focus);
 }
 
 /* ── Center click zone ── */
@@ -116,12 +199,12 @@ button { font-family: inherit; }
 /* Seek feedback toast */
 #seek-toast {
   position: absolute;
-  background: rgba(0,0,0,.6);
+  background: var(--toast-bg);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   padding: .45rem 1.1rem;
-  font-size: 1rem;
+  font-size: var(--fs-xl);
   font-weight: 600;
   opacity: 0;
   transition: opacity .15s;
@@ -134,7 +217,7 @@ button { font-family: inherit; }
 #seek-toast.icon {
   width: 72px;
   height: 72px;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   padding: 0;
   display: flex;
   align-items: center;
@@ -143,31 +226,31 @@ button { font-family: inherit; }
 #seek-toast.icon svg {
   width: 36px;
   height: 36px;
-  fill: #fff;
+  fill: var(--text);
 }
 
 #start-overlay {
   position: absolute;
   width: 86px;
   height: 86px;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0,0,0,.48);
+  background: var(--start-bg);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  box-shadow: 0 10px 36px rgba(0,0,0,.45);
+  box-shadow: var(--shadow-start);
   opacity: 0;
   transform: scale(.96);
-  transition: opacity .18s, transform .18s;
+  transition: opacity var(--dur-start), transform var(--dur-start);
   pointer-events: none;
 }
 #start-overlay.show { opacity: 1; transform: scale(1); }
 #start-overlay svg {
   width: 46px;
   height: 46px;
-  fill: #fff;
+  fill: var(--text);
 }
 
 /* ── Spinner ── */
@@ -186,7 +269,7 @@ button { font-family: inherit; }
 #spinner.show { opacity: 1; }
 #spinner svg { width: 48px; height: 48px; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-#spinner-msg { color: rgba(255,255,255,.9); font-size: .9rem; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+#spinner-msg { color: var(--text-status); font-size: var(--fs-md); text-shadow: var(--shadow-msg); }
 #spinner-msg:empty { display: none; }
 
 /* ── Error overlay ── */
@@ -198,7 +281,7 @@ button { font-family: inherit; }
   align-items: center;
   justify-content: center;
   gap: .75rem;
-  background: rgba(0,0,0,.55);
+  background: var(--scrim);
   padding: 2rem;
   text-align: center;
   /* Above the controls, which have nothing to act on once loading failed. */
@@ -217,23 +300,23 @@ button { font-family: inherit; }
 #wrap.pip #pip-placeholder { display: flex; }
 /* Chrome draws its own PiP notice inside the element, under the title. */
 #wrap.pip #video { opacity: 0; }
-#pip-placeholder svg { width: 48px; height: 48px; fill: rgba(255,255,255,.55); }
-#pip-msg { color: rgba(255,255,255,.75); font-size: .95rem; }
+#pip-placeholder svg { width: 48px; height: 48px; fill: var(--text-muted); }
+#pip-msg { color: var(--text-placeholder); font-size: var(--fs-lg); }
 #btn-pip-return, #btn-retry {
   pointer-events: auto;
-  background: rgba(255,255,255,.12);
-  border: 1px solid rgba(255,255,255,.2);
-  border-radius: 8px;
-  color: #fff;
-  font-size: .85rem;
+  background: var(--ghost-bg);
+  border: 1px solid var(--ghost-border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: var(--fs-base);
   padding: .45rem 1rem;
   cursor: pointer;
 }
-#btn-pip-return:hover, #btn-retry:hover { background: rgba(255,255,255,.2); }
+#btn-pip-return:hover, #btn-retry:hover { background: var(--ghost-hover); }
 #btn-retry[hidden] { display: none; }
-#error-msg { color: #fca5a5; font-size: .9rem; max-width: 480px; }
+#error-msg { color: var(--error); font-size: var(--fs-md); max-width: 480px; }
 /* The error as the player got it: for whoever the viewer reports it to. */
-#error-detail { color: rgba(255,255,255,.6); font-size: .72rem; max-width: 480px; overflow-wrap: anywhere; }
+#error-detail { color: var(--text-detail); font-size: var(--fs-xs); max-width: 480px; overflow-wrap: anywhere; }
 #error-detail:empty { display: none; }
 
 /* ── Bottom bar ── */
@@ -250,14 +333,14 @@ button { font-family: inherit; }
   position: absolute;
   left: 0; right: 0; bottom: 0;
   height: 120px;
-  background: linear-gradient(to top, rgba(0,0,0,.85) 0%, transparent 100%);
+  background: linear-gradient(to top, var(--shade-bottom) 0%, transparent 100%);
   pointer-events: none;
   z-index: -1;
 }
 
 /* Progress track */
 #prog-wrap {
-  height: 20px;
+  height: var(--h-prog);
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -265,38 +348,38 @@ button { font-family: inherit; }
 }
 #prog-track {
   width: 100%;
-  height: 4px;
+  height: var(--h-track);
   /* The track reaches 3:1 against black; its dark edge reaches 3:1 against
      white, so the unplayed part shows on any frame. */
-  background: rgba(255,255,255,.4);
-  box-shadow: 0 0 0 1px rgba(0,0,0,.5);
-  border-radius: 2px;
+  background: var(--track);
+  box-shadow: var(--shadow-track-edge);
+  border-radius: var(--radius-2xs);
   position: relative;
-  transition: height .12s;
+  transition: height var(--dur-base);
 }
 #prog-wrap[aria-disabled="true"] { opacity: .4; cursor: default; }
 #prog-wrap:hover #prog-track,
-#prog-wrap.dragging #prog-track { height: 6px; }
+#prog-wrap.dragging #prog-track { height: var(--h-track-hover); }
 #prog-buf {
   position: absolute; height: 100%;
-  background: rgba(255,255,255,.32);
-  border-radius: 2px;
+  background: var(--track-buf);
+  border-radius: var(--radius-2xs);
 }
 #prog-fill {
   position: absolute; height: 100%;
-  background: #dc2626;
-  border-radius: 2px;
+  background: var(--accent);
+  border-radius: var(--radius-2xs);
 }
 #prog-thumb {
   position: absolute;
   width: 13px; height: 13px;
-  background: #fff;
-  border-radius: 50%;
+  background: var(--text);
+  border-radius: var(--radius-round);
   top: 50%;
   transform: translate(-50%, -50%);
   opacity: 0;
-  transition: opacity .12s;
-  box-shadow: 0 1px 4px rgba(0,0,0,.5);
+  transition: opacity var(--dur-base);
+  box-shadow: var(--shadow-thumb);
 }
 #prog-wrap:hover #prog-thumb,
 #prog-wrap.dragging #prog-thumb { opacity: 1; }
@@ -305,18 +388,18 @@ button { font-family: inherit; }
   bottom: calc(100% + 10px);
   left: 0;
   transform: translateX(-50%);
-  background: rgba(0,0,0,.78);
-  color: #fff;
-  border-radius: 6px;
+  background: var(--tip-bg);
+  color: var(--text);
+  border-radius: var(--radius-sm);
   padding: .28rem .48rem;
-  font-size: .72rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: opacity .1s;
-  box-shadow: 0 4px 16px rgba(0,0,0,.35);
+  transition: opacity var(--dur-quick);
+  box-shadow: var(--shadow-float);
 }
 #prog-tip.show { opacity: 1; }
 #prog-tip::after {
@@ -326,7 +409,7 @@ button { font-family: inherit; }
   left: 50%;
   transform: translateX(-50%);
   border: 5px solid transparent;
-  border-top-color: rgba(0,0,0,.78);
+  border-top-color: var(--tip-bg);
 }
 
 /* A finger needs more than a 20px strip. The extra height reaches up over the
@@ -335,7 +418,7 @@ button { font-family: inherit; }
 @media (pointer: coarse) {
   #prog-wrap {
     position: relative;
-    height: 44px;
+    height: var(--hit);
     margin-top: -24px;
     box-sizing: border-box;
     padding-bottom: 8px;
@@ -355,19 +438,19 @@ button { font-family: inherit; }
 .ibtn {
   background: none;
   border: none;
-  color: #fff;
+  color: var(--text);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 44px; min-height: 44px;
+  min-width: var(--hit); min-height: var(--hit);
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
-  transition: background .12s;
+  transition: background var(--dur-base);
   -webkit-tap-highlight-color: transparent;
 }
-.ibtn:hover { background: rgba(255,255,255,.13); }
+.ibtn:hover { background: var(--hover); }
 /* A control whose press would do nothing is dimmed and has no hover. */
 .ibtn:disabled { opacity: .4; cursor: default; }
 .ibtn:disabled:hover { background: none; }
@@ -386,8 +469,8 @@ button { font-family: inherit; }
 
 /* Time display */
 #time-disp {
-  font-size: .78rem;
-  color: #fff;
+  font-size: var(--fs-sm);
+  color: var(--text);
   white-space: nowrap;
   margin: 0 .2rem;
   font-variant-numeric: tabular-nums;
@@ -404,15 +487,15 @@ button { font-family: inherit; }
 #btn-live { gap: .35rem; padding: 0 .5rem; }
 #btn-live .ldot {
   width: 6px; height: 6px;
-  background: #dc2626;
-  border-radius: 50%;
+  background: var(--accent);
+  border-radius: var(--radius-round);
   animation: blink 1.4s ease-in-out infinite;
 }
 #btn-live .live-label {
-  font-size: .72rem; font-weight: 700; letter-spacing: .06em;
+  font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em;
 }
-#btn-live.behind .ldot { background: rgba(255,255,255,.55); animation: none; }
-#btn-live.behind .live-label { color: rgba(255,255,255,.7); }
+#btn-live.behind .ldot { background: var(--text-muted); animation: none; }
+#btn-live.behind .live-label { color: var(--text-behind); }
 #btn-live:not(.behind) { cursor: default; }
 #btn-live:not(.behind):hover { background: none; }
 
@@ -420,7 +503,7 @@ button { font-family: inherit; }
 #vol-wrap { display: flex; align-items: center; gap: .1rem; position: relative; }
 #vol-slider {
   width: 64px;
-  accent-color: #fff;
+  accent-color: var(--text);
   cursor: pointer;
   height: 4px;
 }
@@ -435,12 +518,12 @@ button { font-family: inherit; }
     transform: translate(-50%, -48px) rotate(-90deg);
     transform-origin: center;
     width: 96px;
-    background: rgba(12,12,12,.96);
+    background: var(--surface);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     padding: .55rem .35rem;
-    border-radius: 8px;
-    box-shadow: 0 6px 24px rgba(0,0,0,.55);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-menu);
   }
   #vol-wrap.popup #vol-slider { display: block; }
 }
@@ -449,13 +532,13 @@ button { font-family: inherit; }
 #trk-wrap { position: relative; }
 #trk-menu { min-width: 190px; max-width: calc(100vw - 1.5rem); }
 #trk-menu .qi > span:first-child { overflow: hidden; text-overflow: ellipsis; }
-.pgroup + .pgroup { border-top: 1px solid rgba(255,255,255,.1); margin-top: .3rem; padding-top: .3rem; }
+.pgroup + .pgroup { border-top: 1px solid var(--border); margin-top: .3rem; padding-top: .3rem; }
 .mh {
   padding: .35rem .9rem .15rem;
-  font-size: .7rem;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   letter-spacing: .04em;
-  color: rgba(255,255,255,.55);
+  color: var(--text-muted);
 }
 
 /* The browser draws the cues at the bottom of the video, where the control
@@ -466,45 +549,45 @@ button { font-family: inherit; }
 #wrap.cues-up { --cue-lift: 84px; }
 #video::-webkit-media-text-track-container {
   transform: translateY(calc(-1 * var(--cue-lift)));
-  transition: transform .25s;
+  transition: transform var(--dur-fade);
 }
 
 /* Quality */
 #qual-wrap { position: relative; }
 #qual-btn { position: relative; }
 #qual-btn[aria-expanded="true"],
-#trk-btn[aria-expanded="true"] { background: rgba(255,255,255,.13); }
+#trk-btn[aria-expanded="true"] { background: var(--hover); }
 /* The playing height on the gear: grey under ABR, white once pinned. */
 #qual-badge {
   position: absolute;
   top: 4px;
   right: 0;
   padding: 1px 3px;
-  border-radius: 3px;
-  font-size: 9px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-badge);
   font-weight: 700;
   line-height: 1.2;
-  background: #3f3f46;
-  color: #f4f4f5;
+  background: var(--badge-bg);
+  color: var(--badge-text);
   pointer-events: none;
 }
 #qual-badge:empty { display: none; }
-#qual-btn.pinned #qual-badge { background: #fff; color: #111; }
+#qual-btn.pinned #qual-badge { background: var(--text); color: var(--on-light); }
 /* The quality menu and the tracks menu open above their button. */
 .pop {
   position: absolute;
   bottom: calc(100% + 8px);
   right: 0;
-  background: rgba(12,12,12,.96);
+  background: var(--surface);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255,255,255,.1);
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   padding: .3rem 0;
   display: none;
   flex-direction: column;
   z-index: 20;
-  box-shadow: 0 6px 24px rgba(0,0,0,.55);
+  box-shadow: var(--shadow-menu);
   /* On a screen too short for its rows, the menu scrolls inside itself. */
   overflow: hidden auto;
   overscroll-behavior: contain;
@@ -519,31 +602,31 @@ button { font-family: inherit; }
   background: none;
   border: none;
   padding: .5rem .9rem;
-  font-size: .82rem;
+  font-size: var(--fs-item);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: .5rem;
-  color: rgba(255,255,255,.8);
-  transition: background .1s;
+  color: var(--text-menu);
+  transition: background var(--dur-quick);
   text-align: left;
   white-space: nowrap;
 }
 .qi:hover,
-.qi:focus-visible { background: rgba(255,255,255,.1); color: #fff; }
+.qi:focus-visible { background: var(--hover-menu); color: var(--text); }
 /* A menu item fills the menu's width: its ring goes inside. */
 #wrap .qi:focus-visible { outline-offset: -2px; box-shadow: none; }
 @media (pointer: coarse) {
-  .qi { min-height: 44px; }
+  .qi { min-height: var(--hit); }
 }
-.qi.active { color: #fff; font-weight: 700; }
-.qi .ck { opacity: 0; font-size: .8rem; }
+.qi.active { color: var(--text); font-weight: 700; }
+.qi .ck { opacity: 0; font-size: var(--fs-sm2); }
 .qi.active .ck { opacity: 1; }
 
 /* Mobile */
 @media (max-width: 600px) {
-  #channel-title { font-size: .85rem; }
+  #channel-title { font-size: var(--fs-base); }
   #qual-badge { top: 6px; right: 1px; }
 }
 /* A phone has no room for ±10 s; double-tapping either side seeks instead. */
