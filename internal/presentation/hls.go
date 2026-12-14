@@ -4,22 +4,74 @@ import (
 	"math"
 
 	"github.com/a840817a/sluice/internal/gwurl"
+	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/hlsout"
 	"github.com/a840817a/sluice/internal/index"
 )
 
-// Master renders ch's HLS multivariant playlist.
+// Master renders ch's HLS multivariant playlist. A live channel's lists every
+// track, because one with nothing stored yet may be stored later. A VOD
+// stores nothing more, so its master lists only the tracks with a stored
+// segment (storedTracks): the media playlist of another is empty for good.
 func (g *Generator) Master(ch Channel) ([]byte, error) {
 	if err := servesMaster(ch); err != nil {
 		return nil, err
 	}
-	return hlsout.Master(ch.Tracks.Variants, hlsout.MasterOptions{
+	variants, renditions, subtitles := ch.Tracks.Variants, ch.Tracks.Renditions, ch.Tracks.Subtitles
+	if ch.VOD {
+		variants, renditions, subtitles = storedTracks(ch.Tracks, ch.Index.Snapshot())
+		if len(variants) == 0 {
+			return nil, notServed("channel has no stored video to serve as HLS")
+		}
+	}
+	return hlsout.Master(variants, hlsout.MasterOptions{
 		GatewayBaseURL:      g.baseURL,
 		ChannelID:           ch.ID,
 		IndependentSegments: ch.Tracks.IndependentSegments,
-		Renditions:          ch.Tracks.Renditions,
-		Subtitles:           ch.Tracks.Subtitles,
+		Renditions:          renditions,
+		Subtitles:           subtitles,
 	}), nil
+}
+
+// storedTracks is the tracks of tr that have a published segment in snap,
+// for a playlist over a channel that stores nothing more. A variant names no
+// audio or subtitle group that is left without a track.
+func storedTracks(tr Tracks, snap index.Snapshot) ([]hlsdesc.Variant, []hlsdesc.Rendition, []hlsdesc.Subtitle) {
+	published := map[string]bool{}
+	snap.ForEachRep(func(ref index.RepRef, segs []index.SegmentState) {
+		if len(segs) > 0 {
+			published[ref.RepID] = true
+		}
+	})
+	var renditions []hlsdesc.Rendition
+	var subtitles []hlsdesc.Subtitle
+	audioGroups, subtitleGroups := map[string]bool{}, map[string]bool{}
+	for _, r := range tr.Renditions {
+		if published[r.RepID] {
+			renditions = append(renditions, r)
+			audioGroups[r.GroupID] = true
+		}
+	}
+	for _, s := range tr.Subtitles {
+		if published[s.RepID] {
+			subtitles = append(subtitles, s)
+			subtitleGroups[s.GroupID] = true
+		}
+	}
+	var variants []hlsdesc.Variant
+	for _, v := range tr.Variants {
+		if !published[v.RepID] {
+			continue
+		}
+		if !audioGroups[v.AudioGroup] {
+			v.AudioGroup = ""
+		}
+		if !subtitleGroups[v.SubtitleGroup] {
+			v.SubtitleGroup = ""
+		}
+		variants = append(variants, v)
+	}
+	return variants, renditions, subtitles
 }
 
 // Media renders the HLS media playlist of ch's representation repID.
