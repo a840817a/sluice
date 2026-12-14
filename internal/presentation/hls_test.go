@@ -108,6 +108,81 @@ func TestMasterRefusesWhatTheChannelCannotServe(t *testing.T) {
 	}
 }
 
+// A VOD stores nothing more, so its master playlist lists only the tracks
+// that have a stored segment. The media playlist of one without is empty for
+// good: a player that picks it has nothing to play, and Shaka 5.3.7 fails on
+// the whole master. A live channel's master lists every track, because one
+// that has nothing stored yet may be stored later.
+func TestVODMasterListsOnlyStoredTracks(t *testing.T) {
+	g := testGenerator()
+	channel := func(vod bool, stored ...string) Channel {
+		ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
+		for _, repID := range stored {
+			mediaType := map[byte]string{'v': index.MediaVideo, 'a': index.MediaAudio, 's': index.MediaText}[repID[0]]
+			indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: "p0", ASID: mediaType, RepID: repID, MediaType: mediaType}, index.SegmentState{
+				SegNo: 1, StartPTS: 0, EndPTS: 2000, Timescale: 1000, Path: "/d/" + repID + ".m4s", InitPath: "/d/" + repID + "/init.mp4",
+			})...)
+		}
+		return Channel{ID: "c1", Index: ci, VOD: vod, Tracks: Tracks{
+			Variants: []hlsdesc.Variant{
+				{RepID: "v0", Bandwidth: 1000, AudioGroup: "audio", SubtitleGroup: "subs"},
+				{RepID: "v1", Bandwidth: 2000, AudioGroup: "audio", SubtitleGroup: "subs"},
+			},
+			Renditions: []hlsdesc.Rendition{
+				{RepID: "a0", GroupID: "audio", Name: "ja", Default: true},
+				{RepID: "a1", GroupID: "audio", Name: "en"},
+			},
+			Subtitles: []hlsdesc.Subtitle{{RepID: "s0", GroupID: "subs", Name: "ja"}},
+			Ready:     true, ServesHLS: true, ServesDASH: true,
+		}}
+	}
+	playlists := regexp.MustCompile(`media/(\w+)\.m3u8`)
+	for _, tc := range []struct {
+		name   string
+		ch     Channel
+		lists  string
+		groups string // the group attributes a variant line keeps
+	}{
+		{"live lists every track", channel(false, "v0", "a0"), "a0 a1 s0 v0 v1", `AUDIO="audio",SUBTITLES="subs"`},
+		{"a VOD lists the stored ones", channel(true, "v0", "a0"), "a0 v0", `AUDIO="audio"`},
+		{"a VOD with every track stored", channel(true, "v0", "v1", "a0", "a1", "s0"), "a0 a1 s0 v0 v1", `AUDIO="audio",SUBTITLES="subs"`},
+		{"a VOD without stored audio names no audio group", channel(true, "v1"), "v1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := g.Master(tc.ch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range playlists.FindAllStringSubmatch(string(out), -1) {
+				got = append(got, m[1])
+			}
+			if strings.Join(got, " ") != tc.lists {
+				t.Errorf("master lists %q, want %q:\n%s", strings.Join(got, " "), tc.lists, out)
+			}
+			for _, line := range strings.Split(string(out), "\n") {
+				if !strings.HasPrefix(line, "#EXT-X-STREAM-INF:") {
+					continue
+				}
+				kept := ""
+				if i := strings.Index(line, "AUDIO="); i >= 0 {
+					kept = line[i:]
+				} else if i := strings.Index(line, "SUBTITLES="); i >= 0 {
+					kept = line[i:]
+				}
+				if kept != tc.groups {
+					t.Errorf("variant line names groups %q, want %q:\n%s", kept, tc.groups, out)
+				}
+			}
+		})
+	}
+
+	// Without a stored variant there is nothing HLS can play.
+	if _, err := g.Master(channel(true, "a0")); !errors.Is(err, ErrNotServed) {
+		t.Errorf("a VOD with no stored video: Master error = %v, want ErrNotServed", err)
+	}
+}
+
 func TestMediaRefusesWhatTheChannelCannotServe(t *testing.T) {
 	g := testGenerator()
 	if _, err := g.Media(Channel{ID: "c1", Tracks: Tracks{ServesDASH: true}}, "v0"); !errors.Is(err, ErrNotServed) {

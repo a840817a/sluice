@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/a840817a/sluice/internal/index"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
@@ -18,7 +17,6 @@ func TestGenerateStaticMPD(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
 	cfg := GeneratorConfig{
 		Mode:           OutputMode(p.Type, false, false),
 		GatewayBaseURL: "https://gw.example.com",
@@ -26,7 +24,7 @@ func TestGenerateStaticMPD(t *testing.T) {
 		LicenseURL:     "https://gw.example.com/v1/channels/ch1/license",
 	}
 
-	out, err := Generate(p, ci.Snapshot(), cfg)
+	out, err := Generate(p, publishRepresentations(t, p), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +83,6 @@ func TestGenerateStaticMPD_DisablesSelectedDRM(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
 	cfg := GeneratorConfig{
 		Mode:            OutputMode(p.Type, false, false),
 		GatewayBaseURL:  "https://gw.example.com",
@@ -94,7 +91,7 @@ func TestGenerateStaticMPD_DisablesSelectedDRM(t *testing.T) {
 		DisableWidevine: true,
 	}
 
-	out, err := Generate(p, ci.Snapshot(), cfg)
+	out, err := Generate(p, publishRepresentations(t, p), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

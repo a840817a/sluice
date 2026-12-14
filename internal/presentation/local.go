@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"sort"
 
-	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/hlskey"
 	"github.com/a840817a/sluice/internal/hlsout"
 	"github.com/a840817a/sluice/internal/index"
@@ -33,19 +32,22 @@ func (g *Generator) Local(ch Channel, snap index.Snapshot, dir string, keys *hls
 		}
 		return []LocalFile{{Name: manifest.LocalManifestName, Data: data, Mode: 0o644}}, nil
 	}
-	published := map[string]bool{}
-	snap.ForEachRep(func(ref index.RepRef, segs []index.SegmentState) {
-		if len(segs) > 0 {
-			published[ref.RepID] = true
-		}
-	})
+	variants, renditions, subtitles := storedTracks(ch.Tracks, snap)
 	// HLS ingest gives every track a unique RepID. Sort independently of discovery
 	// order so numbered file names stay stable for a fixed set of exported tracks.
+	listed := map[string]bool{}
+	for _, v := range variants {
+		listed[v.RepID] = true
+	}
+	for _, r := range renditions {
+		listed[r.RepID] = true
+	}
+	for _, s := range subtitles {
+		listed[s.RepID] = true
+	}
 	var ids []string
-	for id := range published {
-		if ch.Tracks.KnownRep(id) {
-			ids = append(ids, id)
-		}
+	for id := range listed {
+		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	if len(ids) == 0 {
@@ -55,33 +57,9 @@ func (g *Generator) Local(ch Channel, snap index.Snapshot, dir string, keys *hls
 	for i, id := range ids {
 		names[id] = hlsout.LocalMediaName(i)
 	}
-	opts := hlsout.MasterOptions{IndependentSegments: ch.Tracks.IndependentSegments}
-	audioGroups, subtitleGroups := map[string]bool{}, map[string]bool{}
-	for _, r := range ch.Tracks.Renditions {
-		if names[r.RepID] != "" {
-			opts.Renditions = append(opts.Renditions, r)
-			audioGroups[r.GroupID] = true
-		}
-	}
-	for _, s := range ch.Tracks.Subtitles {
-		if names[s.RepID] != "" {
-			opts.Subtitles = append(opts.Subtitles, s)
-			subtitleGroups[s.GroupID] = true
-		}
-	}
-	var variants []hlsdesc.Variant
-	for _, v := range ch.Tracks.Variants {
-		if names[v.RepID] == "" {
-			continue
-		}
-		if !audioGroups[v.AudioGroup] {
-			v.AudioGroup = ""
-		}
-		if !subtitleGroups[v.SubtitleGroup] {
-			v.SubtitleGroup = ""
-		}
-		v.Bandwidth = max(v.Bandwidth, 1)
-		variants = append(variants, v)
+	opts := hlsout.MasterOptions{IndependentSegments: ch.Tracks.IndependentSegments, Renditions: renditions, Subtitles: subtitles}
+	for i := range variants {
+		variants[i].Bandwidth = max(variants[i].Bandwidth, 1)
 	}
 	if len(variants) == 0 {
 		return nil, fmt.Errorf("local presentation: no published variants")

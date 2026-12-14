@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/a840817a/sluice/internal/index"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
@@ -88,7 +87,7 @@ func TestGeneratedManifestNeverPointsAtTheLicenceServer(t *testing.T) {
 	}
 
 	const gateway = "https://gw.example.com/v1/channels/ch1/license"
-	out, err := Generate(p, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}).Snapshot(), GeneratorConfig{
+	out, err := Generate(p, publishRepresentations(t, p), GeneratorConfig{
 		Mode:           OutputMode(p.Type, false, false),
 		GatewayBaseURL: "https://gw.example.com",
 		ChannelID:      "ch1",
@@ -140,7 +139,7 @@ func TestGeneratedManifestRewritesTheNamespacePrefixedSpelling(t *testing.T) {
 	}
 
 	const gateway = "https://gw.example.com/v1/channels/ch1/license"
-	out, err := Generate(p, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}).Snapshot(), GeneratorConfig{
+	out, err := Generate(p, publishRepresentations(t, p), GeneratorConfig{
 		Mode:           OutputMode(p.Type, false, false),
 		GatewayBaseURL: "https://gw.example.com",
 		ChannelID:      "ch1",

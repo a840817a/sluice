@@ -174,8 +174,8 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 		lp := localPeriod{ID: origPeriod.ID, Start: fmt.Sprintf("PT%.6fS", maxEndSec), Duration: fmt.Sprintf("PT%.6fS", span)}
 		// The Period's AudioChannelConfiguration elements are judged over the
 		// Representations this manifest lists, which are only those with
-		// segments on disk: the served manifest also announces one that has
-		// none yet.
+		// segments on disk, as a static served manifest does: a dynamic one
+		// also names one that has none yet.
 		listed := publishedOutline(origPeriod, snap)
 		channelConfigurations := servesChannelConfigurations(listed)
 		for _, set := range listed {

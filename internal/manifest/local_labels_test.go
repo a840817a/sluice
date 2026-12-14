@@ -232,15 +232,28 @@ func TestLocalMPDStatesWhatTheServedManifestStates(t *testing.T) {
 	}
 }
 
-// The decision is made over the audio Representations local.mpd writes: one the
-// served manifest announces from its SegmentTemplate before any segment is
-// stored is not in local.mpd, so it cannot take the Period's configurations
-// away from it.
+// The decision is made over the audio Representations a manifest writes. One
+// with no segment stored is in neither local.mpd nor a static served
+// manifest, so it cannot take the Period's configurations away from them. A
+// dynamic served manifest names it, and so states none.
 func TestLocalMPDJudgesTheRepresentationsItWrites(t *testing.T) {
 	raw := originOf(period("p0", audioSet("ja", cc("1"), "a0"), audioSet("en", "", "a1")))
 	served, local := manifestsOf(t, raw, "a1")
-	if got := statements(t, served); len(got) != 2 || strings.Contains(strings.Join(got, ""), " cc ") {
-		t.Errorf("the served manifest, which lists a1, states\n%s", strings.Join(got, "\n"))
+	if want, got := statements(t, local), statements(t, served); !reflect.DeepEqual(got, want) || strings.Contains(served, `id="a1"`) {
+		t.Errorf("the static served manifest, which like local.mpd should not list a1, states\n%s\nlocal.mpd states\n%s",
+			strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	p, err := imdp.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	dynamic, err := Generate(p, publishUnder(t, p, t.TempDir(), "a1"), GeneratorConfig{
+		Mode: ModeStaticIngesting, GatewayBaseURL: "https://gw.example.com", ChannelID: "ch1"})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if got := statements(t, string(dynamic)); !strings.Contains(string(dynamic), `id="a1"`) || strings.Contains(strings.Join(got, ""), " cc ") {
+		t.Errorf("the dynamic served manifest, which should list a1, states\n%s\n%s", strings.Join(got, "\n"), dynamic)
 	}
 	got := statements(t, local)
 	if len(got) != 2 || !strings.Contains(got[0], "set cc") || !strings.Contains(got[0], "Value:1") {

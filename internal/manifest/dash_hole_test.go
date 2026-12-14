@@ -25,7 +25,8 @@ type servedRep struct {
 	startNumber uint64
 	pto         uint64
 	end         int64 // where the last listed segment ends, in ticks
-	timeline    bool  // false: the origin's template, announced before any segment is stored
+	timeline    bool  // false: named before any segment is stored
+	empty       bool  // named with a SegmentTimeline that has no entry, as a dynamic manifest does
 }
 
 type servedPeriod struct {
@@ -100,8 +101,8 @@ func serveParsed(t *testing.T, p *imdp.ParsedMPD, snap index.Snapshot, cfg Gener
 			for _, rep := range set.Reps {
 				key := period.ID + "/" + rep.ID
 				tmpl := rep.Template
-				if tmpl.Timeline == nil {
-					got.reps[key] = servedRep{}
+				if tmpl.Timeline == nil || len(tmpl.Timeline.S) == 0 {
+					got.reps[key] = servedRep{empty: tmpl.Timeline != nil}
 					continue
 				}
 				sr := servedRep{timeline: true, startNumber: 1, pto: tmpl.PTO}
@@ -353,6 +354,36 @@ func TestServedCutOfAnAudioHole(t *testing.T) {
 	}
 }
 
+// A live manifest that has moved past a hole lists from before it again once
+// the hole fills: ingest fetches a segment the origin refused again, for up
+// to about a minute, and stores it behind newer ones. The first number the
+// manifest lists then goes back. A client that keeps what it already knows
+// and only takes what ends later (Shaka 5.3.7) has taken the segments after
+// the hole by then and never asks for the one that filled it: it plays past
+// that segment's time, though a client that loads the manifest afresh gets
+// it.
+func TestServedLiveListGoesBackWhenAHoleFills(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	list := func(audioNos []span) servedMPD {
+		snap := publish(t, index.PublishAVBarrier, at(1000,
+			video("p0", "v0", nos(1, 6)),
+			audio("p0", "a0", audioNos))...)
+		return serve(t, origin, snap, holeConfig(ModeLive))
+	}
+
+	before := list(nos(1, 3))
+	before.lists(t, "p0/v0", 1, 2, 3, 4, 5, 6)
+	before.lists(t, "p0/a0", 1, 2, 3)
+
+	past := list(nos(1, 3, 5, 6))
+	past.lists(t, "p0/v0", 5, 6)
+	past.lists(t, "p0/a0", 5, 6)
+
+	filled := list(nos(1, 6))
+	filled.lists(t, "p0/v0", 1, 2, 3, 4, 5, 6)
+	filled.lists(t, "p0/a0", 1, 2, 3, 4, 5, 6)
+}
+
 // A hole in a text track cuts that track alone: the picture and sound a client
 // plays do not end because the subtitles have a gap.
 func TestServedTextHoleDoesNotMoveTheCut(t *testing.T) {
@@ -430,11 +461,15 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 		serve(t, origin, snap, holeConfig(ModeVOD)).lists(t, "p0/v1", 1, 2)
 		serve(t, origin, snap, holeConfig(ModeLive)).lists(t, "p0/v1")
 	})
-	t.Run("without a hole it still announces the origin's template", func(t *testing.T) {
+	t.Run("without a hole a VOD leaves out what was never published too", func(t *testing.T) {
 		snap := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 9))...)...)
 		got := serve(t, origin, snap, holeConfig(ModeVOD))
-		if rep, ok := got.reps["p0/v1"]; !ok || rep.timeline {
-			t.Errorf("v1 = %+v, listed %v; want the origin's template:\n%s", rep, ok, got.raw)
+		if rep, ok := got.reps["p0/v1"]; ok || strings.Contains(got.raw, `id="v1"`) {
+			t.Errorf("v1 = %+v, want it left out:\n%s", rep, got.raw)
+		}
+		live := serve(t, origin, snap, holeConfig(ModeLive))
+		if rep, ok := live.reps["p0/v1"]; !ok || !rep.empty {
+			t.Errorf("live v1 = %+v, listed %v; want it named with an empty SegmentTimeline:\n%s", rep, ok, live.raw)
 		}
 	})
 }
@@ -481,7 +516,7 @@ func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
 	}
 
 	// listing is what the manifest says of one Representation: the numbers
-	// it lists, or that it announces the origin's template, or neither when
+	// it lists, or that it names it with nothing to list yet, or neither when
 	// the Representation is left out.
 	type listing struct {
 		nos       []uint64
@@ -530,8 +565,8 @@ func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
 			got := serve(t, origin, ci.Snapshot(), cfg)
 			for key, want := range map[string]listing{"p0/v0": tc.video, "p0/v1": tc.video1, "p0/a0": tc.audio} {
 				if rep, ok := got.reps[key]; want.announced {
-					if !ok || rep.timeline {
-						t.Errorf("%s = %+v, listed %v; want the origin's template:\n%s", key, rep, ok, got.raw)
+					if !ok || !rep.empty {
+						t.Errorf("%s = %+v, listed %v; want an empty SegmentTimeline:\n%s", key, rep, ok, got.raw)
 					}
 					continue
 				} else if ok && len(want.nos) == 0 {

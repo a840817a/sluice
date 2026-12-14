@@ -33,6 +33,12 @@ const (
 	ModeVOD
 )
 
+// dynamic reports whether the MPD is written as type="dynamic", which a
+// player fetches again.
+func (m Mode) dynamic() bool {
+	return m == ModeLive || m == ModeStaticIngesting
+}
+
 // OutputMode decides the Mode of a channel from the type of its origin
 // presentation and the channel's facts. VOD wins over a download still in
 // progress, which wins over the origin's own type.
@@ -340,16 +346,28 @@ func servesChannelConfigurations(sets []outlineSet) bool {
 	return audio
 }
 
-// repServed reports whether a manifest over run lists origRep: it does when
-// run lists published segments of it, and otherwise announces it from the
-// origin's SegmentTemplate, unless run cuts its period. A cut period announces
-// nothing that way: it would number segments the gateway never stored under
-// the numbers it did. The other addressing schemes name no segment the
-// gateway could serve, so such a Representation waits for one to be stored.
+// repServed reports whether a manifest over run names origRep: it does when
+// run lists published segments of it, and otherwise names it with nothing
+// listed if the origin addresses it by SegmentTemplate (buildRepresentation
+// says in what form), unless run cuts its period. A cut period names nothing
+// that way: what it lists starts or ends at the cut, and a Representation
+// with nothing there is left out. The origin's template would number
+// segments the gateway never stored under the numbers it did. The other
+// addressing schemes name no segment the gateway could serve, so such a
+// Representation waits for one to be stored.
+//
+// A static manifest names no Representation that has nothing stored. A
+// player does not fetch it again, so the Representation would never get a
+// segment there, and a player that picks it has nothing to play (local.go
+// and export leave it out for the same reason).
 func repServed(orig *imdp.ParsedMPD, origRep *imdp.ParsedRepresentation, origAS *imdp.ParsedAdaptationSet,
 	origPeriod *imdp.ParsedPeriod, run servedRun) bool {
-	if published := run.lists[repKey{origPeriod.ID, origAS.ID, origRep.ID}].segs; len(published) > 0 && published[0].Timescale > 0 {
+	published := run.lists[repKey{origPeriod.ID, origAS.ID, origRep.ID}].segs
+	if len(published) > 0 && published[0].Timescale > 0 {
 		return true
+	}
+	if len(published) == 0 && !run.dynamic {
+		return false
 	}
 	return !run.cut[origPeriod.ID] && orig.Addressing("", origPeriod, origAS, origRep).Scheme() == imdp.SchemeTemplate
 }
@@ -438,8 +456,9 @@ func buildRepresentation(
 		return rep, timelineTemplate(cfg, origPeriod.ID, origAS.ID, origRep.ID, published, list.anchorPTS), nil
 	}
 
-	// Nothing published yet: repServed admitted it only for an origin
-	// SegmentTemplate to announce it from.
+	// Nothing to list: repServed admitted it only for an origin
+	// SegmentTemplate to name it from, and with nothing published only in a
+	// dynamic manifest.
 	timing := orig.Addressing("", origPeriod, origAS, origRep).Timing()
 	mediaPath, initPath := templatePaths(cfg, origPeriod.ID, origAS.ID, origRep.ID)
 	st := &gompeg.SegmentTemplate{
@@ -449,6 +468,20 @@ func buildRepresentation(
 	if timing.Timescale > 0 {
 		st.Timescale = &timing.Timescale
 	}
+	if len(published) == 0 {
+		// A player fetches this manifest again, and by then the
+		// Representation may be stored and listed with a SegmentTimeline. So
+		// it is one from the start, with no entry yet: the origin's template
+		// either names no segment (an origin that uses a SegmentTimeline,
+		// which players refuse the manifest for) or numbers by a duration,
+		// a form a player cannot take a SegmentTimeline over from. No
+		// presentationTimeOffset: there is no media to place, and the one it
+		// gets with its first segment is its Period's (anchorPeriod).
+		st.SegmentTimeline = &gompeg.SegmentTimeline{}
+		st.StartNumber = &timing.StartNumber
+		return rep, st, nil
+	}
+	// Stored without timing: the origin's template numbers the segments.
 	if timing.Duration > 0 {
 		st.Duration = &timing.Duration
 		st.StartNumber = &timing.StartNumber
