@@ -3348,6 +3348,48 @@ test('every text field, select and progress bar of the page has a name, and a vi
   assert.ok(named('textarea').includes('解密金鑰'));
 });
 
+test('the options of a disabled segmented control read at 4.5:1 on what is behind them, and still look disabled', () => {
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const tokens = Object.fromEntries([...css.slice(0, css.indexOf('}')).matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})\b/gi)].map(m => [m[1], m[2]]));
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.trim().replace(/\s+/g, ' '), body]);
+  // Every declaration that applies to a selector, later ones over earlier ones.
+  const decl = (sel, prop) => {
+    let value = null;
+    for (const [selectors, body] of rules) {
+      if (!selectors.split(',').map(x => x.trim()).includes(sel)) continue;
+      const m = body.match(new RegExp(`(?:^|[;\\s])${prop}:\\s*([^;]+)`));
+      if (m) value = m[1].trim();
+    }
+    return value;
+  };
+  const colour = v => { const m = /^var\((--[\w-]+)\)$/.exec(v || ''); assert.ok(m && tokens[m[1]], `${v} is a token`); return tokens[m[1]]; };
+  const lum = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+
+  const off = '.segmented:has(input:disabled)';
+  // The box sits on the drawer, which is opaque; nothing here may be dimmed
+  // with opacity, which is what put the text under 4.5:1.
+  for (const [sel, body] of rules) if (sel.includes(off)) assert.doesNotMatch(body, /opacity/, `${sel} dims`);
+  const drawer = colour(decl('.drawer', 'background'));
+  const box = colour(decl(off, 'background'));
+  assert.equal(box, drawer, 'the box is flat on the drawer, so the drawer is what is behind an unchosen option');
+  const unchosen = colour(decl(`${off} span`, 'color'));
+  const chosen = colour(decl(`${off} input:checked + span`, 'color'));
+  const chosenBg = colour(decl(`${off} input:checked + span`, 'background'));
+  assert.ok(contrast(unchosen, box) >= 4.5, `an unchosen option is ${contrast(unchosen, box).toFixed(2)}:1`);
+  assert.ok(contrast(chosen, chosenBg) >= 4.5, `the chosen option is ${contrast(chosen, chosenBg).toFixed(2)}:1`);
+  // Still disabled: not the colours of an enabled one, no reaction to the pointer.
+  assert.notEqual(unchosen, colour(decl('.segmented span', 'color')));
+  assert.notEqual(chosen, colour(decl('.segmented input:checked + span', 'color')));
+  assert.notEqual(chosenBg, colour(decl('.segmented input:checked + span', 'background')));
+  assert.equal(decl(`${off} label:hover span`, 'color'), decl(`${off} span`, 'color'), 'hover changes nothing');
+  assert.equal(decl(`${off} label`, 'cursor'), 'default');
+  assert.equal(decl('.segmented input:disabled', 'cursor'), 'default');
+});
+
 test('the page has a place for every summary figure and filter count, and no other', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const keys = Object.keys(dashboard.summaryView(itemViewModule.summarize({})));
