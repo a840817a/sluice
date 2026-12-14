@@ -796,7 +796,8 @@ table.tracks .r { text-align: right; }
   .ch-item[data-group="attention"]:not(.open) .r-act { display: contents; }
   .r-name { grid-area: name; }
   .r-toggle { padding: 8px 0; }
-  .r-state { grid-area: state; }
+  /* The tag ends at the row's edge whatever the button under it is wide. */
+  .r-state { grid-area: state; justify-content: flex-end; }
   .r-warn { order: -1; }
   .r-figs { grid-area: figs; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: var(--fs-md); }
   .r-figs .r-fig { text-align: left; overflow: visible; }
