@@ -304,6 +304,7 @@ export function itemView(id, cfg, status, exports) {
   set('historyLine', { text: status.history ? fmt.historyText(status.history) : '' });
   historyTrimView(set, cfg, status.history);
   ingestHoldView(set, status.ingest_hold);
+  startFailureView(set, status);
 
   // A row says how many warnings its detail holds, and a channel that needs
   // someone says why in a sentence instead: the warnings are in the detail.
@@ -337,14 +338,14 @@ export function itemView(id, cfg, status, exports) {
 /**
  * How many sentences the detail's warning notes hold (the .note.warn ones):
  * a segment error, the VOD build's warnings (one sentence over them all), each
- * decrypt warning, a held ingest, a history over its limit. Counted from what
+ * decrypt warning, a held ingest, a failed start, a history over its limit. Counted from what
  * the view writes, so the row cannot say a number the detail does not show.
  */
 function warningCount(refs) {
   const shown = name => refs[name] && refs[name].hidden === false;
   const entries = name => (shown(name) && refs[name].entries ? refs[name].entries.length : 0);
   return entries('segError') + entries('vodWarning') + entries('decryptWarning')
-    + (shown('ingestHold') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
+    + (shown('ingestHold') ? 1 : 0) + (shown('startFailure') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
 }
 
 /** The headline of a failed VOD build: the row's sentence when nothing says more. */
@@ -611,6 +612,25 @@ function ingestHoldView(set, hold) {
   set('ingestHold', {
     text: `擷取暫停${reason ? `：${reason}` : ''}${when ? `（自 ${when} 起）` : ''}`,
     attrs: { title: fmt.fullTime(hold.since) || null },
+  });
+}
+
+/**
+ * Why a channel that is not running did not start: the gateway's words for
+ * its last failed start, kept until a start works. The channel stays where it
+ * is, in 未執行 with its 啟動 button; this is the one place that says why. It
+ * is the detail's only note about a channel that is not running, so unlike
+ * the notes progressView writes, it is not hidden with the rest of that
+ * state. A running channel never shows it, whatever its status carries.
+ */
+function startFailureView(set, status) {
+  const failure = !status.running && status.start_failure;
+  set('startFailure', { hidden: !failure });
+  if (!failure) return;
+  const when = fmt.shortTime(failure.at);
+  set('startFailure', {
+    entries: [fmt.noteEntry(`上次啟動失敗${when ? `（${when}）` : ''}`, failure.message)],
+    attrs: { title: fmt.fullTime(failure.at) || null },
   });
 }
 
