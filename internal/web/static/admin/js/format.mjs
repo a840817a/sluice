@@ -54,7 +54,7 @@ export function duration(totalSeconds) {
 
 /**
  * A channel's resolved history (status.history) in words: 全部保留,
- * 上限 7 天・500 GiB (one limit alone shows alone), 只保留直播視窗.
+ * 上限 7 天 · 500 GiB (one limit alone shows alone), 只保留直播視窗.
  */
 export function historyText({ mode, max_age_seconds, max_bytes } = {}) {
   if (mode === 'window') return '只保留直播視窗';
