@@ -125,7 +125,6 @@ function renderSummary(s) {
   document.querySelector('[data-sum="running"]').classList.toggle('ok', v.running.hot);
   document.querySelector('[data-filter="degraded"]').classList.toggle('none', !v['count.degraded'].hot);
   setFigure('throughput', v.throughput.text);
-  setFigure('stored', v.stored.text);
 
   for (const chip of ['all', 'live', 'ingesting', 'vod', 'degraded', 'stopped']) {
     setCount(chip, v[`count.${chip}`].text);

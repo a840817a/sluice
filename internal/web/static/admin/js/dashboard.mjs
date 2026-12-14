@@ -187,17 +187,15 @@ export function markFilter(pills, name) {
  * What the summary beside the page heading and the filter-chip counts say,
  * from one poll's summary. `hot` marks a value that deserves colour: it is
  * true only above zero, since a red 0 would say "act on this" about nothing.
- * Chip counts are keyed 'count.<chip>'. The throughput and stored texts are a
- * figure, a space and its unit, or a dash when there is nothing to count.
+ * Chip counts are keyed 'count.<chip>'. The throughput text is a figure, a
+ * space and its unit (the rows' own words, 段/秒 and MiB/秒), or a dash when
+ * there is nothing to count.
  */
 export function summaryView(s) {
-  const rate = s.bytesPerSec > 0 ? fmt.bytes(s.bytesPerSec) : '—';
-  const [num, unit] = rate === '—' ? ['—', ''] : rate.split(' ');
   const view = {
     total: { text: fmt.int(s.total), hot: false },
     running: { text: fmt.int(s.running), hot: s.running > 0 },
-    throughput: { text: unit ? `${num} ${unit}/s` : num, hot: false },
-    stored: { text: s.bytes > 0 ? fmt.bytes(s.bytes) : '—', hot: false },
+    throughput: { text: fmt.byteRate(s.bytesPerSec) || '—', hot: false },
   };
   const counts = { all: s.total, live: s.live, ingesting: s.ingesting, vod: s.vod, degraded: s.degraded, stopped: s.stopped };
   for (const [key, n] of Object.entries(counts)) view[`count.${key}`] = { text: fmt.int(n), hot: n > 0 };
@@ -235,18 +233,21 @@ function lowSpaceView(disk) {
 
 /**
  * What the page says about the disk, from the /admin/api/disk answer, or from
- * null when the call failed: 已用 and 剩餘 then read 未知, no leftovers are
+ * null when the call failed: 已用 then reads 未知 and 剩餘 a dash, no leftovers are
  * listed and no low-space notice is shown. Free space is unknown too where the
  * host cannot report it. Each leftover is { key, refs } over the leftover row
  * template.
  */
 export function diskView(disk) {
   const unknown = '未知';
-  if (!disk) return { used: { text: unknown }, free: { text: unknown }, lowSpace: { hidden: true }, leftovers: [] };
+  // Free space is the figure and the total goes in its label; without either
+  // the figure is a dash under the bare label.
+  const bare = { text: '—', label: '磁碟剩餘' };
+  if (!disk) return { used: { text: unknown }, free: bare, lowSpace: { hidden: true }, leftovers: [] };
   const known = disk.free_bytes != null && disk.total_bytes != null;
   return {
     used: { text: fmt.bytes(disk.used_bytes) },
-    free: { text: known ? `${fmt.bytes(disk.free_bytes)} / ${fmt.bytes(disk.total_bytes)}` : unknown },
+    free: known ? { text: fmt.bytes(disk.free_bytes), label: `磁碟剩餘（共 ${fmt.bytes(disk.total_bytes)}）` } : bare,
     lowSpace: lowSpaceView(disk),
     leftovers: (disk.leftovers || []).map(l => ({
       key: l.name,

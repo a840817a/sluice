@@ -20,6 +20,7 @@ export function renderDisk(disk) {
   const view = diskView(disk);
   patchText(document.getElementById('diskUsed'), view.used.text);
   patchText(document.getElementById('diskFree'), view.free.text);
+  patchText(document.getElementById('diskFreeLabel'), view.free.label);
   applyRefs({ note: document.getElementById('lowSpaceNote') }, { note: view.lowSpace }, 'low-space notice');
   document.getElementById('leftovers').hidden = view.leftovers.length === 0;
 

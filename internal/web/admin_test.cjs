@@ -2119,9 +2119,10 @@ test('the summary adds up what running channels move and hold', () => {
     d: { status: { running: false, mode: 'live' } },
   });
   assert.deepEqual(
-    [s.total, s.running, s.stopped, s.bytesPerSec, s.bytes],
-    [4, 3, 1, 1000, 5120],
+    [s.total, s.running, s.stopped, s.bytesPerSec],
+    [4, 3, 1, 1000],
   );
+  assert.equal('bytes' in s, false, 'what the channels hold is on their rows, not in the page summary');
 });
 
 test('channels are grouped: needing attention first, then healthy, then stopped, each by id', () => {
@@ -3263,17 +3264,17 @@ test('summary colours appear only above zero', () => {
   assert.equal(busy['count.degraded'].hot, true);
 });
 
-test('the summary says counts, rate and storage as text, each a figure and its unit', () => {
+test('the summary says counts and rate as text, each a figure and its unit, in the unit words the rows use', () => {
   const v = dashboard.summaryView({
     total: 1234, running: 2, degraded: 2, bytesPerSec: 2048, bytes: 1024,
     live: 1, ingesting: 0, vod: 1, stopped: 0,
   });
-  assert.deepEqual([v.total.text, v.running.text, v.throughput.text, v.stored.text], ['1,234', '2', '2.0 KiB/s', '1.0 KiB']);
+  assert.deepEqual([v.total.text, v.running.text, v.throughput.text], ['1,234', '2', '2.0 KiB/秒']);
+  assert.equal('stored' in v, false, 'the page summary has no 已存: each row has its own');
   assert.equal(v['count.live'].text, '1');
   assert.equal(v['count.stopped'].text, '0');
   const none = dashboard.summaryView({ total: 0, running: 0, degraded: 0, bytesPerSec: 0, bytes: 0, live: 0, ingesting: 0, vod: 0, stopped: 0 });
   assert.equal(none.throughput.text, '—');
-  assert.equal(none.stored.text, '—');
 });
 
 test('the page leaves validation to the server, labels briefly, and stacks a header row on a phone', () => {
@@ -3785,19 +3786,21 @@ test('a detail shows what its directory holds, 計算中 until it is measured, a
 test('the page head says what the disk holds and has free, and 未知 where it cannot say', () => {
   const { diskView } = dashboard;
   const known = diskView({ free_bytes: 120 * 2 ** 30, total_bytes: 500 * 2 ** 30, used_bytes: 3 * 2 ** 30, leftovers: [] });
-  assert.deepEqual([known.used.text, known.free.text, known.leftovers], ['3.0 GiB', '120 GiB / 500 GiB', []]);
+  assert.deepEqual([known.used.text, known.free.text, known.free.label, known.leftovers], ['3.0 GiB', '120 GiB', '磁碟剩餘（共 500 GiB）', []]);
   // A host that cannot report its filesystem still has the gateway's own figure.
   const noFree = diskView({ used_bytes: 1024, leftovers: [] });
-  assert.deepEqual([noFree.used.text, noFree.free.text], ['1.0 KiB', '未知']);
+  assert.deepEqual([noFree.used.text, noFree.free.text, noFree.free.label], ['1.0 KiB', '—', '磁碟剩餘']);
   // A full disk is a figure, not an unknown one.
-  assert.equal(diskView({ free_bytes: 0, total_bytes: 1024, used_bytes: 0, leftovers: [] }).free.text, '0 B / 1.0 KiB');
+  const full = diskView({ free_bytes: 0, total_bytes: 1024, used_bytes: 0, leftovers: [] }).free;
+  assert.deepEqual([full.text, full.label], ['0 B', '磁碟剩餘（共 1.0 KiB）']);
   // A failed call knows neither.
   const failed = diskView(null);
-  assert.deepEqual([failed.used.text, failed.free.text, failed.leftovers], ['未知', '未知', []]);
+  assert.deepEqual([failed.used.text, failed.free.text, failed.free.label, failed.leftovers], ['未知', '—', '磁碟剩餘', []]);
 
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   assert.match(html, /id="diskUsed">–<\/span>磁碟已用/);
-  assert.match(html, /id="diskFree">–<\/span>磁碟剩餘/);
+  assert.match(html, /id="diskFree">–<\/span><span id="diskFreeLabel">磁碟剩餘<\/span>/);
+  assert.doesNotMatch(html, /已存<\/li>|data-sum="stored"/, 'the summary no longer says 已存');
 });
 
 function diskDom() {
@@ -3821,7 +3824,7 @@ test('the leftover list is hidden when empty, and shows each directory with its 
   const h = diskDom();
   h.disk.renderDisk(diskAnswer([]));
   assert.equal(h.node('leftovers').hidden, true);
-  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent], ['1.0 KiB', '2.0 KiB / 4.0 KiB']);
+  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent, h.node('diskFreeLabel').textContent], ['1.0 KiB', '2.0 KiB', '磁碟剩餘（共 4.0 KiB）']);
 
   h.disk.renderDisk(diskAnswer([
     { name: 'old-a', data_bytes: 1048576, export_bytes: 0 },
@@ -3858,7 +3861,7 @@ test('a failed disk call reads 未知 and hides the leftovers, and does not touc
   const h = diskDom();
   h.disk.renderDisk(diskAnswer([{ name: 'old', data_bytes: 1, export_bytes: 0 }]));
   h.disk.renderDisk(null);
-  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent, h.node('leftovers').hidden], ['未知', '未知', true]);
+  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent, h.node('diskFreeLabel').textContent, h.node('leftovers').hidden], ['未知', '—', '磁碟剩餘', true]);
   assert.equal(h.rowEls().length, 0);
   // The next good answer brings it all back.
   h.disk.renderDisk(diskAnswer([{ name: 'old', data_bytes: 1, export_bytes: 0 }]));
