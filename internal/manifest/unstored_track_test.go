@@ -174,3 +174,31 @@ func deref(p *uint64) uint64 {
 	}
 	return *p
 }
+
+// A Period in which nothing is stored is not in a static manifest: every
+// Representation of it is left out, and a Period without an AdaptationSet is
+// not written. A dynamic manifest names it, with its Representations waiting.
+func TestStaticManifestLeavesOutAPeriodWithNothingStored(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`), goldenPeriod("p1", ` start="PT40S"`))
+	snap := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 9))...)...)
+	for _, tc := range []struct {
+		name  string
+		mode  Mode
+		named bool
+	}{
+		{"VOD", ModeVOD, false},
+		{"static", ModeStatic, false},
+		{"a static source still downloading", ModeStaticIngesting, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := serve(t, origin, snap, holeConfig(tc.mode))
+			got.lists(t, "p0/v0", 1, 2, 3, 4, 5, 6, 7, 8, 9)
+			if named := strings.Contains(got.raw, `id="p1"`); named != tc.named {
+				t.Errorf("the manifest names Period p1: %v, want %v:\n%s", named, tc.named, got.raw)
+			}
+			if n := strings.Count(got.raw, "<Period"); (n == 2) != tc.named {
+				t.Errorf("%d Periods:\n%s", n, got.raw)
+			}
+		})
+	}
+}
