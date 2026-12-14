@@ -353,6 +353,36 @@ func TestServedCutOfAnAudioHole(t *testing.T) {
 	}
 }
 
+// A live manifest that has moved past a hole lists from before it again once
+// the hole fills: ingest fetches a segment the origin refused again, for up
+// to about a minute, and stores it behind newer ones. The first number the
+// manifest lists then goes back. A client that keeps what it already knows
+// and only takes what ends later (Shaka 5.3.7) has taken the segments after
+// the hole by then and never asks for the one that filled it: it plays past
+// that segment's time, though a client that loads the manifest afresh gets
+// it.
+func TestServedLiveListGoesBackWhenAHoleFills(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	list := func(audioNos []span) servedMPD {
+		snap := publish(t, index.PublishAVBarrier, at(1000,
+			video("p0", "v0", nos(1, 6)),
+			audio("p0", "a0", audioNos))...)
+		return serve(t, origin, snap, holeConfig(ModeLive))
+	}
+
+	before := list(nos(1, 3))
+	before.lists(t, "p0/v0", 1, 2, 3, 4, 5, 6)
+	before.lists(t, "p0/a0", 1, 2, 3)
+
+	past := list(nos(1, 3, 5, 6))
+	past.lists(t, "p0/v0", 5, 6)
+	past.lists(t, "p0/a0", 5, 6)
+
+	filled := list(nos(1, 6))
+	filled.lists(t, "p0/v0", 1, 2, 3, 4, 5, 6)
+	filled.lists(t, "p0/a0", 1, 2, 3, 4, 5, 6)
+}
+
 // A hole in a text track cuts that track alone: the picture and sound a client
 // plays do not end because the subtitles have a gap.
 func TestServedTextHoleDoesNotMoveTheCut(t *testing.T) {
