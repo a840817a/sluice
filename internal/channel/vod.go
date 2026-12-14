@@ -28,9 +28,9 @@ type channelVOD struct {
 	// back from disk; its watcher never runs (channelRuntime.description).
 	restoredDesc atomic.Pointer[dashingest.Description]
 	// vodWarnings lists what an operator should know about the VOD, by group
-	// (vodWarningGroup): the restart-safety steps that failed, and where a
-	// hole ends playback short of what is stored. It is nil until one is
-	// recorded. None blocks completion, which is served from the in-memory
+	// (vodWarningGroup): the restart-safety steps that failed, where a hole
+	// ends playback short of what is stored, and which Representations of
+	// the source it holds nothing of. It is nil until one is recorded. None blocks completion, which is served from the in-memory
 	// index regardless. warnMu orders its writers.
 	warnMu        sync.Mutex
 	vodWarnings   atomic.Pointer[[vodWarningGroups][]string]
@@ -78,10 +78,12 @@ const (
 	// so a republish that saved the files clears a failure an earlier one
 	// reported.
 	manifestWarnings
-	// playbackWarnings are about what the VOD serves of what it stores:
-	// where a hole in the stored audio or video ends playback short of the
-	// rest. Every publication, and a restore, records them, so filling the
-	// hole clears the line.
+	// playbackWarnings are about what the VOD plays of its source: where a
+	// hole in the stored audio or video ends playback short of the rest,
+	// and which Representations the source declared it does not offer,
+	// having nothing of them stored. Every publication, and a restore,
+	// records them, so filling the hole or storing the Representation
+	// clears the line.
 	playbackWarnings
 	vodWarningGroups
 )
@@ -141,12 +143,13 @@ func (rt *channelRuntime) enterVOD(vodCI *index.ChannelIndex, transitioned bool)
 	})
 }
 
-// recordPlaybackWarnings publishes in the channel status where the VOD it
-// serves ends short of what it stores (presentation.Generator.VODCuts), and
-// logs each line. An empty list clears what an earlier publication said.
+// recordPlaybackWarnings publishes in the channel status what the VOD it
+// serves does not play of its source
+// (presentation.Generator.VODPlaybackWarnings), and logs each line. An empty
+// list clears what an earlier publication said.
 func recordPlaybackWarnings(rt *channelRuntime, warnings []string) {
 	for _, w := range warnings {
-		slog.Warn("VOD playback ends before the stored media", "channel", rt.ID, "warning", w)
+		slog.Warn("VOD does not play all of its source", "channel", rt.ID, "warning", w)
 	}
 	rt.vod.recordWarnings(playbackWarnings, warnings)
 }
@@ -387,7 +390,7 @@ func (m *Manager) restoreVOD(rt *channelRuntime) ChannelMode {
 	}
 	if vod := rt.VODIndex(); vod != nil {
 		sv := rt.servingAs(ModeVOD, vod)
-		recordPlaybackWarnings(rt, m.vod.render.VODCuts(sv.Channel, vod.Snapshot()))
+		recordPlaybackWarnings(rt, m.vod.render.VODPlaybackWarnings(sv.Channel, vod.Snapshot()))
 	}
 
 	slog.Info("channel restored in VOD mode", "id", rt.ID)

@@ -123,3 +123,39 @@ func TestDASHDecryptJoiningRepWaitsForItsKey(t *testing.T) {
 		t.Errorf("decrypt warnings once w is stored = %+v, want none", ws)
 	}
 }
+
+// A Representation a decrypt channel refused is not one its VOD "has no
+// stored segment" of in vod_warnings: the decrypt warning names it already,
+// and the VOD is described from the MPD the channel serves, which leaves the
+// refused Representation out.
+func TestVODWarningsDoNotNameARefusedRepresentation(t *testing.T) {
+	o := startCENCOrigin(t, "cenc", liveCENC(false))
+	f := newFixture(t)
+	f.createChannel("c", cencChannelConfig(o, cencVideoKey, cencAudioKey))
+	for _, rep := range cencReps {
+		f.waitServed(segmentURL(rep, 1))
+	}
+	serveJoiningRep(t, o)
+	f.waitStatus("c", "w's segments to be dropped", func(st ch.ChannelStatus) bool {
+		p := st.Progress
+		return hasMissingJoinKey(st.DecryptWarnings) && p != nil && p.LastSegmentError != nil &&
+			p.LastSegmentError.RepID == joinRep.id
+	})
+
+	if w := f.admin(http.MethodPost, "/admin/api/channels/c/transition-to-vod", nil); w.Code != http.StatusAccepted {
+		t.Fatalf("transition: %d %s", w.Code, w.Body)
+	}
+	f.waitVODReady("c")
+	st := f.status("c")
+	if !hasMissingJoinKey(st.DecryptWarnings) {
+		t.Errorf("decrypt warnings of the VOD = %+v, want the missing key of w", st.DecryptWarnings)
+	}
+	for _, w := range st.VODWarnings {
+		if strings.Contains(w, "has no stored segment") {
+			t.Errorf("vod_warnings names a Representation with nothing stored: %q", w)
+		}
+	}
+	if code, mpd := f.get("/v1/channels/c/manifest.mpd"); code != http.StatusOK || bytes.Contains(mpd, []byte(`id="w"`)) {
+		t.Errorf("VOD manifest: %d, want 200 without w:\n%s", code, mpd)
+	}
+}

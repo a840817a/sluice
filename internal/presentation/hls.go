@@ -37,12 +37,7 @@ func (g *Generator) Master(ch Channel) ([]byte, error) {
 // for a playlist over a channel that stores nothing more. A variant names no
 // audio or subtitle group that is left without a track.
 func storedTracks(tr Tracks, snap index.Snapshot) ([]hlsdesc.Variant, []hlsdesc.Rendition, []hlsdesc.Subtitle) {
-	published := map[string]bool{}
-	snap.ForEachRep(func(ref index.RepRef, segs []index.SegmentState) {
-		if len(segs) > 0 {
-			published[ref.RepID] = true
-		}
-	})
+	published := storedRepIDs(snap)
 	var renditions []hlsdesc.Rendition
 	var subtitles []hlsdesc.Subtitle
 	audioGroups, subtitleGroups := map[string]bool{}, map[string]bool{}
