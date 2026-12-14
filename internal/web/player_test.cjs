@@ -491,6 +491,19 @@ for (const stage of ['source', 'attach', 'load', 'load retry delay', 'recovery d
 const PLAYER_HTML = fs.readFileSync(`${__dirname}/static/player.html`, 'utf8');
 const PLAYER_BODY = PLAYER_HTML.slice(PLAYER_HTML.indexOf('<body>') + 6, PLAYER_HTML.indexOf('<script type="module"'));
 
+// The page's colours, sizes and shadows are custom properties declared once in
+// :root. A test that pins a value reads the CSS with each var(--token) replaced
+// by the value :root gives it, and without the :root block itself, so a value
+// is asserted where a rule uses it and cannot be satisfied by the declaration.
+const RAW_PAGE_CSS = PLAYER_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+const ROOT_BLOCK = /\n:root \{([\s\S]*?)\n\}\n/;
+const rootTokens = css => new Map([...css.match(ROOT_BLOCK)[1].replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(m => [m[1], m[2].trim()]));
+const resolveTokens = css => {
+  const tokens = rootTokens(css);
+  return css.replace(ROOT_BLOCK, '\n').replace(/var\((--[\w-]+)\)/g, (use, name) => tokens.has(name) ? tokens.get(name) : use);
+};
+const pageCSS = () => resolveTokens(RAW_PAGE_CSS);
+
 // What the page's markup attributes set on an element, besides the attribute.
 const MARKUP_PROPS = {
   id: (e, v) => { e.id = v; }, class: (e, v) => v.split(/\s+/).forEach(c => e.classList.add(c)),
@@ -922,10 +935,10 @@ test("the bars let a finger's run of taps through, and take taps again once it i
   assert.ok(!run.tapRun.slice(0, -1).includes(false), 'the bars come back only when the run is over');
   const mouse = await tapTheSurface(t, { hint: false, clicks: 3, gap: 100 });
   assert.ok(!mouse.tapRun.includes(true), 'a mouse can still reach the bars mid-run');
-  const html = PLAYER_HTML;
-  assert.match(html, /#overlay\.tap-run #top-bar,\n#overlay\.tap-run #bottom-bar \{ pointer-events: none; \}/);
+  const css = pageCSS();
+  assert.match(css, /#overlay\.tap-run #top-bar,\n#overlay\.tap-run #bottom-bar \{ pointer-events: none; \}/);
   // A finger also gets a taller progress strip that keeps the track in place.
-  const coarse = html.match(/@media \(pointer: coarse\) \{\n  #prog-wrap \{([^}]*)\}/)[1];
+  const coarse = css.match(/@media \(pointer: coarse\) \{\n  #prog-wrap \{([^}]*)\}/)[1];
   assert.match(coarse, /height: 44px;/); assert.match(coarse, /margin-top: -24px;/);
   // #center is positioned and would otherwise cover the part that reaches above the bar.
   assert.match(coarse, /position: relative;/);
@@ -1336,7 +1349,7 @@ test('leaving PiP from the return button moves the focus to the PiP button', asy
 
 test('the controls stay readable on a bright frame and share one focus ring', () => {
   const html = fs.readFileSync(`${__dirname}/static/player.html`, 'utf8');
-  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const css = pageCSS();
   const rule = selector => {
     const at = css.indexOf(`\n${selector} {`);
     assert.ok(at >= 0, selector);
@@ -1377,13 +1390,24 @@ const luminance = c => c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : 
 const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
 // A colour of the given alpha laid over an opaque backdrop.
 const over = (rgb, alpha, backdrop) => rgb.map((v, i) => v * alpha + backdrop[i] * (1 - alpha));
-const pageCSS = () => PLAYER_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
 const cssRule = (css, selector) => {
   const at = css.indexOf(`\n${selector} {`);
   assert.ok(at >= 0, selector);
   return css.slice(at, css.indexOf('}', at));
 };
 const rgbaOf = text => text.match(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/).slice(1).map(Number);
+
+test('every var(--token) of the page is declared in :root, and every token declared there is used', () => {
+  const declared = [...rootTokens(RAW_PAGE_CSS).keys()];
+  const rest = RAW_PAGE_CSS.replace(ROOT_BLOCK, '\n');
+  const used = new Set([...rest.matchAll(/var\((--[\w-]+)\)/g)].map(m => m[1]));
+  // A property set on an element and read below it, such as --cue-lift on #wrap, is not a token.
+  const local = new Set([...rest.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
+  assert.ok(declared.length > 0, 'a :root block with tokens');
+  assert.equal(new Set(declared).size, declared.length, 'a token is declared once');
+  assert.deepEqual([...used].filter(name => !declared.includes(name) && !local.has(name)), [], 'used but not declared');
+  assert.deepEqual(declared.filter(name => !used.has(name)), [], 'declared but never used');
+});
 
 test('the unplayed part of the progress bar shows on a white frame and on a black one', () => {
   const track = cssRule(pageCSS(), '#prog-track');
@@ -3867,7 +3891,7 @@ test('the cues are lifted above the control bar while it shows, and come down wh
   pg.playback.emit({ type: 'pause' });
   assert.equal(lifted(), true);
   // The rule that moves them is Chrome's, on the text track container of the video.
-  const css = PLAYER_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const css = pageCSS();
   assert.match(css, /#video::-webkit-media-text-track-container \{[^}]*transform: translateY\(calc\(-1 \* var\(--cue-lift\)\)\);/);
   assert.match(css, /#wrap\.cues-up \{ --cue-lift: \d+px; \}/);
 });
