@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -159,6 +161,34 @@ func TestDASHManifestOfAStoredHoleListsOneRun(t *testing.T) {
 	f.waitVODReady(id)
 	if got, want := listsEvery("vod"), []uint64{1, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("vod manifest lists %v, want the oldest run %v", got, want)
+	}
+}
+
+// A live channel that has stored one track ahead of the other, with a hole in
+// its numbers, serves a manifest that lists that track alone: live starts
+// after the newest hole, and the other track has nothing there to list yet.
+// Once the origin delivers what it held back, the manifest lists both
+// AdaptationSets again.
+func TestDASHLiveManifestListsATrackAloneWhileItIsAheadWithAHole(t *testing.T) {
+	// The origin holds back every video segment and audio segment 2, so the
+	// gateway stores audio 1 and 3 to 10, and no video.
+	var released atomic.Bool
+	origin := liveAudioVideoOrigin(t, func() string { return "<Label>Main</Label>" }, func(rep string, n int) bool {
+		return !released.Load() && (rep == "v0" || n == 2)
+	})
+	const id = "ahead"
+	f := newFixture(t, withStoredChannel(id, ch.Config{SourceURL: origin.URL + "/manifest.mpd", Enabled: true}))
+
+	video := setTracks{Reps: [][]string{nil}}
+	audio := setTracks{Labels: []string{"|Main"}, Reps: [][]string{nil}}
+	waitFor(t, "the manifest to list the audio AdaptationSet alone", func() bool {
+		code, body := f.get("/v1/channels/" + id + "/manifest.mpd")
+		return code == http.StatusOK && reflect.DeepEqual(servedTracks(t, body)["p0"], []setTracks{audio})
+	})
+
+	released.Store(true)
+	if got, want := f.waitServedSets(id, "p0", 2), []setTracks{video, audio}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with every segment delivered the manifest lists %+v, want %+v", got, want)
 	}
 }
 

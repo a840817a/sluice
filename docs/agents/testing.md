@@ -267,6 +267,15 @@ with the one on `main` after a change that registers or passes a new type.
   Segment N being served says nothing about the ones before it: wait for each
   segment you assert. To reproduce such a flake, build `go test -race -c` and
   run 16 copies of the one test at once; a lone run rarely fails.
+- A live DASH manifest does not always list every AdaptationSet. While one
+  track is stored ahead of another with a hole in its numbers (audio 1 and 3
+  before any video, say), the manifest starts after the hole and leaves out
+  the track that has nothing there yet (`TestServedLiveCutWhileOneTrackIsAhead`
+  in `internal/manifest`). It lasts until the hole fills or the other track
+  gets there: milliseconds, but a loaded machine hits it. Never index a live
+  manifest's sets from one read: `waitServedSets` waits for the number the
+  test needs. `liveAudioVideoOrigin`'s `held` forces the order
+  (`TestDASHLiveManifestListsATrackAloneWhileItIsAheadWithAHole`).
 - Time passing does not move an origin's window. An HLS source queues a
   missing segment again when it follows a stored one and the origin's
   playlist still lists it, also after a held pool dropped the expired task.

@@ -66,8 +66,10 @@ func TestDASHSourceHLSMasterNamesAudioFromLabels(t *testing.T) {
 }
 
 // liveAudioVideoOrigin is a live origin with one video and one audio
-// AdaptationSet, the audio one carrying what extra returns.
-func liveAudioVideoOrigin(t *testing.T, extra func() string) *httptest.Server {
+// AdaptationSet, the audio one carrying what extra returns. It answers 404
+// for a media segment for as long as held, when not nil, reports it: ingest
+// finds it missing, and asks again while the origin still lists it.
+func liveAudioVideoOrigin(t *testing.T, extra func() string, held func(rep string, n int) bool) *httptest.Server {
 	t.Helper()
 	ast := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	mux := http.NewServeMux()
@@ -102,6 +104,10 @@ func liveAudioVideoOrigin(t *testing.T, extra func() string) *httptest.Server {
 			http.NotFound(w, r)
 			return
 		}
+		if held != nil && held(rep, n) {
+			http.NotFound(w, r)
+			return
+		}
 		w.Write(restartSegment(uint64(n-1)*180000, 'S'))
 	})
 	srv := httptest.NewServer(mux)
@@ -121,7 +127,7 @@ func TestDASHSourceHLSMasterFollowsTheOriginsNewestMPD(t *testing.T) {
 		``,
 		`<Label>Final</Label>` + fmt.Sprintf(cfg, "1"),
 	}
-	origin := liveAudioVideoOrigin(t, func() string { return phases[phase.Load()] })
+	origin := liveAudioVideoOrigin(t, func() string { return phases[phase.Load()] }, nil)
 	const id = "live"
 	f := newFixture(t, withDataDir(t.TempDir()),
 		withConfig(func(c *config.Config) {
@@ -165,7 +171,7 @@ func TestDASHSourceHLSMasterFollowsTheOriginsNewestMPD(t *testing.T) {
 // manifest still carries the Label as the origin wrote it.
 func TestDASHSourceLabelWhiteSpaceIsTrimmedOnlyInTheMaster(t *testing.T) {
 	const raw = "\n      Main　track  \n    "
-	origin := liveAudioVideoOrigin(t, func() string { return "<Label>" + raw + "</Label>" })
+	origin := liveAudioVideoOrigin(t, func() string { return "<Label>" + raw + "</Label>" }, nil)
 	const id = "pretty"
 	f := newFixture(t, withDataDir(t.TempDir()),
 		withConfig(func(c *config.Config) {
@@ -178,7 +184,9 @@ func TestDASHSourceLabelWhiteSpaceIsTrimmedOnlyInTheMaster(t *testing.T) {
 		lines := f.masterAudio(id)
 		return len(lines) == 1 && strings.Contains(lines[0], "NAME=\"Main　track\",")
 	})
-	if got := f.servedTracks(id)["p0"][1].Labels; len(got) != 1 || got[0] != "|"+raw {
+	// The audio set is the second: the manifest lists it alone while the audio
+	// is stored ahead of the video with a hole, so wait for both.
+	if got := f.waitServedSets(id, "p0", 2)[1].Labels; len(got) != 1 || got[0] != "|"+raw {
 		t.Errorf("served Labels = %q, want the origin's text %q", got, "|"+raw)
 	}
 }
