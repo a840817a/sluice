@@ -339,7 +339,7 @@ async function togglePlay() {
 // tooltip adds the shortcut.
 function nameControl(button, name, keys = '') {
   button.setAttribute('aria-label', name);
-  button.title = keys ? `${name} (${keys})` : name;
+  button.title = keys ? `${name}（${keys}）` : name;
 }
 
 function refreshPlayIcon() {

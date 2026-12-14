@@ -1361,7 +1361,7 @@ test('the controls stay readable on a bright frame and share one focus ring', ()
   // Every control is inside #wrap, where the ring applies.
   const body = html.slice(html.indexOf('<body'));
   assert.ok(body.search(/<(button|input|a) |tabindex=/) > body.indexOf('<div id="wrap">'));
-  // The quality menu fits "自動 (1080p)" on one line, and a finger gets full rows.
+  // The quality menu fits "自動（1080p）" on one line, and a finger gets full rows.
   assert.ok(rule('#qual-menu').includes('min-width: 150px;'));
   assert.ok(rule('.qi').includes('white-space: nowrap;'));
   assert.match(css, /@media \(pointer: coarse\) \{\n  \.qi \{ min-height: 44px; \}\n\}/);
@@ -1431,19 +1431,19 @@ test('each control is named for what it does now, with its shortcut in the toolt
   const { video, document: doc } = pg;
   const [btnPlay, btnMute, btnFs, btnPip, btnLive] = ['btn-play', 'btn-mute', 'btn-fs', 'btn-pip', 'btn-live'].map(pg.el);
   video.paused = true;
-  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['播放', '播放 (Space / K)']);
+  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['播放', '播放（Space / K）']);
   video.paused = false;
-  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['暫停', '暫停 (Space / K)']);
-  pg.fire(video, 'volumechange'); assert.deepEqual(named(btnMute), ['靜音', '靜音 (M)']);
-  video.muted = true; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音 (M)']);
+  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['暫停', '暫停（Space / K）']);
+  pg.fire(video, 'volumechange'); assert.deepEqual(named(btnMute), ['靜音', '靜音（M）']);
+  video.muted = true; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音（M）']);
   // Volume zero shows the muted icon, so the name goes with it.
-  video.muted = false; video.volume = 0; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音 (M)']);
-  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['全螢幕', '全螢幕 (F)']);
+  video.muted = false; video.volume = 0; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音（M）']);
+  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['全螢幕', '全螢幕（F）']);
   doc.fullscreenElement = pg.el('wrap');
-  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['離開全螢幕', '離開全螢幕 (F)']);
-  pg.fire(video, 'leavepictureinpicture'); assert.deepEqual(named(btnPip), ['子母畫面', '子母畫面 (I)']);
+  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['離開全螢幕', '離開全螢幕（F）']);
+  pg.fire(video, 'leavepictureinpicture'); assert.deepEqual(named(btnPip), ['子母畫面', '子母畫面（I）']);
   doc.pictureInPictureElement = video;
-  pg.fire(video, 'enterpictureinpicture'); assert.deepEqual(named(btnPip), ['結束子母畫面', '結束子母畫面 (I)']);
+  pg.fire(video, 'enterpictureinpicture'); assert.deepEqual(named(btnPip), ['結束子母畫面', '結束子母畫面（I）']);
   // The live button has no shortcut: at the edge it is an indicator, behind it a way back.
   pg.shakaPlayer.range = { start: 0, end: 105 };
   pg.playback.emit({ type: 'state', state: { ...LOADING, live: true } });
@@ -1464,10 +1464,10 @@ test('the markup names every control before any script runs, and marks what is a
     names[id] = [label[1], title[1]];
   }
   assert.deepEqual(names, {
-    'btn-play': ['播放', '播放 (Space / K)'], 'btn-back': ['倒退 10 秒', '倒退 10 秒 (← / J)，倒退 60 秒 (Shift+←)'],
-    'btn-fwd': ['快轉 10 秒', '快轉 10 秒 (→ / L)，快轉 60 秒 (Shift+→)'], 'btn-live': ['直播中', '直播中'],
-    'btn-mute': ['靜音', '靜音 (M)'], 'trk-btn': ['字幕與音軌', '字幕與音軌'], 'qual-btn': ['畫質選單', '畫質'],
-    'btn-pip': ['子母畫面', '子母畫面 (I)'], 'btn-fs': ['全螢幕', '全螢幕 (F)'],
+    'btn-play': ['播放', '播放（Space / K）'], 'btn-back': ['倒退 10 秒', '倒退 10 秒（← / J），倒退 60 秒（Shift+←）'],
+    'btn-fwd': ['快轉 10 秒', '快轉 10 秒（→ / L），快轉 60 秒（Shift+→）'], 'btn-live': ['直播中', '直播中'],
+    'btn-mute': ['靜音', '靜音（M）'], 'trk-btn': ['字幕與音軌', '字幕與音軌'], 'qual-btn': ['畫質選單', '畫質'],
+    'btn-pip': ['子母畫面', '子母畫面（I）'], 'btn-fs': ['全螢幕', '全螢幕（F）'],
   });
   // The seek buttons say what the seek toast says.
   const pg = await pageHarness(t);
@@ -1481,7 +1481,7 @@ test('the markup names every control before any script runs, and marks what is a
   // The menu speaks the page's language.
   const script = fs.readFileSync(`${__dirname}/static/player/page.js`, 'utf8');
   const qualitySource = fs.readFileSync(`${__dirname}/static/player/quality.mjs`, 'utf8');
-  assert.ok(qualitySource.includes("activeHeight ? `自動 (${activeHeight}p)` : '自動'"));
+  assert.ok(qualitySource.includes("activeHeight ? `自動（${activeHeight}p）` : '自動'"));
   assert.ok(qualitySource.includes('`畫質選單，已指定 ${pinned}p`'));
   assert.ok(!/['`]Auto\b/.test(script) && !/['`]Auto\b/.test(qualitySource));
 });
@@ -1712,7 +1712,7 @@ test('Quality preference: automatic by default, and the view says what is playin
   assert.deepEqual(h.player.selections, []);
   assert.deepEqual(h.quality.view(), {
     items: [
-      { label: '自動 (720p)', height: null, checked: true },
+      { label: '自動（720p）', height: null, checked: true },
       { label: '1080p', height: 1080, checked: false },
       { label: '720p', height: 720, checked: false },
       { label: '480p', height: 480, checked: false },
