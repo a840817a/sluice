@@ -163,7 +163,7 @@ before(async () => {
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
     trackSpec: [['TrackStats']], reasonText: [['Reason']], exportErrorText: [['Failure']],
     exportActive: [['Job']], exportPercent: [['Job']], exportLine: [['Job']], holeRanges: [['Hole']],
-    repOptionLabel: [['RepOption']], includedText: [['IncludedTrack']],
+    repOptionLabel: [['RepOption']], includedText: [['IncludedTrack', '[]RepOption']],
   });
   itemViewModule = checkedNamespace(await import('./static/admin/js/item-view.mjs'), {
     itemView: [[null, 'PublicConfig', 'ChannelStatus', '[]Job']], trackRowView: [['TrackStats']],
@@ -1088,7 +1088,7 @@ test('decrypt warnings show on the detail in every mode, and only while running'
   refs = view({ running: true, mode: 'live', decrypt_warnings: warnings });
   assert.equal(refs.decryptWarning.hidden, false);
   assert.deepEqual(entriesOf(refs.decryptWarning), [
-    ['解密警告（時段 —、AdaptationSet 1）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。（KID：2020）',
+    ['解密警告（時段 —、軌道群組 1）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。（KID：2020）',
       'no content key held for these KIDs'],
     ['解密警告：這些金鑰還沒有任何內容用到，請確認 KID 是否正確。（KID：3030）', 'no init segment of this channel uses these keys'],
   ], 'one entry per warning, the server words on its own line');
@@ -1117,7 +1117,7 @@ test('each decrypt warning kind says what it means, and an unknown kind says onl
   assert.deepEqual(entry({ kind: 'brand_new' }), ['解密警告：無法解密。', 'brand_new: m'], 'an unknown kind');
   assert.deepEqual(entry({ kind: 'constructor' }), ['解密警告：無法解密。', 'constructor: m'], 'a kind that is a property name of Object');
   assert.deepEqual(entry({ kind: 'malformed', adaptation_set: '2', period: '0', kids: ['aa', 'bb'] }),
-    ['解密警告（時段 0、AdaptationSet 2）：加密資料的格式有問題，無法解密。（KID：aa、bb）', 'm'], 'where and which KIDs');
+    ['解密警告（時段 0、軌道群組 2）：加密資料的格式有問題，無法解密。（KID：aa、bb）', 'm'], 'where and which KIDs');
   assert.deepEqual(entry({ kind: 'malformed', message: '' }), ['解密警告：加密資料的格式有問題，無法解密。'], 'no server words, no second line');
 });
 
@@ -1335,9 +1335,9 @@ test('a muxed video says it carries audio, and the drawer lists what the file wi
   }));
   await h.calls[0].promise;
   await new Promise(r => setImmediate(r));
-  assert.match(h.node('exportVideo').children[0].textContent, /影音合封（內嵌音訊 mp4a）/);
+  assert.match(h.node('exportVideo').children[0].textContent, /影音合封（內嵌音訊 AAC）/);
   const lines = h.node('exportIncluded').children.map(li => li.textContent);
-  assert.deepEqual(lines, ['影像：m<b> avc1', '音訊（內嵌於 m<b>） mp4a eng']);
+  assert.deepEqual(lines, ['影像：90p · H.264 · m<b>', '音訊（內嵌於 m<b>）：英文 · AAC']);
   assert.equal(h.node('exportIncludedBox').hidden, false);
 });
 
@@ -1355,7 +1355,9 @@ test('a track option says what the track is first and its id last, and leaves ou
   assert.equal(label({ rep_id: 'a-x', kind: 'audio', codec: 'opus' }), '未知語言 · Opus · 1000 B · 4 段 · a-x', 'an audio track without a language says so');
   assert.equal(label({ rep_id: 'a-u', kind: 'audio', codec: 'ac-3', language: 'und' }), '未知語言 · AC-3 · 1000 B · 4 段 · a-u');
   assert.equal(label({ rep_id: 'm1', kind: 'video', codec: 'avc1', height: 1080, language: 'zh', muxed: true, audio_codec: 'mp4a', encrypted: true }),
-    '1080p · 中文 · H.264 · 1000 B · 4 段 · 影音合封（內嵌音訊 mp4a） · 加密 · m1');
+    '1080p · 中文 · H.264 · 1000 B · 4 段 · 影音合封（內嵌音訊 AAC） · 加密 · m1');
+  assert.match(label({ rep_id: 'm3', kind: 'video', muxed: true, audio_codec: 'mp4a.40.2' }), /影音合封（內嵌音訊 AAC）/, 'the embedded audio is named like any codec');
+  assert.match(label({ rep_id: 'm4', kind: 'video', muxed: true, audio_codec: 'zzzz' }), /影音合封（內嵌音訊 zzzz）/, 'an unknown one stays as written');
   assert.equal(label({ rep_id: 'm2', kind: 'video', codec: 'avc1', height: 1080, language: 'und', muxed: true }),
     '1080p · H.264 · 1000 B · 4 段 · 影音合封（內嵌音訊） · m2', 'a muxed video names its language only when it has one');
   const same = [label({ rep_id: 'a1', kind: 'audio', language: 'zh' }), label({ rep_id: 'a2', kind: 'audio', language: 'zh' })];
@@ -1382,8 +1384,37 @@ test('the drawer names tracks and periods in plain words, with the empty cases a
 
 test('an audio option never names a quality, and a track of no known kind is a 軌道 in the included list', () => {
   assert.equal(fmt.repOptionLabel(rep('a', 'audio', { height: 720, language: 'en' })), '英文 · H.264 · 1000 B · 4 段 · a');
-  assert.equal(fmt.includedText({ rep_id: 'x', kind: 'unknown', codec: 'avc1' }), '軌道：x avc1');
-  assert.equal(fmt.includedText({ rep_id: 'x', kind: 'video', codec: 'avc1' }), '影像：x avc1');
+  assert.equal(fmt.includedText({ rep_id: 'x', kind: 'unknown', codec: 'avc1' }), '軌道：H.264 · x');
+  assert.equal(fmt.includedText({ rep_id: 'x', kind: 'video', codec: 'avc1' }), '影像：H.264 · x', 'no option to read a height from');
+});
+
+test('a track the file will hold is named the way its option is', () => {
+  const options = [rep('v1080', 'video', { height: 1080 }), rep('v720', 'video', { height: 720 }), rep('vh', 'video'),
+    rep('a-zh', 'audio', { height: 480, codec: 'mp4a', language: 'zh' })];
+  const line = t => fmt.includedText(t, options);
+  assert.equal(line({ rep_id: 'v1080', kind: 'video', codec: 'avc1' }), '影像：1080p · H.264 · v1080');
+  assert.equal(line({ rep_id: 'v720', kind: 'video', codec: 'hvc1', language: 'en' }), '影像：720p · HEVC · v720',
+    'the quality is its own option\'s, and a video names no language');
+  assert.equal(line({ rep_id: 'vh', kind: 'video', codec: 'zzzz' }), '影像：zzzz · vh', 'no height, no quality; an unknown codec stays as written');
+  assert.equal(line({ rep_id: 'a-zh', kind: 'audio', codec: 'mp4a.40.2', language: 'zh' }), '音訊：中文 · AAC · a-zh', 'an audio track never names a quality');
+  assert.equal(line({ rep_id: 'a-x', kind: 'audio', codec: 'ec-3' }), '音訊：未知語言 · E-AC-3 · a-x');
+  assert.equal(line({ rep_id: 'v1080', kind: 'audio', codec: 'mp4a', language: 'eng', embedded: true }), '音訊（內嵌於 v1080）：英文 · AAC',
+    'the audio inside a muxed video says which video, once');
+  assert.equal(line({ rep_id: 'v1080', kind: 'audio', embedded: true }), '音訊（內嵌於 v1080）：未知語言');
+});
+
+test('the drawer reads a video line\'s quality from the preflight\'s options', async () => {
+  const h = exportsDom();
+  h.ctx.openExport('ch');
+  h.calls[0].resolve(answer({
+    options: [rep('v1', 'video', { height: 1080 }), rep('a1', 'audio', { codec: 'mp4a', language: 'zh' })],
+    default: { video_rep: 'v1', audio_reps: ['a1'], allow_holes: false },
+    selection: { video_rep: 'v1', audio_reps: ['a1'], allow_holes: false },
+    included: [{ rep_id: 'v1', kind: 'video', codec: 'avc1' }, { rep_id: 'a1', kind: 'audio', codec: 'mp4a', language: 'zh' }],
+  }));
+  await h.calls[0].promise;
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(h.node('exportIncluded').children.map(li => li.textContent), ['影像：1080p · H.264 · v1', '音訊：中文 · AAC · a1']);
 });
 
 test('the codec, quality and language names follow a table', async () => {

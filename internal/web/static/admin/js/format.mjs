@@ -314,17 +314,26 @@ export function repOptionLabel(o) {
   const audio = o.kind === 'audio';
   const language = audio ? languageName(o.language) : o.muxed && !languageUnknown(o.language) ? languageName(o.language) : '';
   const parts = [audio ? '' : qualityName(o.height), language, codecName(o.codec), bytes(o.bytes), `${int(o.segments)} 段`];
-  if (o.muxed) parts.push(`影音合封（內嵌音訊${o.audio_codec ? ` ${o.audio_codec}` : ''}）`);
+  if (o.muxed) parts.push(`影音合封（內嵌音訊${o.audio_codec ? ` ${codecName(o.audio_codec)}` : ''}）`);
   if (o.encrypted) parts.push('加密');
   parts.push(o.rep_id);
   return parts.filter(Boolean).join(' · ');
 }
 
-/** One track the file will hold, as a line: where it comes from and what it is. */
-export function includedText(t) {
-  const kind = t.kind === 'audio' ? '音訊' : t.kind === 'video' ? '影像' : '軌道';
-  const head = t.embedded ? `${kind}（內嵌於 ${t.rep_id}）` : `${kind}：${t.rep_id}`;
-  return [head, t.codec, t.language].filter(Boolean).join(' ');
+/**
+ * One track the file will hold, as a line named the way its option is:
+ * "影像：1080p · H.264 · v1080", "音訊：中文 · AAC · a-zh", and for the audio
+ * inside a muxed video "音訊（內嵌於 v-mux）：英文 · AAC". The track itself
+ * carries no height, so a video's quality is read from its option in
+ * `options`.
+ */
+export function includedText(t, options) {
+  const audio = t.kind === 'audio';
+  const kind = audio ? '音訊' : t.kind === 'video' ? '影像' : '軌道';
+  const option = t.kind === 'video' && (options || []).find(o => o.rep_id === t.rep_id);
+  const parts = [option ? qualityName(option.height) : '', audio ? languageName(t.language) : '', codecName(t.codec)];
+  if (!t.embedded) parts.push(t.rep_id);
+  return `${kind}${t.embedded ? `（內嵌於 ${t.rep_id}）` : ''}：${parts.filter(Boolean).join(' · ')}`;
 }
 
 // ── API errors ──────────────────────────────────────────────────────────────
