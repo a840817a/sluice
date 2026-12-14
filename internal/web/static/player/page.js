@@ -5,6 +5,8 @@ import { positionFraction, bufferFraction, timeAt, labelAt, timeDisplay } from '
 import { createSurfaceTaps } from './taps.mjs';
 import { createShortcuts } from './keys.mjs';
 import { fitInViewport } from './menufit.mjs';
+import { FULLSCREEN_REFUSED, muteMessage, seekToMessage, seekMessage, playFace, canAct, keyActs,
+  NEEDS_PLAYER_BUTTONS } from './controls.mjs';
 const channelID   = location.pathname.split('/').filter(Boolean).pop();
 const prLicURL    = `/v1/channels/${channelID}/license/playready`;
 const wvLicURL    = `/v1/channels/${channelID}/license/widevine`;
@@ -31,6 +33,7 @@ const progTip    = document.getElementById('prog-tip');
 const btnPlay    = document.getElementById('btn-play');
 const icoPlay    = document.getElementById('ico-play');
 const icoPause   = document.getElementById('ico-pause');
+const icoReplay  = document.getElementById('ico-replay');
 const btnBack    = document.getElementById('btn-back');
 const btnFwd     = document.getElementById('btn-fwd');
 const timeDisp   = document.getElementById('time-disp');
@@ -143,6 +146,24 @@ async function playbackSource() {
 let playback = null;
 let playbackState = { live: false, ready: false, busy: false, loading: false, retrying: false };
 
+// Whether the controls that need the player can act: not before the first load
+// has finished, and not after a fatal error. The buttons are disabled for as
+// long as they cannot (a disabled button is dimmed, skipped by Tab and
+// announced as unavailable); the progress bar is a slider, so it takes
+// aria-disabled and leaves the tab order. Nothing here moves the focus.
+let fatalError = false;
+let acting = false;
+function refreshAvailability() {
+  acting = canAct({ ready: playbackState.ready, failed: fatalError });
+  for (const id of NEEDS_PLAYER_BUTTONS) document.getElementById(id).disabled = !acting;
+  progWrap.setAttribute('aria-disabled', String(!acting));
+  progWrap.tabIndex = acting ? 0 : -1;
+  if (!acting) {
+    closeAllMenus();
+    volWrap.classList.remove('popup');
+  }
+}
+
 // Playback owns media work; this is the one place that maps its events onto
 // controls. The Quality preference is playback's too: it arrives as a view.
 function renderPlaybackEvent(event) {
@@ -159,6 +180,8 @@ function renderPlaybackEvent(event) {
         btnLive.style.display = isLive ? '' : 'none';
         refreshMediaSessionActions();
       }
+      if (previous.live !== isLive) refreshPlayIcon();
+      if (previous.ready !== playbackState.ready) refreshAvailability();
       spinner.classList.toggle('show', playbackState.busy || playbackState.loading);
       // Written only when it changes: the line is a live region, and writing
       // the same words again would have them read out again.
@@ -181,6 +204,8 @@ function renderPlaybackEvent(event) {
       volWrap.classList.remove('popup');
       break;
     case 'progress':
+      // The position left the end (or reached it) without an event of its own.
+      if ((playFace(currentPlayState()).icon === 'replay') !== replayShown) refreshPlayIcon();
       refreshProgress();
       refreshProgressTooltip();
       break;
@@ -217,6 +242,8 @@ function renderPlaybackEvent(event) {
 }
 
 function hideError() {
+  fatalError = false;
+  refreshAvailability();
   errorBox.classList.remove('show');
   errorMsg.textContent = '';
   errorDetail.textContent = '';
@@ -247,6 +274,10 @@ async function init() {
     tracks: { storage: qualityStorage(), key: TRACKS_KEY },
   });
   video.addEventListener('volumechange', refreshVolumeUI);
+  // The end shows the replay button and keeps the controls up; a seek away
+  // from it takes the button back.
+  video.addEventListener('ended', () => { refreshPlayIcon(); showControls(true); });
+  for (const type of ['seeking', 'seeked']) video.addEventListener(type, refreshPlayIcon);
   document.addEventListener('visibilitychange', () => playback.visibilityChanged());
   video.addEventListener('enterpictureinpicture', handleEnterPip);
   video.addEventListener('leavepictureinpicture', handleLeavePip);
@@ -325,8 +356,11 @@ wrap.addEventListener('touchstart', () => showControls(false), { passive: true }
 
 // ── Play / Pause ──────────────────────────────────────────────────────────
 async function togglePlay() {
-  if (video.paused) {
+  // At the end the button is a replay, whatever `paused` says.
+  if (!acting) return;
+  if (video.paused || replayShown) {
     if (!playback) return;
+    if (replayShown) rewind();
     const result = await playback.play(true);
     if (result.ok) showCenterIcon('play');
   } else {
@@ -339,13 +373,31 @@ async function togglePlay() {
 // tooltip adds the shortcut.
 function nameControl(button, name, keys = '') {
   button.setAttribute('aria-label', name);
-  button.title = keys ? `${name} (${keys})` : name;
+  button.title = keys ? `${name}（${keys}）` : name;
 }
 
+// A finite stream at its end offers a replay: it starts from the beginning.
+function rewind() {
+  const tl = playback.timeline();
+  try {
+    playback.seek(tl ? tl.start : 0);
+  } catch (err) {
+    console.warn('[replay seek failed]', err);
+  }
+}
+
+function currentPlayState() {
+  return { paused: video.paused, ended: video.ended, live: isLive };
+}
+
+let replayShown = false;
 function refreshPlayIcon() {
-  icoPlay.style.display  = video.paused ? '' : 'none';
-  icoPause.style.display = video.paused ? 'none' : '';
-  nameControl(btnPlay, video.paused ? '播放' : '暫停', 'Space / K');
+  const face = playFace(currentPlayState());
+  replayShown = face.icon === 'replay';
+  icoPlay.style.display   = face.icon === 'play' ? '' : 'none';
+  icoPause.style.display  = face.icon === 'pause' ? '' : 'none';
+  icoReplay.style.display = replayShown ? '' : 'none';
+  nameControl(btnPlay, face.name, 'Space / K');
   if (!video.paused) setStartOverlayVisible(false);
 }
 
@@ -397,18 +449,23 @@ const LONG_SEEK_STEP = 60;
 
 // total is what the toast reports: a run of taps adds its skips up.
 function seek(delta, total = delta) {
-  if (!playback) return;
+  if (!playback || !acting) return;
   try {
     playback.seek(video.currentTime + delta);
-    showToast(total < 0 ? `倒退 ${-total} 秒` : `快轉 ${total} 秒`);
+    const { text, side } = seekMessage(total);
+    showToast(text, 800, side);
   } catch (err) {
     console.warn('[seek failed]', err);
     refreshProgress();
   }
 }
 
-function showToast(msg, duration = 800) {
+// side is the half of the video the message is about: -1 the left, +1 the
+// right, 0 (the default) the centre.
+function showToast(msg, duration = 800, side = 0) {
   seekToast.classList.remove('icon');
+  seekToast.classList.toggle('at-left', side < 0);
+  seekToast.classList.toggle('at-right', side > 0);
   seekToast.textContent = msg;
   seekToast.classList.add('show');
   clearTimeout(toastTimer);
@@ -424,6 +481,8 @@ function showCenterIcon(kind, duration = 520) {
   const icon = CENTER_ICONS[kind];
   if (!icon) return;
   seekToast.classList.add('icon');
+  seekToast.classList.remove('at-left');
+  seekToast.classList.remove('at-right');
   seekToast.innerHTML = icon;
   seekToast.classList.add('show');
   clearTimeout(toastTimer);
@@ -523,6 +582,7 @@ function seekFromPointer(clientX) {
 progWrap.addEventListener('keydown', e => {
   if ((e.key !== 'Home' && e.key !== 'End') || e.ctrlKey || e.metaKey || e.altKey) return;
   e.preventDefault();
+  if (!acting) return;
   if (seekToFraction(e.key === 'Home' ? 0 : 1)) showControls(false);
 });
 
@@ -572,11 +632,12 @@ function endProgressDrag(pointerId, clientX = null) {
 }
 
 progWrap.addEventListener('pointerenter', e => {
-  if (e.pointerType === 'touch') return;
+  if (e.pointerType === 'touch' || !acting) return;
   progressHovering = true;
   updateProgressTooltip(e.clientX);
 });
 progWrap.addEventListener('pointerdown', e => {
+  if (!acting) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   e.preventDefault();
   beginProgressDrag(e.pointerId, e.clientX);
@@ -915,13 +976,22 @@ function toggleFullscreen() {
   }
 }
 
+// A request the browser refuses, or one it has no API for, is said so: the
+// viewer pressed a button that seemed to do nothing.
 function enterFullscreen() {
-  if (wrap.requestFullscreen) {
-    wrap.requestFullscreen().catch(() => {});
-  } else if (wrap.webkitRequestFullscreen) {
-    wrap.webkitRequestFullscreen();
-  } else if (video.webkitEnterFullscreen) {
-    video.webkitEnterFullscreen();
+  const refused = () => showToast(FULLSCREEN_REFUSED);
+  try {
+    if (wrap.requestFullscreen) {
+      Promise.resolve(wrap.requestFullscreen()).catch(refused);
+    } else if (wrap.webkitRequestFullscreen) {
+      Promise.resolve(wrap.webkitRequestFullscreen()).catch(refused);
+    } else if (video.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
+    } else {
+      refused();
+    }
+  } catch (_) {
+    refused();
   }
 }
 
@@ -1086,13 +1156,17 @@ const SHORTCUT_ACTIONS = {
   forwardLong() { seek(+LONG_SEEK_STEP); showControls(false); },
   louder() { changeVolume(+0.05); showControls(false); },
   quieter() { changeVolume(-0.05); showControls(false); },
-  mute() { setMuted(!video.muted); showControls(false); },
+  mute() {
+    setMuted(!video.muted);
+    showToast(muteMessage(video.muted));
+    showControls(false);
+  },
   fullscreen() { toggleFullscreen(); },
   pip() { togglePip(); },
   subtitles() { if (playback) playback.toggleText(); showControls(false); },
   closeMenu() { closeAllMenus(); },
   seekTo(tenths) {
-    seekToFraction(tenths / 10);
+    if (seekToFraction(tenths / 10)) showToast(seekToMessage(tenths));
     showControls(false);
   },
 };
@@ -1114,7 +1188,7 @@ function handleShortcutKey(e) {
   if (!hit) return;
   // Escape stays the browser's too: it is also how a viewer leaves fullscreen.
   if (hit.action !== 'closeMenu') e.preventDefault();
-  if (hit.run) SHORTCUT_ACTIONS[hit.action](hit.value);
+  if (hit.run && keyActs(hit.action, acting)) SHORTCUT_ACTIONS[hit.action](hit.value);
 }
 
 document.addEventListener('keydown', handleShortcutKey);
@@ -1122,6 +1196,8 @@ document.addEventListener('keydown', handleShortcutKey);
 // ── Error ─────────────────────────────────────────────────────────────────
 // retry offers a button that reloads the page; an unsupported browser gets none.
 function showError(msg, { retry = true, detail = '' } = {}) {
+  fatalError = true;
+  refreshAvailability();
   errorMsg.textContent = msg;
   errorDetail.textContent = detail;
   btnRetry.hidden = !retry;
@@ -1133,6 +1209,7 @@ function showError(msg, { retry = true, detail = '' } = {}) {
 // or came after recovery gave up, so there is no player state worth keeping.
 btnRetry.addEventListener('click', () => location.reload());
 
+refreshAvailability();
 document.addEventListener('DOMContentLoaded', init);
 
 // ── Cleanup on page unload (mobile-Safari friendly) ──────────────────────

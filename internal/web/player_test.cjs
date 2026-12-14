@@ -6,6 +6,7 @@ const { domHarness, fakeEl, deferred } = require('./domharness.cjs');
 const playbackModule = import('./static/player/playback.mjs');
 const timelineModule = import('./static/player/timeline.mjs');
 const menufitModule = import('./static/player/menufit.mjs');
+const controlsModule = import('./static/player/controls.mjs');
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
 class Clock {
@@ -493,7 +494,7 @@ const PLAYER_BODY = PLAYER_HTML.slice(PLAYER_HTML.indexOf('<body>') + 6, PLAYER_
 // What the page's markup attributes set on an element, besides the attribute.
 const MARKUP_PROPS = {
   id: (e, v) => { e.id = v; }, class: (e, v) => v.split(/\s+/).forEach(c => e.classList.add(c)),
-  hidden: e => { e.hidden = true; }, title: (e, v) => { e.title = v; }, value: (e, v) => { e.value = v; },
+  hidden: e => { e.hidden = true; }, disabled: e => { e.disabled = true; }, title: (e, v) => { e.title = v; }, value: (e, v) => { e.value = v; },
   type: (e, v) => { e.type = v; }, tabindex: (e, v) => { e.tabIndex = Number(v); },
   style: (e, v) => v.split(';').filter(Boolean).forEach(d => { const [k, x] = d.split(':'); e.style[k.trim()] = x.trim(); }),
 };
@@ -536,7 +537,7 @@ function eventTarget() {
 
 async function pageHarness(t, {
   health = { title: 'Channel One', running: true, manifest_url: '/v1/channels/c1/manifest.m3u8', drm: { playready: false, widevine: false } },
-  healthFails = false, healthResponse = null, supported = true, pip = false, real = false, deferStart = false, refusePlay = false, liveSource = false,
+  healthFails = false, healthResponse = null, supported = true, ready = true, pip = false, real = false, deferStart = false, refusePlay = false, liveSource = false,
   storage = mapStorage(), textTracks = () => [], audioTracks = () => [],
 } = {}) {
   const { SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG } = await playbackModule, timeline = await timelineModule;
@@ -669,7 +670,7 @@ async function pageHarness(t, {
   const location = { pathname: '/player/c1', reloads: 0, reload() { this.reloads++; } };
   const page = domHarness('player/page.js', {
     document, window, location, navigator, shaka,
-    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule },
+    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule, './controls.mjs': await controlsModule },
     fetch: url => {
       fetched.push(url);
       if (fetched.length === 1 || laterHealth === undefined) return health$.promise;
@@ -692,6 +693,9 @@ async function pageHarness(t, {
       else health$.resolve({ ok: true, json: async () => health });
       fire(document, 'DOMContentLoaded');
       await pg.settle();
+      // The first load finished, as it has by the time a viewer presses anything;
+      // a test of the page before that passes ready: false.
+      if (ready && supported && !healthFails && !real) playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
     },
   };
   t.after(() => fire(window, 'pagehide'));
@@ -1350,7 +1354,8 @@ test('the controls stay readable on a bright frame and share one focus ring', ()
   assert.ok(!bar.includes('background'), 'one shade, not two');
   assert.match(rule('#time-disp'), /\n  color: #fff;/);
   const track = rule('#prog-track');
-  assert.ok(track.includes('background: rgba(255,255,255,.35);') && track.includes('box-shadow: 0 0 0 1px rgba(0,0,0,.35);'));
+  // Pinned by value; the contrast test below says what the values must reach.
+  assert.ok(track.includes('background: rgba(255,255,255,.4);') && track.includes('box-shadow: 0 0 0 1px rgba(0,0,0,.5);'));
   // One ring, white between two dark edges, and nothing that takes it away.
   const ring = rule('#wrap :focus-visible');
   for (const part of ['outline: 2px solid #fff;', 'outline-offset: 2px;', 'box-shadow: 0 0 0 5px rgba(0,0,0,.65);']) assert.ok(ring.includes(part), part);
@@ -1360,10 +1365,66 @@ test('the controls stay readable on a bright frame and share one focus ring', ()
   // Every control is inside #wrap, where the ring applies.
   const body = html.slice(html.indexOf('<body'));
   assert.ok(body.search(/<(button|input|a) |tabindex=/) > body.indexOf('<div id="wrap">'));
-  // The quality menu fits "自動 (1080p)" on one line, and a finger gets full rows.
+  // The quality menu fits "自動（1080p）" on one line, and a finger gets full rows.
   assert.ok(rule('#qual-menu').includes('min-width: 150px;'));
   assert.ok(rule('.qi').includes('white-space: nowrap;'));
   assert.match(css, /@media \(pointer: coarse\) \{\n  \.qi \{ min-height: 44px; \}\n\}/);
+});
+
+// WCAG contrast of two opaque sRGB colours, each [r, g, b] in 0..255.
+const luminance = c => c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+  .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+// A colour of the given alpha laid over an opaque backdrop.
+const over = (rgb, alpha, backdrop) => rgb.map((v, i) => v * alpha + backdrop[i] * (1 - alpha));
+const pageCSS = () => PLAYER_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+const cssRule = (css, selector) => {
+  const at = css.indexOf(`\n${selector} {`);
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf('}', at));
+};
+const rgbaOf = text => text.match(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/).slice(1).map(Number);
+
+test('the unplayed part of the progress bar shows on a white frame and on a black one', () => {
+  const track = cssRule(pageCSS(), '#prog-track');
+  const [r, g, b, alpha] = rgbaOf(track.match(/\n  background: ([^;]+);/)[1]);
+  const [er, eg, eb, edgeAlpha] = rgbaOf(track.match(/box-shadow: 0 0 0 1px ([^;]+);/)[1]);
+  const WHITE = [255, 255, 255], BLACK = [0, 0, 0];
+  // The track itself against black; its 1px edge, drawn on the picture, against white.
+  assert.ok(contrast(over([r, g, b], alpha, BLACK), BLACK) >= 3, 'track on black');
+  assert.ok(contrast(over([er, eg, eb], edgeAlpha, WHITE), WHITE) >= 3, 'edge on white');
+  // The fill, the thumb and the height are not part of this.
+  assert.ok(cssRule(pageCSS(), '#prog-fill').includes('background: #dc2626;'));
+  assert.ok(track.includes('height: 4px;'));
+});
+
+test('the page declares itself dark, and asks for no motion when the viewer does', () => {
+  const css = pageCSS();
+  assert.match(cssRule(css, 'html, body'), /\n  color-scheme: dark;/);
+  const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}\n/)[1];
+  // The spinner stays visible as a still mark; the LIVE dot stays lit.
+  assert.match(reduced, /#spinner svg \{ animation: none; \}/);
+  assert.match(reduced, /#btn-live \.ldot \{ animation: none; \}/);
+  assert.doesNotMatch(reduced, /display|opacity: 0|visibility/);
+  // The controls change without easing; every transition of the control row is covered.
+  const off = reduced.match(/([^{}\n]+) \{ transition: none; \}/)[1].split(',').map(x => x.trim());
+  for (const selector of ['#overlay', '.ibtn', '.qi', '#prog-track', '#prog-thumb', '#prog-tip']) assert.ok(off.includes(selector), selector);
+  // It comes after the rules it overrides.
+  assert.ok(css.indexOf('@media (prefers-reduced-motion: reduce)') > css.lastIndexOf('animation: spin'));
+  assert.ok(css.indexOf('@media (prefers-reduced-motion: reduce)') > css.lastIndexOf('transition: background .12s'));
+});
+
+test('every button of the control row is 44px at every width, and the volume popup clears the mute button', () => {
+  const css = pageCSS();
+  const ibtn = cssRule(css, '.ibtn');
+  assert.match(ibtn, /min-width: 44px; min-height: 44px;/);
+  // No media query shrinks or resizes it.
+  assert.doesNotMatch(css, /\.ibtn \{ min-width/);
+  // The rotated slider is lifted by half its 96px length, so its box ends above the button.
+  const popup = css.match(/@media \(max-width: 500px\) \{\n  #vol-slider \{([\s\S]*?)\n  \}/)[1];
+  assert.match(popup, /width: 96px;/);
+  assert.match(popup, /bottom: calc\(100% \+ 8px\);/);
+  assert.match(popup, /transform: translate\(-50%, -48px\) rotate\(-90deg\);/);
 });
 
 // What a screen reader says and the tooltip shows, as the page has them.
@@ -1374,19 +1435,19 @@ test('each control is named for what it does now, with its shortcut in the toolt
   const { video, document: doc } = pg;
   const [btnPlay, btnMute, btnFs, btnPip, btnLive] = ['btn-play', 'btn-mute', 'btn-fs', 'btn-pip', 'btn-live'].map(pg.el);
   video.paused = true;
-  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['播放', '播放 (Space / K)']);
+  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['播放', '播放（Space / K）']);
   video.paused = false;
-  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['暫停', '暫停 (Space / K)']);
-  pg.fire(video, 'volumechange'); assert.deepEqual(named(btnMute), ['靜音', '靜音 (M)']);
-  video.muted = true; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音 (M)']);
+  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['暫停', '暫停（Space / K）']);
+  pg.fire(video, 'volumechange'); assert.deepEqual(named(btnMute), ['靜音', '靜音（M）']);
+  video.muted = true; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音（M）']);
   // Volume zero shows the muted icon, so the name goes with it.
-  video.muted = false; video.volume = 0; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音 (M)']);
-  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['全螢幕', '全螢幕 (F)']);
+  video.muted = false; video.volume = 0; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音（M）']);
+  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['全螢幕', '全螢幕（F）']);
   doc.fullscreenElement = pg.el('wrap');
-  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['離開全螢幕', '離開全螢幕 (F)']);
-  pg.fire(video, 'leavepictureinpicture'); assert.deepEqual(named(btnPip), ['子母畫面', '子母畫面 (I)']);
+  pg.fire(doc, 'fullscreenchange'); assert.deepEqual(named(btnFs), ['離開全螢幕', '離開全螢幕（F）']);
+  pg.fire(video, 'leavepictureinpicture'); assert.deepEqual(named(btnPip), ['子母畫面', '子母畫面（I）']);
   doc.pictureInPictureElement = video;
-  pg.fire(video, 'enterpictureinpicture'); assert.deepEqual(named(btnPip), ['結束子母畫面', '結束子母畫面 (I)']);
+  pg.fire(video, 'enterpictureinpicture'); assert.deepEqual(named(btnPip), ['結束子母畫面', '結束子母畫面（I）']);
   // The live button has no shortcut: at the edge it is an indicator, behind it a way back.
   pg.shakaPlayer.range = { start: 0, end: 105 };
   pg.playback.emit({ type: 'state', state: { ...LOADING, live: true } });
@@ -1407,10 +1468,10 @@ test('the markup names every control before any script runs, and marks what is a
     names[id] = [label[1], title[1]];
   }
   assert.deepEqual(names, {
-    'btn-play': ['播放', '播放 (Space / K)'], 'btn-back': ['倒退 10 秒', '倒退 10 秒 (← / J)，倒退 60 秒 (Shift+←)'],
-    'btn-fwd': ['快轉 10 秒', '快轉 10 秒 (→ / L)，快轉 60 秒 (Shift+→)'], 'btn-live': ['直播中', '直播中'],
-    'btn-mute': ['靜音', '靜音 (M)'], 'trk-btn': ['字幕與音軌', '字幕與音軌'], 'qual-btn': ['畫質選單', '畫質'],
-    'btn-pip': ['子母畫面', '子母畫面 (I)'], 'btn-fs': ['全螢幕', '全螢幕 (F)'],
+    'btn-play': ['播放', '播放（Space / K）'], 'btn-back': ['倒退 10 秒', '倒退 10 秒（← / J），倒退 60 秒（Shift+←）'],
+    'btn-fwd': ['快轉 10 秒', '快轉 10 秒（→ / L），快轉 60 秒（Shift+→）'], 'btn-live': ['直播中', '直播中'],
+    'btn-mute': ['靜音', '靜音（M）'], 'trk-btn': ['字幕與音軌', '字幕與音軌'], 'qual-btn': ['畫質選單', '畫質'],
+    'btn-pip': ['子母畫面', '子母畫面（I）'], 'btn-fs': ['全螢幕', '全螢幕（F）'],
   });
   // The seek buttons say what the seek toast says.
   const pg = await pageHarness(t);
@@ -1424,7 +1485,7 @@ test('the markup names every control before any script runs, and marks what is a
   // The menu speaks the page's language.
   const script = fs.readFileSync(`${__dirname}/static/player/page.js`, 'utf8');
   const qualitySource = fs.readFileSync(`${__dirname}/static/player/quality.mjs`, 'utf8');
-  assert.ok(qualitySource.includes("activeHeight ? `自動 (${activeHeight}p)` : '自動'"));
+  assert.ok(qualitySource.includes("activeHeight ? `自動（${activeHeight}p）` : '自動'"));
   assert.ok(qualitySource.includes('`畫質選單，已指定 ${pinned}p`'));
   assert.ok(!/['`]Auto\b/.test(script) && !/['`]Auto\b/.test(qualitySource));
 });
@@ -1444,7 +1505,7 @@ test('Home and End on the progress bar go to the start and the end of what can b
   assert.deepEqual(take(), [0, 120]);
   // A live channel's bar spans its seek range; End is the live edge.
   pg.shakaPlayer.range = { start: 300, end: 420 };
-  pg.playback.emit({ type: 'state', state: { ...LOADING, live: true } });
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: true } });
   press('Home'); press('End');
   assert.deepEqual(take(), [300, 420]);
   // Other keys and modified ones are not the bar's.
@@ -1655,7 +1716,7 @@ test('Quality preference: automatic by default, and the view says what is playin
   assert.deepEqual(h.player.selections, []);
   assert.deepEqual(h.quality.view(), {
     items: [
-      { label: '自動 (720p)', height: null, checked: true },
+      { label: '自動（720p）', height: null, checked: true },
       { label: '1080p', height: 1080, checked: false },
       { label: '720p', height: 720, checked: false },
       { label: '480p', height: 480, checked: false },
@@ -3809,4 +3870,361 @@ test('the cues are lifted above the control bar while it shows, and come down wh
   const css = PLAYER_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
   assert.match(css, /#video::-webkit-media-text-track-container \{[^}]*transform: translateY\(calc\(-1 \* var\(--cue-lift\)\)\);/);
   assert.match(css, /#wrap\.cues-up \{ --cue-lift: \d+px; \}/);
+});
+
+
+// ── Messages for keys that had none, and where a message appears ────────────
+// What the message line shows right now: its text, whether it is up, and the
+// half of the video it is in (-1 left, +1 right, 0 the centre).
+const toastOf = pg => {
+  const toast = pg.el('seek-toast');
+  const side = toast.classList.contains('at-left') ? -1 : toast.classList.contains('at-right') ? 1 : 0;
+  return { text: toast.textContent, up: toast.classList.contains('show'), side };
+};
+
+test('the messages of the controls, as pure functions', async () => {
+  const c = await controlsModule;
+  assert.deepEqual([true, false].map(c.muteMessage), ['靜音', '取消靜音']);
+  assert.deepEqual([0, 3, 9].map(c.seekToMessage), ['跳到 0%', '跳到 30%', '跳到 90%']);
+  assert.deepEqual([-10, -60, -30].map(c.seekMessage), [
+    { text: '倒退 10 秒', side: -1 }, { text: '倒退 60 秒', side: -1 }, { text: '倒退 30 秒', side: -1 }]);
+  assert.deepEqual([10, 60, 20].map(c.seekMessage), [
+    { text: '快轉 10 秒', side: 1 }, { text: '快轉 60 秒', side: 1 }, { text: '快轉 20 秒', side: 1 }]);
+  assert.equal(c.FULLSCREEN_REFUSED, '無法進入全螢幕');
+});
+
+test('M says 靜音 when it mutes and 取消靜音 when it unmutes, in the centre; the button says nothing', async t => {
+  const pg = await keyboardPage(t);
+  pg.press('m');
+  assert.deepEqual(toastOf(pg), { text: '靜音', up: true, side: 0 });
+  pg.press('m');
+  assert.deepEqual(toastOf(pg), { text: '取消靜音', up: true, side: 0 });
+  // The mouse on the button: the button itself changes, no message.
+  pg.el('seek-toast').classList.remove('show');
+  pg.fire('btn-mute', 'click');
+  assert.equal(pg.video.muted, true);
+  assert.equal(toastOf(pg).up, false);
+  pg.fire('btn-mute', 'click');
+  assert.equal(toastOf(pg).up, false);
+});
+
+test('a digit key says where it jumped, and says nothing when the jump did not happen', async t => {
+  const pg = await keyboardPage(t);
+  pg.press('3');
+  assert.deepEqual(pg.playback.seeks(), [60]);
+  assert.deepEqual(toastOf(pg), { text: '跳到 30%', up: true, side: 0 });
+  pg.press('0');
+  assert.deepEqual(toastOf(pg), { text: '跳到 0%', up: true, side: 0 });
+  pg.press('9');
+  assert.equal(toastOf(pg).text, '跳到 90%');
+  // A live channel whose range cannot be read: no seek, no message.
+  const live = await keyboardPage(t, { live: true });
+  live.shakaPlayer.seekRange = () => { throw new Error('no range'); };
+  live.press('3');
+  assert.deepEqual([live.playback.seeks(), toastOf(live).up], [[], false]);
+});
+
+test('fullscreen that cannot be entered says so; entering and leaving say nothing', async t => {
+  const refusals = {
+    'a rejected request': pg => { pg.el('wrap').requestFullscreen = () => Promise.reject(new Error('denied')); },
+    'no fullscreen API at all': () => {},
+    'a webkit request that throws': pg => { pg.el('wrap').webkitRequestFullscreen = () => { throw new Error('denied'); }; },
+    'the iPhone video player that throws': pg => { pg.video.webkitEnterFullscreen = () => { throw new Error('not ready'); }; },
+  };
+  for (const [name, set] of Object.entries(refusals)) {
+    const pg = await keyboardPage(t);
+    delete pg.el('wrap').requestFullscreen;
+    set(pg);
+    pg.press('f');
+    await pg.settle();
+    assert.deepEqual(toastOf(pg), { text: '無法進入全螢幕', up: true, side: 0 }, name);
+    // The button asks the same way.
+    pg.el('seek-toast').classList.remove('show');
+    pg.fire('btn-fs', 'click');
+    await pg.settle();
+    assert.equal(toastOf(pg).text, '無法進入全螢幕', name);
+  }
+  // An accepted request, and a way out, show nothing.
+  const pg = await keyboardPage(t), asked = [];
+  pg.el('wrap').requestFullscreen = async () => { asked.push('enter'); };
+  pg.document.exitFullscreen = async () => { asked.push('leave'); };
+  pg.press('f'); await pg.settle();
+  pg.document.fullscreenElement = pg.el('wrap');
+  pg.press('f'); await pg.settle();
+  assert.deepEqual([asked, toastOf(pg).up], [['enter', 'leave'], false]);
+  // A leave that is refused stays as it was: no message.
+  pg.document.exitFullscreen = () => Promise.reject(new Error('no'));
+  pg.press('f'); await pg.settle();
+  assert.equal(toastOf(pg).up, false);
+});
+
+test('a seek message is on the side it refers to, centred in that half; the others stay in the centre', async t => {
+  const pg = await pageHarness(t), wrap = pg.el('wrap'), video = pg.video;
+  wrap.clientWidth = 1000; video.paused = false; video.currentTime = 100; video.duration = 600;
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  const dbl = async x => {
+    pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: x });
+    await pg.clock.advance(100);
+    pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: x });
+    const seen = toastOf(pg);
+    await pg.clock.advance(5000);
+    return seen;
+  };
+  assert.deepEqual(await dbl(200), { text: '倒退 10 秒', up: true, side: -1 });
+  assert.deepEqual(await dbl(800), { text: '快轉 10 秒', up: true, side: 1 });
+  // A run of taps keeps adding up, on its side.
+  pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: 900 });
+  await pg.clock.advance(100);
+  pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: 900 });
+  await pg.clock.advance(100);
+  pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: 900 });
+  assert.deepEqual(toastOf(pg), { text: '快轉 20 秒', up: true, side: 1 });
+  await pg.clock.advance(5000);
+  // The arrow keys the same.
+  const key = (k, mods) => { pg.fire(wrap, 'keydown', keydown(k, mods)); return toastOf(pg); };
+  assert.deepEqual(key('ArrowLeft'), { text: '倒退 10 秒', up: true, side: -1 });
+  assert.deepEqual(key('ArrowRight'), { text: '快轉 10 秒', up: true, side: 1 });
+  assert.deepEqual(key('ArrowLeft', { shiftKey: true }), { text: '倒退 60 秒', up: true, side: -1 });
+  // The buttons are keys too.
+  pg.fire('btn-back', 'click');
+  assert.deepEqual(toastOf(pg), { text: '倒退 10 秒', up: true, side: -1 });
+  // Everything else: the centre, and after a side message the side is gone.
+  assert.deepEqual(key('ArrowUp'), { text: '音量 100%', up: true, side: 0 });
+  assert.equal(key('m').side, 0);
+  assert.deepEqual(key('5'), { text: '跳到 50%', up: true, side: 0 });
+  key('ArrowRight');
+  pg.fire('btn-play', 'click'); await pg.settle();
+  assert.equal(toastOf(pg).side, 0, 'the play and pause icon is in the centre');
+});
+
+test('the message line is placed by its side class: 25% and 75% of the video, centred on that point', () => {
+  const css = pageCSS();
+  assert.match(css, /#seek-toast\.at-left \{ left: 25%; transform: translateX\(-50%\); \}/);
+  assert.match(css, /#seek-toast\.at-right \{ left: 75%; transform: translateX\(-50%\); \}/);
+  // It is an absolute child of the flex row that spans the video's width.
+  assert.match(cssRule(css, '#seek-toast'), /position: absolute;/);
+  assert.match(cssRule(css, '#center'), /position: relative;/);
+});
+
+
+// ── The ended state ─────────────────────────────────────────────────────────
+test('the play button is a replay button for a finite stream at its end, and never for a live one', async () => {
+  const { playFace } = await controlsModule;
+  const table = [
+    // paused, ended, live → name, icon
+    [true, false, false, '播放', 'play'], [false, false, false, '暫停', 'pause'],
+    [true, true, false, '重播', 'replay'], [false, true, false, '重播', 'replay'],
+    [true, true, true, '播放', 'play'], [false, true, true, '暫停', 'pause'],
+    [true, false, true, '播放', 'play'], [false, false, true, '暫停', 'pause'],
+  ];
+  for (const [paused, ended, live, name, icon] of table) {
+    assert.deepEqual(playFace({ paused, ended, live }), { name, icon }, JSON.stringify({ paused, ended, live }));
+  }
+});
+
+// A page whose video has just played to its end, as a browser reports it: the
+// position at the end, paused, `ended`, then the pause and ended events.
+async function endedPage(t, { live = false } = {}) {
+  const pg = await keyboardPage(t, { live });
+  const video = pg.video;
+  video.paused = false; video.currentTime = 50;
+  pg.playback.emit({ type: 'play' });
+  video.currentTime = video.duration; video.paused = true; video.ended = true;
+  pg.fire(video, 'timeupdate'); pg.playback.emit({ type: 'pause' }); pg.fire(video, 'ended');
+  pg.face = () => ({
+    name: pg.el('btn-play').getAttribute('aria-label'), title: pg.el('btn-play').title,
+    icons: ['play', 'pause', 'replay'].filter(k => pg.el(`ico-${k}`).style.display !== 'none'),
+  });
+  return pg;
+}
+
+test('at the end of a finite stream the play button says 重播 with a replay icon, and the controls stay shown', async t => {
+  const pg = await endedPage(t);
+  assert.deepEqual(pg.face(), { name: '重播', title: '重播（Space / K）', icons: ['replay'] });
+  assert.equal(pg.el('overlay').classList.contains('hidden'), false);
+  await pg.clock.advance(10000);
+  assert.equal(pg.el('overlay').classList.contains('hidden'), false, 'the controls stay');
+  // The ended event alone is enough: it shows the replay and the controls.
+  const alone = await keyboardPage(t);
+  alone.video.paused = false; alone.video.currentTime = 50;
+  alone.playback.emit({ type: 'play' });
+  alone.el('overlay').classList.add('hidden');
+  alone.video.currentTime = alone.video.duration; alone.video.ended = true;
+  alone.fire(alone.video, 'ended');
+  assert.equal(alone.el('btn-play').getAttribute('aria-label'), '重播');
+  assert.equal(alone.el('overlay').classList.contains('hidden'), false);
+  // Before the end the same page said 播放 / 暫停.
+  const before = await keyboardPage(t);
+  before.video.paused = true; before.playback.emit({ type: 'pause' });
+  assert.equal(before.el('btn-play').getAttribute('aria-label'), '播放');
+});
+
+test('click, Space and K on the replay button start again from the beginning', async t => {
+  for (const how of ['click', ' ', 'k']) {
+    const pg = await endedPage(t);
+    pg.playback.calls.length = 0;
+    if (how === 'click') pg.fire('btn-play', 'click');
+    else pg.press(how);
+    await pg.settle();
+    assert.deepEqual(pg.playback.seeks(), [0], `${how}: back to the start first`);
+    assert.deepEqual(pg.playback.plays(), [['play', true]], how);
+    const order = pg.playback.calls.map(c => c[0]);
+    assert.ok(order.indexOf('seek') < order.indexOf('play'), `${how}: seek, then play`);
+  }
+  // A browser that leaves `paused` false at the end still replays, not pauses.
+  const odd = await endedPage(t);
+  odd.video.paused = false; odd.fire(odd.video, 'ended');
+  odd.playback.calls.length = 0;
+  odd.fire('btn-play', 'click'); await odd.settle();
+  assert.deepEqual([odd.playback.seeks(), odd.video.pauses], [[0], 0]);
+  // A tap on the picture replays too.
+  const pg = await endedPage(t);
+  pg.el('wrap').clientWidth = 1000;
+  pg.fire(pg.video, 'click', { clientX: 500 });
+  await pg.clock.advance(1000);
+  assert.deepEqual(pg.playback.seeks(), [0]);
+});
+
+test('the replay state ends as soon as the position leaves the end, and never holds for a live stream', async t => {
+  const pg = await endedPage(t), video = pg.video;
+  // A seek back: the browser clears ended with the seek.
+  video.currentTime = 20; video.ended = false;
+  pg.fire(video, 'seeking');
+  assert.deepEqual(pg.face().icons, ['play']);
+  assert.equal(pg.face().name, '播放');
+  // Back at the end it is the replay again, noticed by the next progress event, too.
+  video.currentTime = video.duration; video.ended = true;
+  pg.playback.emit({ type: 'progress' });
+  assert.equal(pg.face().name, '重播');
+  // Replaying: playing clears it.
+  video.ended = false; video.paused = false; pg.playback.emit({ type: 'play' });
+  assert.deepEqual(pg.face(), { name: '暫停', title: '暫停（Space / K）', icons: ['pause'] });
+  // Live: a stream that reports ended is not a replay.
+  const live = await endedPage(t, { live: true });
+  assert.deepEqual(live.face(), { name: '播放', title: '播放（Space / K）', icons: ['play'] });
+  // A stream that turns out to be live loses it.
+  const turned = await endedPage(t);
+  turned.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: true } });
+  assert.equal(turned.face().name, '播放');
+});
+
+test('the iPhone fullscreen path leaves an ended video ended: no resume, replay offered', async t => {
+  const pg = await endedPage(t), video = pg.video;
+  pg.playback.calls.length = 0;
+  pg.fire(video, 'webkitbeginfullscreen');
+  pg.fire(video, 'pause');
+  pg.fire(video, 'webkitendfullscreen');
+  await pg.clock.advance(2000);
+  assert.deepEqual(pg.playback.plays(), []);
+  assert.equal(pg.face().name, '重播');
+  assert.match(PLAYER_HTML, /<svg id="ico-replay" viewBox="0 0 24 24" style="display:none">/);
+});
+
+
+// ── Controls that would do nothing are disabled ─────────────────────────────
+test('which controls and keys wait for the player, as pure data', async () => {
+  const c = await controlsModule;
+  assert.deepEqual([[false, false], [true, false], [false, true], [true, true], [undefined, undefined]].map(([ready, failed]) => c.canAct({ ready, failed })),
+    [false, true, false, false, false]);
+  assert.deepEqual(c.NEEDS_PLAYER_BUTTONS, ['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'trk-btn', 'qual-btn', 'btn-pip']);
+  const actions = ['toggle', 'back', 'forward', 'backLong', 'forwardLong', 'louder', 'quieter', 'mute', 'fullscreen', 'pip', 'subtitles', 'closeMenu', 'seekTo'];
+  assert.deepEqual(actions.filter(a => !c.keyActs(a, false)),
+    ['toggle', 'back', 'forward', 'backLong', 'forwardLong', 'pip', 'subtitles', 'seekTo']);
+  assert.deepEqual(actions.filter(a => !c.keyActs(a, true)), []);
+});
+
+// What the markup says before any script runs.
+const markupOf = id => PLAYER_HTML.match(new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*>`))[0];
+// A control's state: disabled for a button, aria-disabled for the slider, and
+// whether Tab would stop there.
+const stateOf = pg => Object.fromEntries([...['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'trk-btn', 'qual-btn', 'btn-pip', 'btn-mute', 'btn-fs'].map(id => [id, pg.el(id).disabled]),
+  ['prog-wrap', pg.el('prog-wrap').getAttribute('aria-disabled') === 'true' && pg.el('prog-wrap').tabIndex < 0]]);
+const ALL_WAIT = { 'btn-play': true, 'btn-back': true, 'btn-fwd': true, 'btn-live': true, 'trk-btn': true, 'qual-btn': true, 'btn-pip': true, 'btn-mute': false, 'btn-fs': false, 'prog-wrap': true };
+const ALL_ABLE = Object.fromEntries(Object.keys(ALL_WAIT).map(k => [k, false]));
+
+test('every control that needs the player is disabled in the markup, before any script runs', () => {
+  for (const id of ['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'trk-btn', 'qual-btn', 'btn-pip']) {
+    assert.match(markupOf(id), /\sdisabled[\s>]/, id);
+  }
+  for (const id of ['btn-mute', 'btn-fs']) assert.doesNotMatch(markupOf(id), /disabled/, id);
+  assert.match(markupOf('prog-wrap'), /aria-disabled="true"/);
+  assert.match(markupOf('prog-wrap'), /tabindex="-1"/);
+  // Dimmed, and no hover or pointer for what does nothing.
+  const css = pageCSS();
+  assert.match(css, /\.ibtn:disabled \{ opacity: \.4; cursor: default; \}/);
+  assert.match(css, /\.ibtn:disabled:hover \{ background: none; \}/);
+  assert.match(css, /#prog-wrap\[aria-disabled="true"\] \{ opacity: \.4; cursor: default; \}/);
+});
+
+test('from load until the player can act, and after a fatal error, the controls that would do nothing are disabled', async t => {
+  const pg = await pageHarness(t, { ready: false, pip: true });
+  assert.deepEqual(stateOf(pg), ALL_WAIT, 'before the load');
+  // Loading is under way: still waiting.
+  pg.playback.emit({ type: 'state', state: { ...LOADING, loading: true } });
+  assert.deepEqual(stateOf(pg), ALL_WAIT);
+  // The load finished: they can act, and the focus did not move.
+  pg.el('btn-fs').focus();
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  assert.deepEqual(stateOf(pg), ALL_ABLE);
+  assert.equal(pg.el('prog-wrap').tabIndex, 0);
+  assert.equal(pg.el('prog-wrap').getAttribute('aria-disabled'), 'false');
+  assert.equal(pg.document.activeElement, pg.el('btn-fs'), 'no focus jump');
+  // A fatal error: disabled again, with the mute button and fullscreen alive.
+  pg.playback.emit({ type: 'error', message: 'x', detail: '', retry: true });
+  assert.deepEqual(stateOf(pg), ALL_WAIT, 'after a fatal error');
+  // A new attempt that loads clears it.
+  pg.playback.emit({ type: 'loaded', initial: false });
+  assert.deepEqual(stateOf(pg), ALL_ABLE);
+  pg.playback.emit({ type: 'recovering' });
+  assert.deepEqual(stateOf(pg), ALL_ABLE, 'a recovery is not a fatal error');
+});
+
+test('an unsupported browser leaves the controls disabled', async t => {
+  const pg = await pageHarness(t, { supported: false });
+  assert.deepEqual(stateOf(pg), ALL_WAIT);
+});
+
+test('the progress bar does nothing while it is disabled: pointer, Home and End', async t => {
+  const pg = await pageHarness(t, { ready: false }), bar = pg.el('prog-wrap');
+  bar.rect = { left: 0, width: 1000 };
+  pg.fire(bar, 'pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 500 });
+  pg.fire(bar, 'pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 500 });
+  pg.fire(bar, 'keydown', keydown('Home')); pg.fire(bar, 'keydown', keydown('End'));
+  pg.fire(bar, 'pointerenter', { pointerType: 'mouse', clientX: 500 });
+  assert.deepEqual(pg.playback.seeks(), []);
+  assert.equal(pg.el('prog-tip').classList.contains('show'), false);
+  assert.equal(pg.el('prog-wrap').classList.contains('dragging'), false);
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  pg.fire(bar, 'pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 500 });
+  assert.deepEqual(pg.playback.seeks(), [50]);
+});
+
+test('keys follow the same rule: a key that does nothing shows nothing', async t => {
+  const pg = await keyboardPage(t, {});
+  pg.playback.emit({ type: 'state', state: { ...LOADING } });   // the player cannot act
+  pg.el('seek-toast').classList.remove('show');
+  const acted = [];
+  for (const key of ['k', ' ', 'ArrowLeft', 'ArrowRight', 'j', 'l', 'c', '3', 'i']) {
+    const r = pg.press(key);
+    acted.push([key, r.did.filter(d => d !== 'controls shown'), toastOf(pg).up]);
+  }
+  assert.deepEqual(acted.filter(([, did, up]) => did.length || up), []);
+  assert.deepEqual(pg.playback.calls.filter(c => c[0] !== 'start'), []);
+  // Mute, volume and fullscreen work, and say so.
+  assert.deepEqual(pg.press('m').did.filter(d => d !== 'controls shown'), ['mute true']);
+  assert.equal(toastOf(pg).text, '靜音');
+  assert.equal(pg.press('ArrowUp').did.some(d => d.startsWith('volume')), true);
+  assert.equal(pg.press('f').did.includes('fullscreen'), true);
+  // The surface taps and the Media Session do nothing either.
+  pg.el('wrap').clientWidth = 1000;
+  pg.fire('wrap', 'pointerdown', { pointerType: 'mouse' }); pg.fire(pg.video, 'click', { clientX: 500 });
+  await pg.clock.advance(1000);   // a single tap would play or pause
+  pg.fire('wrap', 'pointerdown', { pointerType: 'mouse' }); pg.fire(pg.video, 'click', { clientX: 900 });
+  await pg.clock.advance(100);
+  pg.fire('wrap', 'pointerdown', { pointerType: 'mouse' }); pg.fire(pg.video, 'click', { clientX: 900 });
+  await pg.clock.advance(1000);
+  assert.deepEqual(pg.playback.calls.filter(c => c[0] === 'seek' || c[0] === 'play'), []);
+  // Able again: the same keys act.
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  assert.deepEqual(pg.press('ArrowRight').did.filter(d => d !== 'controls shown'), ['seek 10']);
 });

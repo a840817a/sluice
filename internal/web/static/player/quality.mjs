@@ -148,7 +148,7 @@ export function createQuality({ player, storage, key }) {
       const activeHeight = active && active.height ? active.height : null;
       const isPinned = pinned !== null;
       const items = [{
-        label: activeHeight ? `自動 (${activeHeight}p)` : '自動',
+        label: activeHeight ? `自動（${activeHeight}p）` : '自動',
         height: null,
         checked: !isPinned,
       }];
