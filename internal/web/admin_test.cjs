@@ -3324,6 +3324,20 @@ test('mounting the fields gives each field and the label that names it the form\
   assert.deepEqual(els['label[data-for]'].map(l => l.dataset.for).sort(), ['content-keys', 'source-url', 'title']);
 });
 
+test('the add and edit forms ask for the source URL first and the title second, the other fields in their order, and the first field is what an opened drawer focuses', () => {
+  const fields = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const names = [];
+  for (const m of fields.matchAll(/<(?:input|textarea|select)\b[^>]*\bname="(\w+)"/g)) if (!names.includes(m[1])) names.push(m[1]);
+  assert.deepEqual(names, ['source_url', 'title', 'source_type', 'key_mode', 'content_keys', 'enable_playready', 'playready_license_url',
+    'enable_widevine', 'widevine_license_url', 'forward_client_ip', 'history', 'history_max_age', 'history_max_bytes']);
+  // overlay.js focuses the first input that is not a checkbox, in document order.
+  const first = [...fields.matchAll(/<input\b[^>]*>/g)].map(m => m[0]).find(tag => !/type="checkbox"/.test(tag));
+  assert.match(first, /name="source_url"/);
+  assert.match(fs.readFileSync(`${__dirname}/static/admin/js/overlay.js`, 'utf8'), /querySelector\('input:not\(\[type="checkbox"\]\)'\)/);
+  // The labels read as they did: the title says it is optional.
+  assert.match(fields, /<label data-for="title">標題（選填）<\/label>/);
+});
+
 test('every text field, select and progress bar of the page has a name, and a visible label points at its field', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
