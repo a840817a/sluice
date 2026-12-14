@@ -258,8 +258,20 @@ func TestDASHSignalsOnlyEnabledDRM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse fixture: %v", err)
 	}
+	// Every Representation is stored: a VOD names no other.
+	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	var segs []indextest.Seg
+	for _, period := range p.Periods {
+		for _, as := range period.AdaptationSets {
+			for _, rep := range as.Representations {
+				ref := index.RepRef{PeriodID: period.ID, ASID: as.ID, RepID: rep.ID, MediaType: string(as.MediaType)}
+				segs = append(segs, indextest.Segs(ref, index.SegmentState{SegNo: 1, StartPTS: 0, EndPTS: 2000, Timescale: 1000})...)
+			}
+		}
+	}
+	indextest.Publish(t, ci, segs...)
 	ch := Channel{
-		ID: "c1", Index: index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), ParsedMPD: p,
+		ID: "c1", Index: ci, ParsedMPD: p,
 		Tracks: TracksFromMPD(p), PlayReady: true, VOD: true,
 	}
 

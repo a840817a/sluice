@@ -67,7 +67,7 @@ func TestSignalledDRMIsWhatTheManifestSignals(t *testing.T) {
 		return goldenOrigin("dynamic", protect(goldenPeriod("p0", ` start="PT0S"`), cps, onRep))
 	}
 	// cps on goldenPeriod's v1 alone, a Representation nothing is published
-	// for: the manifest lists it from its template unless the period is cut.
+	// for: a live manifest names it unless the period is cut, a VOD never.
 	onV1 := func(cps string) string {
 		v1 := `<Representation id="v1" bandwidth="400000" codecs="avc1.64001f" width="320" height="180">`
 		return goldenOrigin("dynamic", strings.Replace(goldenPeriod("p0", ` start="PT0S"`), v1, v1+cps, 1))
@@ -108,7 +108,7 @@ func TestSignalledDRMIsWhatTheManifestSignals(t *testing.T) {
 		// A Representation the manifest leaves out signals nothing, though a
 		// clear sibling in its AdaptationSet is listed.
 		{"protected unpublished v1 in a cut period", onV1(cpWidevine), tracks(holed, nil), &drmPair{}, &drmPair{}},
-		{"protected unpublished v1 in an uncut period", onV1(cpWidevine), tracks(whole, nil), &drmPair{false, true}, &drmPair{false, true}},
+		{"protected unpublished v1 in an uncut period", onV1(cpWidevine), tracks(whole, nil), &drmPair{false, true}, &drmPair{}},
 	}
 	for _, c := range cases {
 		p, err := imdp.Parse([]byte(c.origin))

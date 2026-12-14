@@ -461,11 +461,15 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 		serve(t, origin, snap, holeConfig(ModeVOD)).lists(t, "p0/v1", 1, 2)
 		serve(t, origin, snap, holeConfig(ModeLive)).lists(t, "p0/v1")
 	})
-	t.Run("without a hole it still announces the origin's template", func(t *testing.T) {
+	t.Run("without a hole a VOD leaves out what was never published too", func(t *testing.T) {
 		snap := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 9))...)...)
 		got := serve(t, origin, snap, holeConfig(ModeVOD))
-		if rep, ok := got.reps["p0/v1"]; !ok || rep.timeline {
-			t.Errorf("v1 = %+v, listed %v; want the origin's template:\n%s", rep, ok, got.raw)
+		if rep, ok := got.reps["p0/v1"]; ok || strings.Contains(got.raw, `id="v1"`) {
+			t.Errorf("v1 = %+v, want it left out:\n%s", rep, got.raw)
+		}
+		live := serve(t, origin, snap, holeConfig(ModeLive))
+		if rep, ok := live.reps["p0/v1"]; !ok || !rep.empty {
+			t.Errorf("live v1 = %+v, listed %v; want it named with an empty SegmentTimeline:\n%s", rep, ok, live.raw)
 		}
 	})
 }

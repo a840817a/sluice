@@ -355,10 +355,19 @@ func servesChannelConfigurations(sets []outlineSet) bool {
 // segments the gateway never stored under the numbers it did. The other
 // addressing schemes name no segment the gateway could serve, so such a
 // Representation waits for one to be stored.
+//
+// A static manifest names no Representation that has nothing stored. A
+// player does not fetch it again, so the Representation would never get a
+// segment there, and a player that picks it has nothing to play (local.go
+// and export leave it out for the same reason).
 func repServed(orig *imdp.ParsedMPD, origRep *imdp.ParsedRepresentation, origAS *imdp.ParsedAdaptationSet,
 	origPeriod *imdp.ParsedPeriod, run servedRun) bool {
-	if published := run.lists[repKey{origPeriod.ID, origAS.ID, origRep.ID}].segs; len(published) > 0 && published[0].Timescale > 0 {
+	published := run.lists[repKey{origPeriod.ID, origAS.ID, origRep.ID}].segs
+	if len(published) > 0 && published[0].Timescale > 0 {
 		return true
+	}
+	if len(published) == 0 && !run.dynamic {
+		return false
 	}
 	return !run.cut[origPeriod.ID] && orig.Addressing("", origPeriod, origAS, origRep).Scheme() == imdp.SchemeTemplate
 }
@@ -448,7 +457,8 @@ func buildRepresentation(
 	}
 
 	// Nothing to list: repServed admitted it only for an origin
-	// SegmentTemplate to name it from.
+	// SegmentTemplate to name it from, and with nothing published only in a
+	// dynamic manifest.
 	timing := orig.Addressing("", origPeriod, origAS, origRep).Timing()
 	mediaPath, initPath := templatePaths(cfg, origPeriod.ID, origAS.ID, origRep.ID)
 	st := &gompeg.SegmentTemplate{
@@ -458,7 +468,7 @@ func buildRepresentation(
 	if timing.Timescale > 0 {
 		st.Timescale = &timing.Timescale
 	}
-	if len(published) == 0 && cfg.Mode.dynamic() {
+	if len(published) == 0 {
 		// A player fetches this manifest again, and by then the
 		// Representation may be stored and listed with a SegmentTimeline. So
 		// it is one from the start, with no entry yet: the origin's template
@@ -471,6 +481,7 @@ func buildRepresentation(
 		st.StartNumber = &timing.StartNumber
 		return rep, st, nil
 	}
+	// Stored without timing: the origin's template numbers the segments.
 	if timing.Duration > 0 {
 		st.Duration = &timing.Duration
 		st.StartNumber = &timing.StartNumber

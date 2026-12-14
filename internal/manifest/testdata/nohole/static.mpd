@@ -10,9 +10,6 @@
           </SegmentTimeline>
         </SegmentTemplate>
       </Representation>
-      <Representation id="v1" width="320" height="180" bandwidth="400000" codecs="avc1.64001f">
-        <SegmentTemplate duration="180000" timescale="90000" media="v1/channels/ch1/segments/p0/v1/$Number%09d$.m4s" initialization="v1/channels/ch1/init/p0/v1.mp4" startNumber="1" presentationTimeOffset="9000"/>
-      </Representation>
     </AdaptationSet>
     <AdaptationSet mimeType="audio/mp4" contentType="audio">
       <Representation id="a0" bandwidth="128000" codecs="mp4a.40.2">

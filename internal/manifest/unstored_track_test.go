@@ -39,8 +39,12 @@ func unstoredOrigin(template func(timescale, dur int) string) string {
 // refuses the whole manifest (error 4002). From an origin that gives a
 // duration it loads, but the Representation turns into a SegmentTimeline once
 // it is stored, and the same Shaka then fails every refresh, for all tracks.
-// A static manifest is not fetched again and still names it from the
-// origin's template.
+//
+// A static manifest is not fetched again, so a Representation with nothing
+// stored never gets a segment there. It is left out, and its AdaptationSet
+// with it when that leaves none: named from the origin's template it made
+// the same Shaka refuse a whole VOD, or ask for an init segment the gateway
+// does not have.
 func TestServedTrackWithNothingStored(t *testing.T) {
 	type template struct {
 		Duration    *uint64 `xml:"duration,attr"`
@@ -89,72 +93,79 @@ func TestServedTrackWithNothingStored(t *testing.T) {
 		name   string
 		origin string
 		mode   Mode
-		// What the template of a Representation with nothing stored says:
-		// an empty SegmentTimeline, or the origin's duration (0 for none).
-		empty    bool
-		duration uint64
+		// Whether the manifest names a Representation with nothing stored
+		// (with an empty SegmentTimeline) or leaves it out.
+		named bool
 	}{
-		{"live, the origin gives a duration", byDuration, ModeLive, true, 0},
-		{"live, the origin gives a SegmentTimeline", byTimeline, ModeLive, true, 0},
-		{"a static source still downloading, by duration", byDuration, ModeStaticIngesting, true, 0},
-		{"a static source still downloading, by SegmentTimeline", byTimeline, ModeStaticIngesting, true, 0},
-		{"VOD, the origin gives a duration", byDuration, ModeVOD, false, 1},
-		{"VOD, the origin gives a SegmentTimeline", byTimeline, ModeVOD, false, 0},
-		{"static, the origin gives a duration", byDuration, ModeStatic, false, 1},
-		{"static, the origin gives a SegmentTimeline", byTimeline, ModeStatic, false, 0},
+		{"live, the origin gives a duration", byDuration, ModeLive, true},
+		{"live, the origin gives a SegmentTimeline", byTimeline, ModeLive, true},
+		{"a static source still downloading, by duration", byDuration, ModeStaticIngesting, true},
+		{"a static source still downloading, by SegmentTimeline", byTimeline, ModeStaticIngesting, true},
+		{"VOD, the origin gives a duration", byDuration, ModeVOD, false},
+		{"VOD, the origin gives a SegmentTimeline", byTimeline, ModeVOD, false},
+		{"static, the origin gives a duration", byDuration, ModeStatic, false},
+		{"static, the origin gives a SegmentTimeline", byTimeline, ModeStatic, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// The audio is stored; the video and the subtitles are not.
-			snap := publish(t, index.PublishAVBarrier, at(8, audio("p0", "a0", nos(5, 7)))...)
-			got := serve(t, tc.origin, snap, holeConfig(tc.mode))
-			got.lists(t, "p0/a0", 5, 6, 7)
+		// One of the audio and the video is stored; the other and the
+		// subtitles are not.
+		for _, stored := range []track{audio("p0", "a0", nos(5, 7)), video("p0", "v0", nos(5, 7))} {
+			unstored := map[string]uint64{"v0": 90000, "a0": 48000, "t0": 1000}
+			delete(unstored, stored.repID)
+			t.Run(tc.name+", "+stored.repID+" stored", func(t *testing.T) {
+				snap := publish(t, index.PublishAVBarrier, at(8, stored)...)
+				got := serve(t, tc.origin, snap, holeConfig(tc.mode))
+				got.lists(t, "p0/"+stored.repID, 5, 6, 7)
 
-			named := templates(t, got.raw)
-			for id, timescale := range map[string]uint64{"v0": 90000, "t0": 1000} {
-				tmpl := named[id]
-				if tmpl == nil {
-					t.Fatalf("the manifest does not name %s with a SegmentTemplate:\n%s", id, got.raw)
-				}
-				if !strings.Contains(tmpl.Media, "/segments/p0/"+id+"/") || !strings.Contains(tmpl.Init, "/init/p0/"+id) ||
-					tmpl.Timescale == nil || *tmpl.Timescale != timescale {
-					t.Errorf("%s: template %+v, want the gateway's paths and timescale %d:\n%s", id, tmpl, timescale, got.raw)
-				}
-				if !tc.empty {
-					// The origin's template: its duration and start number
-					// when it has a duration, its offset either way.
-					wantDuration := tc.duration * timescale * 2
-					if tmpl.Timeline != nil || deref(tmpl.Duration) != wantDuration ||
-						(wantDuration > 0) != (tmpl.StartNumber != nil) || deref(tmpl.PTO) != 8*timescale {
-						t.Errorf("%s: template has timeline %v, duration %d, startNumber %v, offset %d; want none, %d, the origin's, %d:\n%s",
-							id, tmpl.Timeline != nil, deref(tmpl.Duration), tmpl.StartNumber != nil, deref(tmpl.PTO), wantDuration, 8*timescale, got.raw)
+				named := templates(t, got.raw)
+				if !tc.named {
+					for id := range unstored {
+						if _, ok := named[id]; ok {
+							t.Errorf("the manifest names %s, which has nothing stored:\n%s", id, got.raw)
+						}
 					}
-					continue
+					if n := strings.Count(got.raw, "<AdaptationSet"); n != 1 {
+						t.Errorf("%d AdaptationSets, want only the one with a stored Representation:\n%s", n, got.raw)
+					}
+					return
 				}
-				if tmpl.Timeline == nil || len(tmpl.Timeline.S) != 0 {
-					t.Errorf("%s: want a SegmentTimeline with no entry:\n%s", id, got.raw)
+				for id, timescale := range unstored {
+					tmpl := named[id]
+					if tmpl == nil {
+						t.Fatalf("the manifest does not name %s with a SegmentTemplate:\n%s", id, got.raw)
+					}
+					if !strings.Contains(tmpl.Media, "/segments/p0/"+id+"/") || !strings.Contains(tmpl.Init, "/init/p0/"+id) ||
+						tmpl.Timescale == nil || *tmpl.Timescale != timescale {
+						t.Errorf("%s: template %+v, want the gateway's paths and timescale %d:\n%s", id, tmpl, timescale, got.raw)
+					}
+					if tmpl.Timeline == nil || len(tmpl.Timeline.S) != 0 {
+						t.Errorf("%s: want a SegmentTimeline with no entry:\n%s", id, got.raw)
+					}
+					if tmpl.Duration != nil || tmpl.PTO != nil {
+						t.Errorf("%s: template has duration %d and offset %d, want neither:\n%s", id, deref(tmpl.Duration), deref(tmpl.PTO), got.raw)
+					}
+					if tmpl.StartNumber == nil || *tmpl.StartNumber != 5 {
+						t.Errorf("%s: startNumber %v, want the origin's 5:\n%s", id, tmpl.StartNumber, got.raw)
+					}
 				}
-				if tmpl.Duration != nil || tmpl.PTO != nil {
-					t.Errorf("%s: template has duration %d and offset %d, want neither:\n%s", id, deref(tmpl.Duration), deref(tmpl.PTO), got.raw)
-				}
-				if tmpl.StartNumber == nil || *tmpl.StartNumber != 5 {
-					t.Errorf("%s: startNumber %v, want the origin's 5:\n%s", id, tmpl.StartNumber, got.raw)
-				}
-			}
-		})
+			})
+		}
 	}
 
 	// Segments stored without their timing cannot be put in a
-	// SegmentTimeline. Their Representation keeps the origin's template in
-	// every mode: a player can number them by its duration.
-	t.Run("live, stored without timing", func(t *testing.T) {
-		untimed := video("p0", "v0", nos(5, 7))
-		untimed.untimed = true
-		snap := publish(t, index.PublishImmediately, at(8, untimed, audio("p0", "a0", nos(5, 7)))...)
-		got := serve(t, byDuration, snap, holeConfig(ModeLive))
-		if tmpl := templates(t, got.raw)["v0"]; tmpl == nil || tmpl.Timeline != nil || deref(tmpl.Duration) != 180000 {
-			t.Errorf("v0: template %+v, want the origin's duration and no SegmentTimeline:\n%s", tmpl, got.raw)
-		}
-	})
+	// SegmentTimeline. Their Representation is stored, so every mode names
+	// it, from the origin's template: a player can number them by its
+	// duration.
+	for _, mode := range []Mode{ModeLive, ModeVOD} {
+		t.Run("stored without timing, "+map[Mode]string{ModeLive: "live", ModeVOD: "VOD"}[mode], func(t *testing.T) {
+			untimed := video("p0", "v0", nos(5, 7))
+			untimed.untimed = true
+			snap := publish(t, index.PublishImmediately, at(8, untimed, audio("p0", "a0", nos(5, 7)))...)
+			got := serve(t, byDuration, snap, holeConfig(mode))
+			if tmpl := templates(t, got.raw)["v0"]; tmpl == nil || tmpl.Timeline != nil || deref(tmpl.Duration) != 180000 {
+				t.Errorf("v0: template %+v, want the origin's duration and no SegmentTimeline:\n%s", tmpl, got.raw)
+			}
+		})
+	}
 }
 
 func deref(p *uint64) uint64 {

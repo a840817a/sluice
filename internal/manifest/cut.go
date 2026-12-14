@@ -80,6 +80,10 @@ type servedRun struct {
 	// period that the cut empties is left out, and is not named with nothing
 	// listed either.
 	cut map[string]bool
+	// dynamic is whether the manifest is written as type="dynamic"
+	// (Mode.dynamic). Only such a manifest names a Representation that has
+	// nothing stored.
+	dynamic bool
 }
 
 // serveRun decides which segments of snap the manifest of orig lists.
@@ -90,6 +94,7 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 		lists:   make(map[repKey]servedList),
 		dropped: make(map[string]bool),
 		cut:     make(map[string]bool),
+		dynamic: cfg.Mode.dynamic(),
 	}
 
 	// What each Representation holds, before any cut: what the live window

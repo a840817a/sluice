@@ -24,8 +24,7 @@ func TestGenerateEmptyBaseIsRootRelative(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
-	out, err := Generate(p, ci.Snapshot(), GeneratorConfig{Mode: OutputMode(p.Type, false, false), ChannelID: "ch1"})
+	out, err := Generate(p, publishRepresentations(t, p), GeneratorConfig{Mode: OutputMode(p.Type, false, false), ChannelID: "ch1"})
 	if err != nil {
 		t.Fatal(err)
 	}
