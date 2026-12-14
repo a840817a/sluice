@@ -1350,7 +1350,8 @@ test('the controls stay readable on a bright frame and share one focus ring', ()
   assert.ok(!bar.includes('background'), 'one shade, not two');
   assert.match(rule('#time-disp'), /\n  color: #fff;/);
   const track = rule('#prog-track');
-  assert.ok(track.includes('background: rgba(255,255,255,.35);') && track.includes('box-shadow: 0 0 0 1px rgba(0,0,0,.35);'));
+  // Pinned by value; the contrast test below says what the values must reach.
+  assert.ok(track.includes('background: rgba(255,255,255,.4);') && track.includes('box-shadow: 0 0 0 1px rgba(0,0,0,.5);'));
   // One ring, white between two dark edges, and nothing that takes it away.
   const ring = rule('#wrap :focus-visible');
   for (const part of ['outline: 2px solid #fff;', 'outline-offset: 2px;', 'box-shadow: 0 0 0 5px rgba(0,0,0,.65);']) assert.ok(ring.includes(part), part);
@@ -1364,6 +1365,62 @@ test('the controls stay readable on a bright frame and share one focus ring', ()
   assert.ok(rule('#qual-menu').includes('min-width: 150px;'));
   assert.ok(rule('.qi').includes('white-space: nowrap;'));
   assert.match(css, /@media \(pointer: coarse\) \{\n  \.qi \{ min-height: 44px; \}\n\}/);
+});
+
+// WCAG contrast of two opaque sRGB colours, each [r, g, b] in 0..255.
+const luminance = c => c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+  .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+// A colour of the given alpha laid over an opaque backdrop.
+const over = (rgb, alpha, backdrop) => rgb.map((v, i) => v * alpha + backdrop[i] * (1 - alpha));
+const pageCSS = () => PLAYER_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+const cssRule = (css, selector) => {
+  const at = css.indexOf(`\n${selector} {`);
+  assert.ok(at >= 0, selector);
+  return css.slice(at, css.indexOf('}', at));
+};
+const rgbaOf = text => text.match(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/).slice(1).map(Number);
+
+test('the unplayed part of the progress bar shows on a white frame and on a black one', () => {
+  const track = cssRule(pageCSS(), '#prog-track');
+  const [r, g, b, alpha] = rgbaOf(track.match(/\n  background: ([^;]+);/)[1]);
+  const [er, eg, eb, edgeAlpha] = rgbaOf(track.match(/box-shadow: 0 0 0 1px ([^;]+);/)[1]);
+  const WHITE = [255, 255, 255], BLACK = [0, 0, 0];
+  // The track itself against black; its 1px edge, drawn on the picture, against white.
+  assert.ok(contrast(over([r, g, b], alpha, BLACK), BLACK) >= 3, 'track on black');
+  assert.ok(contrast(over([er, eg, eb], edgeAlpha, WHITE), WHITE) >= 3, 'edge on white');
+  // The fill, the thumb and the height are not part of this.
+  assert.ok(cssRule(pageCSS(), '#prog-fill').includes('background: #dc2626;'));
+  assert.ok(track.includes('height: 4px;'));
+});
+
+test('the page declares itself dark, and asks for no motion when the viewer does', () => {
+  const css = pageCSS();
+  assert.match(cssRule(css, 'html, body'), /\n  color-scheme: dark;/);
+  const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}\n/)[1];
+  // The spinner stays visible as a still mark; the LIVE dot stays lit.
+  assert.match(reduced, /#spinner svg \{ animation: none; \}/);
+  assert.match(reduced, /#btn-live \.ldot \{ animation: none; \}/);
+  assert.doesNotMatch(reduced, /display|opacity: 0|visibility/);
+  // The controls change without easing; every transition of the control row is covered.
+  const off = reduced.match(/([^{}\n]+) \{ transition: none; \}/)[1].split(',').map(x => x.trim());
+  for (const selector of ['#overlay', '.ibtn', '.qi', '#prog-track', '#prog-thumb', '#prog-tip']) assert.ok(off.includes(selector), selector);
+  // It comes after the rules it overrides.
+  assert.ok(css.indexOf('@media (prefers-reduced-motion: reduce)') > css.lastIndexOf('animation: spin'));
+  assert.ok(css.indexOf('@media (prefers-reduced-motion: reduce)') > css.lastIndexOf('transition: background .12s'));
+});
+
+test('every button of the control row is 44px at every width, and the volume popup clears the mute button', () => {
+  const css = pageCSS();
+  const ibtn = cssRule(css, '.ibtn');
+  assert.match(ibtn, /min-width: 44px; min-height: 44px;/);
+  // No media query shrinks or resizes it.
+  assert.doesNotMatch(css, /\.ibtn \{ min-width/);
+  // The rotated slider is lifted by half its 96px length, so its box ends above the button.
+  const popup = css.match(/@media \(max-width: 500px\) \{\n  #vol-slider \{([\s\S]*?)\n  \}/)[1];
+  assert.match(popup, /width: 96px;/);
+  assert.match(popup, /bottom: calc\(100% \+ 8px\);/);
+  assert.match(popup, /transform: translate\(-50%, -48px\) rotate\(-90deg\);/);
 });
 
 // What a screen reader says and the tooltip shows, as the page has them.

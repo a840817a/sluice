@@ -8,6 +8,8 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
+  /* A dark-only page: native controls and scrollbars follow it. */
+  color-scheme: dark;
   width: 100%; height: 100%;
   overflow: hidden;
   background: #000;
@@ -261,9 +263,10 @@ button { font-family: inherit; }
 #prog-track {
   width: 100%;
   height: 4px;
-  background: rgba(255,255,255,.35);
-  /* A dark edge keeps the track's outline on a bright frame. */
-  box-shadow: 0 0 0 1px rgba(0,0,0,.35);
+  /* The track reaches 3:1 against black; its dark edge reaches 3:1 against
+     white, so the unplayed part shows on any frame. */
+  background: rgba(255,255,255,.4);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.5);
   border-radius: 2px;
   position: relative;
   transition: height .12s;
@@ -353,7 +356,7 @@ button { font-family: inherit; }
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 40px; min-height: 40px;
+  min-width: 44px; min-height: 44px;
   padding: 0 6px;
   border-radius: 6px;
   flex-shrink: 0;
@@ -420,7 +423,9 @@ button { font-family: inherit; }
     position: absolute;
     bottom: calc(100% + 8px);
     left: 50%;
-    transform: translateX(-50%) rotate(-90deg);
+    /* Rotated about its centre, then lifted by half its length: the slider ends
+       above the mute button instead of covering it. */
+    transform: translate(-50%, -48px) rotate(-90deg);
     transform-origin: center;
     width: 96px;
     background: rgba(12,12,12,.96);
@@ -529,9 +534,8 @@ button { font-family: inherit; }
 .qi .ck { opacity: 0; font-size: .8rem; }
 .qi.active .ck { opacity: 1; }
 
-/* Mobile: bigger touch areas */
+/* Mobile */
 @media (max-width: 600px) {
-  .ibtn { min-width: 44px; min-height: 44px; }
   #channel-title { font-size: .85rem; }
   #qual-badge { top: 6px; right: 1px; }
 }
@@ -543,6 +547,13 @@ button { font-family: inherit; }
    PiP on a tab switch. */
 @media (max-width: 359px) {
   #btn-pip { display: none !important; }
+}
+/* Motion off for viewers who ask: the spinner stays as a still mark, the LIVE
+   dot stays lit, and the controls change without easing. */
+@media (prefers-reduced-motion: reduce) {
+  #spinner svg { animation: none; }
+  #btn-live .ldot { animation: none; }
+  #overlay, .ibtn, .qi, #prog-track, #prog-thumb, #prog-tip { transition: none; }
 }
 </style>
 <script src="/player-assets/vendor/shaka-player.5.3.7.compiled.js"></script>
