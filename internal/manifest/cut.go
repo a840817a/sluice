@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"math"
 	"slices"
 	"time"
 
@@ -53,11 +54,15 @@ type repKey struct {
 // servedList is what the manifest lists of one Representation.
 type servedList struct {
 	segs []index.SegmentState
-	// anchorPTS is the start of the first segment the Representation had
-	// before it was cut. presentationTimeOffset follows it, never the cut: a
-	// live cut starts each Representation at a different segment, and an
-	// offset that moved with it would put audio and video out of step.
+	// anchorPTS is the media time, in the Representation's own timescale,
+	// that the manifest presents at the start of the Period: its
+	// presentationTimeOffset. It names one moment for every Representation
+	// of the Period (anchorPeriod), and is taken before any cut.
 	anchorPTS int64
+	// text and offset are the member's: what puts the Representation on
+	// the Period's timeline (see member).
+	text   bool
+	offset float64
 }
 
 // servedRun is the segments a manifest lists, for every Representation its
@@ -98,14 +103,16 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 				if cfg.Mode == ModeLive {
 					segs = projectPublishedSegments(segs, cfg)
 				}
-				list := servedList{segs: segs}
-				if len(segs) > 0 {
-					list.anchorPTS = segs[0].StartPTS
+				m := member{
+					key:    key,
+					text:   as.MediaType == imdp.MediaText,
+					offset: orig.Addressing("", period, as, rep).Timing().OffsetSeconds(),
 				}
-				run.lists[key] = list
-				members[i] = append(members[i], member{key, as.MediaType == imdp.MediaText})
+				run.lists[key] = servedList{segs: segs, text: m.text, offset: m.offset}
+				members[i] = append(members[i], m)
 			}
 		}
+		anchorPeriod(run.lists, members[i])
 	}
 
 	holed, cutAt, runs := locateCut(members, run.lists, fromOldest)
@@ -130,12 +137,6 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 		}
 	}
 	return run
-}
-
-// member is one Representation of a period of the origin description.
-type member struct {
-	key  repKey
-	text bool
 }
 
 // locateCut finds where lists, what each member holds, are cut: holed is the
@@ -258,6 +259,73 @@ func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists ma
 	return waits
 }
 
+// member is one Representation of a Period, as serveRun sees it.
+type member struct {
+	key  repKey
+	text bool
+	// offset is the presentationTimeOffset the origin gave it, in seconds:
+	// its media time offset is at the start of the origin's Period.
+	offset float64
+}
+
+// anchorPeriod sets the anchorPTS of every Representation of one Period that
+// lists a timed segment. The Representations of a Period are one stream, so
+// they share one anchor: a moment on the Period's own timeline, where the
+// origin's offsets put each Representation's media, at which the Period the
+// manifest serves starts. It is where the earliest first segment of the
+// audio and video lies, so that a Representation whose first segment is later
+// starts that much into the Period, beside the media of its time. An offset
+// that followed each Representation's own first segment instead presented two
+// tracks apart by whatever their first segments differed by.
+//
+// Text does not move the anchor, as it does not move a cut, unless the Period
+// lists nothing else. An offset cannot be negative, so the anchor is no
+// earlier than the origin's offsets allow.
+func anchorPeriod(lists map[repKey]servedList, members []member) {
+	// Where a Representation's first segment lies on the Period's timeline.
+	first := func(m member) (float64, bool) {
+		segs := lists[m.key].segs
+		if len(segs) == 0 || segs[0].Timescale == 0 {
+			return 0, false
+		}
+		return segs[0].StartSec() - m.offset, true
+	}
+
+	var anchor float64
+	found := false
+	for _, text := range []bool{false, true} {
+		for _, m := range members {
+			if at, ok := first(m); ok && m.text == text && (!found || at < anchor) {
+				anchor, found = at, true
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	for _, m := range members {
+		if _, ok := first(m); ok {
+			anchor = max(anchor, -m.offset)
+		}
+	}
+
+	for _, m := range members {
+		at, ok := first(m)
+		if !ok {
+			continue
+		}
+		list := lists[m.key]
+		// Counted back from the first segment, so that a Representation
+		// that starts at the anchor keeps that segment's start to the tick.
+		seg := list.segs[0]
+		list.anchorPTS = seg.StartPTS - int64(math.Round((at-anchor)*float64(seg.Timescale)))
+		lists[m.key] = list
+	}
+}
+
 // timed reports whether every segment of segs says where it lies in time:
 // one with no timescale or no end says nothing of where to cut.
 func timed(segs []index.SegmentState) bool {
@@ -326,17 +394,19 @@ func hasHole(segs []index.SegmentState) bool {
 // manifest lists of it: nothing of a dropped period, and nothing of a
 // Representation the origin description does not name in a period the run cuts,
 // where it would stretch what the cut ended. Elsewhere such a Representation
-// is what the snapshot holds.
-func (r servedRun) forEachRep(fn func(index.RepRef, []index.SegmentState)) {
+// is what the snapshot holds, on the timeline its timestamps are on.
+func (r servedRun) forEachRep(fn func(index.RepRef, servedList)) {
 	r.snap.ForEachRep(func(ref index.RepRef, published []index.SegmentState) {
 		if r.dropped[ref.PeriodID] {
 			return
 		}
-		if list, ok := r.lists[repKey{ref.PeriodID, ref.ASID, ref.RepID}]; ok {
-			published = list.segs
-		} else if r.cut[ref.PeriodID] {
-			return
+		list, ok := r.lists[repKey{ref.PeriodID, ref.ASID, ref.RepID}]
+		if !ok {
+			if r.cut[ref.PeriodID] {
+				return
+			}
+			list = servedList{segs: published, text: ref.MediaType == index.MediaText}
 		}
-		fn(ref, published)
+		fn(ref, list)
 	})
 }

@@ -251,9 +251,9 @@ func TestServedManifestListsOneRunOfSegments(t *testing.T) {
 	}
 }
 
-// A live cut starts every Representation at one time but keeps each one's
-// presentationTimeOffset where its first stored segment is, so that audio and
-// video stay in step.
+// A live cut starts every Representation at one time but leaves every
+// presentationTimeOffset at the Period's anchor, where the first stored
+// segments start, so that audio and video stay in step.
 func TestServedLiveCutKeepsThePresentationTimeOffset(t *testing.T) {
 	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
 	snap := publish(t, index.PublishImmediately, at(1000, goldenTracks("p0", nos(1, 3, 7, 9))...)...)

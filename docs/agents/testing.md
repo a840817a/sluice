@@ -207,6 +207,14 @@ itself, so no stub is needed here.
 - Subtitles: `mp4dash` writes only a sidecar `.vtt`, so a segmented `wvtt`
   track has to be built by hand. Shaka 5 has no `setTextTrackVisibility`;
   check `video.textTracks[i].activeCues` instead.
+- Audio and video in step: a playing Shaka keeps the
+  `presentationTimeOffset` of each track as it loaded them, and shifts a
+  refreshed timeline by any change, so what a manifest does to the two
+  tracks shows only in a fresh load. Load again for every sample, and compare
+  at one `currentTime` the picture with the audio segment reference
+  (`stream.segmentIndex`); buffered ranges look the same in step or out.
+  Make the picture name its segment (ffmpeg `geq` luma per segment, read from
+  a canvas) and keep the audio silent.
 
 ## Reproducing a race in channel Stop
 
