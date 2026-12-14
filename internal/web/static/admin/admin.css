@@ -697,6 +697,10 @@ table.tracks .r { text-align: right; }
 #exportError { overflow-wrap: anywhere; }
 
 /* ── Misc ── */
+/* The room toast.js keeps at the end of the page while the toast shows; in the
+ * shell's column it is the last thing, below the content's own padding. */
+.toast-room { flex: none; }
+
 /* ── Toast ──
  * Fixed to the viewport so the result of an action is seen wherever the page
  * is scrolled, and above the overlays (z-index 100). */

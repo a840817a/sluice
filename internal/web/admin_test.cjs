@@ -3585,15 +3585,45 @@ function toastDom() {
   const els = {};
   const el = id => (els[id] ||= Object.assign(fakeEl(), { id, dataset: {} }));
   el('msg').hidden = true;
+  // The toast stands 24px above the bottom of an 800px viewport and is `tall`
+  // px high; #toastRoom is the element the page keeps clear with.
+  const stand = { tall: 60 };
+  el('msg').getBoundingClientRect = () => ({ top: 800 - 24 - stand.tall });
+  el('toastRoom').style = { height: '' };
+  const observed = [];
   const timers = new Map();
   let next = 0;
   const ctx = domHarness('toast.js', {
     document: { getElementById: el },
+    innerHeight: 800,
+    ResizeObserver: class { constructor(fn) { observed.push(fn); } observe() {} },
     setTimeout(fn, delay) { timers.set(++next, { fn, delay }); return next; },
     clearTimeout(id) { timers.delete(id); },
   });
-  return { ctx, el, timers };
+  return { ctx, el, timers, stand, observed };
 }
+
+test('the page keeps room for the toast at its end while the toast shows, as the toast is tall, and gives it back', () => {
+  const h = toastDom();
+  const room = () => h.el('toastRoom').style.height;
+  assert.equal(room(), '', 'no toast, no room');
+  h.ctx.showMsg('還原成直播失敗。', 'err', { detail: 'channel is not in VOD mode' });
+  assert.equal(room(), `${60 + 24 + 16}px`, 'its height, its distance from the bottom and a gap');
+  h.stand.tall = 140; // a longer message, or a narrower window, makes it taller
+  h.ctx.showMsg('另一則更長的訊息', 'err');
+  assert.equal(room(), `${140 + 24 + 16}px`, 'a replaced message');
+  h.stand.tall = 200; // the toast wrapping again on resize, with the message unchanged
+  assert.equal(h.observed.length, 1, 'the toast is watched for size changes');
+  h.observed[0]();
+  assert.equal(room(), `${200 + 24 + 16}px`);
+  h.ctx.clearMsg();
+  assert.equal(room(), '', 'the extra room goes with the toast');
+  h.ctx.showMsg('已重啟', 'ok');
+  assert.notEqual(room(), '');
+  h.timers.forEach(t => t.fn());
+  assert.equal(room(), '', 'a message that clears itself gives it back too');
+  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<div class="toast-room" id="toastRoom" aria-hidden="true"><\/div>\n<\/div>/, 'the last thing in the shell');
+});
 
 test('announce writes the status region and nothing else, and says the same words again after a reset', () => {
   const h = toastDom();
