@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a840817a/sluice/internal/index"
 	"github.com/a840817a/sluice/internal/index/indextest"
@@ -436,6 +437,88 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 			t.Errorf("v1 = %+v, listed %v; want the origin's template:\n%s", rep, ok, got.raw)
 		}
 	})
+}
+
+// The tracks of a live channel are not stored in step, and nothing holds the
+// one that is ahead: the A/V barrier publishes a track's segments while the
+// other track has nothing committed, which is so at a start, before the
+// other's AdaptationSet is in the index, and later whenever all the other has
+// is published. The live window is measured for each Representation. So a
+// track can be listed past a hole in its numbers before the other has a
+// segment there, and the cut then leaves the other out: the manifest names
+// one AdaptationSet until the other track reaches the cut or the hole fills.
+// A hole at the live edge is no cut while the safe edge still hides it.
+func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	cfg := goldenConfig(ModeLive)
+	cfg.Window = index.Window{Depth: 120 * time.Second, SafeEdge: 6 * time.Second} // the gateway's defaults
+
+	one := func(tr track, n uint64) indextest.Seg {
+		tr.spans = nos(n, n)
+		return at(1000, tr)[0].segs()[0]
+	}
+	v := func(n uint64) indextest.Seg { return one(video("p0", "v0", nil), n) }
+	a := func(n uint64) indextest.Seg { return one(audio("p0", "a0", nil), n) }
+	// inStep is segments 1 to last of both tracks, stored one after the other.
+	inStep := func(last uint64, then ...indextest.Seg) []indextest.Seg {
+		var segs []indextest.Seg
+		for n := uint64(1); n <= last; n++ {
+			segs = append(segs, v(n), a(n))
+		}
+		return append(segs, then...)
+	}
+
+	// listing is what the manifest says of one Representation: the numbers
+	// it lists, or that it announces the origin's template, or neither when
+	// the Representation is left out.
+	type listing struct {
+		nos       []uint64
+		announced bool
+	}
+	lists := func(n ...uint64) listing { return listing{nos: n} }
+	leftOut, announced := listing{}, listing{announced: true}
+
+	for _, tc := range []struct {
+		name         string
+		stored       []indextest.Seg // in the order ingest commits them
+		video, audio listing
+	}{
+		{"start: audio 1 and 3 before any video",
+			[]indextest.Seg{a(1), a(3)}, leftOut, lists(3)},
+		{"start: the hole fills",
+			[]indextest.Seg{a(1), a(3), a(2)}, announced, lists(1, 2, 3)},
+		{"start: video short of the cut",
+			[]indextest.Seg{a(1), a(3), v(1), v(2)}, leftOut, lists(3)},
+		{"start: video at the cut",
+			[]indextest.Seg{a(1), a(3), v(1), v(2), v(3)}, lists(3), lists(3)},
+		{"start: video 1 and 3 before any audio",
+			[]indextest.Seg{v(1), v(3)}, lists(3), leftOut},
+		{"running: a hole at the live edge is behind the safe edge",
+			inStep(98, a(100)), lists(nums(36, 95)...), lists(nums(38, 97)...)},
+		{"running: a lost segment leaves the safe edge with video one segment behind",
+			inStep(98, a(100), v(99), v(100), a(101), v(101), a(102), v(102), a(103)), leftOut, lists(100)},
+		{"running: video catches up",
+			inStep(98, a(100), v(99), v(100), a(101), v(101), a(102), v(102), a(103), v(103)), lists(100), lists(100)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// No AdaptationSet is in the index before its first commit, as in
+			// ingest, and nothing here needs every segment published.
+			ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+			for _, s := range tc.stored {
+				ci.Commit(s.Ref, s.State)
+			}
+			got := serve(t, origin, ci.Snapshot(), cfg)
+			for key, want := range map[string]listing{"p0/v0": tc.video, "p0/a0": tc.audio} {
+				if rep, ok := got.reps[key]; want.announced {
+					if !ok || rep.timeline {
+						t.Errorf("%s = %+v, listed %v; want the origin's template:\n%s", key, rep, ok, got.raw)
+					}
+					continue
+				}
+				got.lists(t, key, want.nos...)
+			}
+		})
+	}
 }
 
 // A static source still being downloaded lists the run that has grown from its
