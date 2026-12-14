@@ -149,7 +149,7 @@ function renderVerdict(p) {
   const holes = (p && p.holes) || [];
 
   const included = (p && p.included) || [];
-  fillList($('exportIncluded'), included.map(fmt.includedText));
+  fillList($('exportIncluded'), included.map(t => fmt.includedText(t, p.options)));
   $('exportIncludedBox').hidden = included.length === 0;
 
   fillReasons($('exportReasons'), reasons.map(fmt.reasonText));
