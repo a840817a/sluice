@@ -801,17 +801,30 @@ table.tracks .r { text-align: right; }
   /* An open row's title may run to several lines: the tag stays beside the
    * first, in a box as tall as that line and the toggle's padding. */
   .ch-item.open .r-state { align-self: start; min-height: calc(1.45em + 16px); }
+  /* A channel that is not running has no figures, so its row is one line:
+   * its button follows its tag. The gap is the button's own, so a row with
+   * no button still ends its tag at the row's edge. */
+  .ch-item[data-group="stopped"] .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state act"; column-gap: 0; }
+  .ch-item[data-group="stopped"] .r-figs { display: none; }
+  .ch-item[data-group="stopped"] .r-state { margin-left: 10px; }
+  .ch-item[data-group="stopped"] .r-act .btn { margin-left: 10px; }
+  .ch-item[data-group="stopped"].open .r-act { align-self: start; }
   .r-warn { order: -1; }
   .r-figs { grid-area: figs; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: var(--fs-md); }
   .r-figs .r-fig { text-align: left; overflow: visible; }
   .r-figs .r-head { grid-column: auto; flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
   .r-act { grid-area: act; }
   .r-act > [data-f="primaryBtn"] { grid-area: fix; justify-self: end; }
+  /* Closed, the remedy sits right above 播放: with the row's gap this keeps
+   * their two hit areas from sharing a pixel. */
+  .ch-item[data-group="attention"]:not(.open) .r-act > [data-f="primaryBtn"] { margin-bottom: 4px; }
   .r-act > [data-f="playLink"] { grid-area: act; justify-self: end; }
   .r-note { grid-area: note; grid-column: auto; align-self: center; }
-  /* A button of a row is --h-lg tall, with --h-touch to hit. */
+  /* A button of a row is --h-lg tall, with --h-touch to hit. The inset counts
+   * from inside the button's 1px border, so it is a pixel more than half the
+   * difference. */
   .r-act .btn { height: var(--h-lg); position: relative; }
-  .r-act .btn::before { content: ""; position: absolute; inset: -4px; }
+  .r-act .btn::before { content: ""; position: absolute; inset: calc((var(--h-lg) - var(--h-touch)) / 2 - 1px); }
   .grid-2 { grid-template-columns: 1fr; }
   .drawer-head, .drawer-body, .drawer-foot { padding-left: 16px; padding-right: 16px; }
 
