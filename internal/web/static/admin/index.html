@@ -531,7 +531,7 @@
     <div class="drawer-head">
       <div>
         <h2 id="exportHeading">匯出：<span id="exportTitle"></span></h2>
-        <p class="hint">把選定的 Representation 重新封裝成一個 MP4，不重新編碼。</p>
+        <p class="hint">把選定的軌道重新封裝成一個 MP4，不重新編碼。</p>
       </div>
       <button type="button" class="btn btn-icon" data-action="close-export" title="關閉" aria-label="關閉" data-autofocus>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
@@ -551,13 +551,13 @@
             <span class="hint">不選時，影音合封的影像會帶入內嵌音訊；選了會取代它。</span>
           </div>
           <div class="field full" id="exportPeriodField">
-            <label for="exportPeriod">Period</label>
+            <label for="exportPeriod">時段</label>
             <select id="exportPeriod" name="period_id"></select>
           </div>
         </div>
 
         <div class="fsec" id="exportIncludedBox" hidden>
-          <div class="sec-label">將包含的 Representation</div>
+          <div class="sec-label">將包含的軌道</div>
           <ul class="export-reasons export-included" id="exportIncluded"></ul>
         </div>
 
@@ -585,7 +585,7 @@
           <summary>匯出限制（3）</summary>
           <ul class="hint">
             <li>不包含字幕。</li>
-            <li>MPEG-TS 來源的預檢只看每個 Period 開頭的片段；Period 中途若更換編碼，匯出會在開始寫檔前失敗。</li>
+            <li>MPEG-TS 來源的預檢只看每個時段開頭的片段；時段中途若更換編碼，匯出會在開始寫檔前失敗。</li>
             <li>第一個與最後一個已知片段之外缺少的內容無法偵測，所以匯出的檔案可能比原始節目短。</li>
           </ul>
         </details>

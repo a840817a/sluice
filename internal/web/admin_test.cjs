@@ -1088,7 +1088,7 @@ test('decrypt warnings show on the detail in every mode, and only while running'
   refs = view({ running: true, mode: 'live', decrypt_warnings: warnings });
   assert.equal(refs.decryptWarning.hidden, false);
   assert.deepEqual(entriesOf(refs.decryptWarning), [
-    ['解密警告（Period —、AdaptationSet 1）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。（KID：2020）',
+    ['解密警告（時段 —、AdaptationSet 1）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。（KID：2020）',
       'no content key held for these KIDs'],
     ['解密警告：這些金鑰還沒有任何內容用到，請確認 KID 是否正確。（KID：3030）', 'no init segment of this channel uses these keys'],
   ], 'one entry per warning, the server words on its own line');
@@ -1117,7 +1117,7 @@ test('each decrypt warning kind says what it means, and an unknown kind says onl
   assert.deepEqual(entry({ kind: 'brand_new' }), ['解密警告：無法解密。', 'brand_new: m'], 'an unknown kind');
   assert.deepEqual(entry({ kind: 'constructor' }), ['解密警告：無法解密。', 'constructor: m'], 'a kind that is a property name of Object');
   assert.deepEqual(entry({ kind: 'malformed', adaptation_set: '2', period: '0', kids: ['aa', 'bb'] }),
-    ['解密警告（Period 0、AdaptationSet 2）：加密資料的格式有問題，無法解密。（KID：aa、bb）', 'm'], 'where and which KIDs');
+    ['解密警告（時段 0、AdaptationSet 2）：加密資料的格式有問題，無法解密。（KID：aa、bb）', 'm'], 'where and which KIDs');
   assert.deepEqual(entry({ kind: 'malformed', message: '' }), ['解密警告：加密資料的格式有問題，無法解密。'], 'no server words, no second line');
 });
 
@@ -1289,7 +1289,7 @@ test('a subtitle option (kind text) is listed in neither the video selector nor 
   assert.equal(h.node('exportSubmit').disabled, false, 'a subtitle option does not make the export ineligible');
 });
 
-test('the drawer starts from the default, writes Representation ids as text, and enables Start', async () => {
+test('the drawer starts from the default, writes track ids as text, and enables Start', async () => {
   const h = exportsDom();
   h.ctx.openExport('ch');
   assert.equal(h.node('exportTitle').textContent, '<b>ch</b>');
@@ -1299,14 +1299,14 @@ test('the drawer starts from the default, writes Representation ids as text, and
   await new Promise(r => setImmediate(r));
   const video = h.node('exportVideo');
   assert.deepEqual(video.children.map(o => o.tag), ['option', 'option']);
-  assert.match(video.children[0].textContent, /^v<img src=x> · /);
+  assert.equal(video.children[0].textContent, '90p · H.264 · 1000 B · 4 段 · v<img src=x>', 'what the track is first, its id last');
   assert.equal(video.value, 'v<img src=x>');
   const audio = h.node('exportAudio').children[0];
   assert.equal(audio.children[0].checked, true);
   assert.equal(audio.children[0].value, 'a1');
   assert.equal(h.node('exportSubmit').disabled, false);
   assert.match(h.node('exportSize').textContent, /預估最多 2\.9 KiB · 可用空間 1\.0 GiB/);
-  assert.equal(h.node('exportPeriodField').hidden, true, 'one Period needs no selector');
+  assert.equal(h.node('exportPeriodField').hidden, true, 'one period needs no selector');
   assert.equal(h.node('exportProblems').hidden, true);
 });
 
@@ -1339,6 +1339,81 @@ test('a muxed video says it carries audio, and the drawer lists what the file wi
   const lines = h.node('exportIncluded').children.map(li => li.textContent);
   assert.deepEqual(lines, ['影像：m<b> avc1', '音訊（內嵌於 m<b>） mp4a eng']);
   assert.equal(h.node('exportIncludedBox').hidden, false);
+});
+
+test('a track option says what the track is first and its id last, and leaves out what is unknown', () => {
+  const label = o => fmt.repOptionLabel(rep(o.rep_id, o.kind, o));
+  assert.equal(label({ rep_id: 'v1080', kind: 'video', codec: 'avc1', height: 1080, width: 1920, bytes: 2 * 1024 ** 3, segments: 1800 }),
+    '1080p · H.264 · 2.0 GiB · 1,800 段 · v1080');
+  assert.equal(label({ rep_id: 'vh', kind: 'video', codec: 'hvc1', bytes: 1000, segments: 4 }), 'HEVC · 1000 B · 4 段 · vh', 'no height, no quality');
+  assert.equal(label({ rep_id: 'vx', kind: 'video', codec: 'zzzz', height: 720, language: 'eng', bytes: 1000, segments: 4 }), '720p · zzzz · 1000 B · 4 段 · vx',
+    'an unknown codec stays as written, and a plain video does not name a language');
+  assert.equal(label({ rep_id: 've', kind: 'video', codec: 'avc1', height: 720, encrypted: true }), '720p · H.264 · 1000 B · 4 段 · 加密 · ve');
+  assert.equal(label({ rep_id: 'a-zh', kind: 'audio', codec: 'mp4a', language: 'zh', bytes: 120 * 1024 ** 2, segments: 1800 }),
+    '中文 · AAC · 120 MiB · 1,800 段 · a-zh');
+  assert.equal(label({ rep_id: 'a-en', kind: 'audio', codec: 'ec-3', language: 'en', encrypted: true }), '英文 · E-AC-3 · 1000 B · 4 段 · 加密 · a-en');
+  assert.equal(label({ rep_id: 'a-x', kind: 'audio', codec: 'opus' }), '未知語言 · Opus · 1000 B · 4 段 · a-x', 'an audio track without a language says so');
+  assert.equal(label({ rep_id: 'a-u', kind: 'audio', codec: 'ac-3', language: 'und' }), '未知語言 · AC-3 · 1000 B · 4 段 · a-u');
+  assert.equal(label({ rep_id: 'm1', kind: 'video', codec: 'avc1', height: 1080, language: 'zh', muxed: true, audio_codec: 'mp4a', encrypted: true }),
+    '1080p · 中文 · H.264 · 1000 B · 4 段 · 影音合封（內嵌音訊 mp4a） · 加密 · m1');
+  assert.equal(label({ rep_id: 'm2', kind: 'video', codec: 'avc1', height: 1080, language: 'und', muxed: true }),
+    '1080p · H.264 · 1000 B · 4 段 · 影音合封（內嵌音訊） · m2', 'a muxed video names its language only when it has one');
+  const same = [label({ rep_id: 'a1', kind: 'audio', language: 'zh' }), label({ rep_id: 'a2', kind: 'audio', language: 'zh' })];
+  assert.notEqual(same[0], same[1], 'the id at the end tells two alike options apart');
+});
+
+test('the drawer names tracks and periods in plain words, with the empty cases and the headings', async () => {
+  const h = exportsDom();
+  h.ctx.openExport('ch');
+  h.calls[0].resolve(answer({ options: [], periods: ['0', '', 'p2'], default: { video_rep: '', audio_reps: [], allow_holes: false },
+    selection: { video_rep: '', audio_reps: [], allow_holes: false } }));
+  await h.calls[0].promise;
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(h.node('exportVideo').children.map(o => o.textContent), ['沒有可匯出的影像軌']);
+  assert.equal(h.node('exportAudio').children[0].textContent, '沒有音軌');
+  assert.deepEqual(h.node('exportPeriod').children.map(o => o.textContent), ['全部時段（依序接成一個檔案）', '0', '（未命名）', 'p2']);
+  assert.equal(h.node('exportPeriodField').hidden, false);
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  for (const text of ['把選定的軌道重新封裝成一個 MP4，不重新編碼。', '<label for="exportPeriod">時段</label>', '將包含的軌道',
+    'MPEG-TS 來源的預檢只看每個時段開頭的片段；時段中途若更換編碼']) {
+    assert.ok(html.includes(text), text);
+  }
+});
+
+test('an audio option never names a quality, and a track of no known kind is a 軌道 in the included list', () => {
+  assert.equal(fmt.repOptionLabel(rep('a', 'audio', { height: 720, language: 'en' })), '英文 · H.264 · 1000 B · 4 段 · a');
+  assert.equal(fmt.includedText({ rep_id: 'x', kind: 'unknown', codec: 'avc1' }), '軌道：x avc1');
+  assert.equal(fmt.includedText({ rep_id: 'x', kind: 'video', codec: 'avc1' }), '影像：x avc1');
+});
+
+test('the codec, quality and language names follow a table', async () => {
+  const names = await import('./static/admin/js/track-names.mjs');
+  for (const [raw, name] of [['avc1', 'H.264'], ['avc1.640028', 'H.264'], ['hvc1', 'HEVC'], ['hev1', 'HEVC'], ['av01', 'AV1'], ['vp09', 'VP9'],
+    ['mp4a', 'AAC'], ['mp4a.40.2', 'AAC'], ['ac-3', 'AC-3'], ['ec-3', 'E-AC-3'], ['opus', 'Opus'], ['AVC1', 'H.264'],
+    ['h264', 'h264'], ['zzzz', 'zzzz'], ['', ''], [undefined, '']]) {
+    assert.equal(names.codecName(raw), name, `codec ${raw}`);
+  }
+  for (const [h, name] of [[1080, '1080p'], [720, '720p'], [0, ''], [undefined, '']]) assert.equal(names.qualityName(h), name, `height ${h}`);
+  for (const [tag, name] of [['zh', '中文'], ['en', '英文'], ['', '未知語言'], [undefined, '未知語言'], ['und', '未知語言'], ['123', '123']]) {
+    assert.equal(names.languageName(tag), name, `language ${tag}`);
+  }
+});
+
+test('the admin page names a language and a quality as the player does', async () => {
+  const names = await import('./static/admin/js/track-names.mjs');
+  const { audioNames } = await import('./static/player/tracks.mjs');
+  const { createQuality } = await import('./static/player/quality.mjs');
+  const tags = ['zh', 'zh-TW', 'zh-Hant', 'zh_HANT', 'en', 'en-US', 'ja', 'fr', 'eng', 'zho', 'jpn', 'und', 'UND', '', undefined, null, ' ', 'qaa', 'xx', 'x-nonsense', 'zz-ZZ', '123', 'xx-zz-nonsense'];
+  for (const tag of tags) {
+    assert.equal(names.languageName(tag), audioNames([{ language: tag }])[0], `language ${JSON.stringify(tag)}`);
+  }
+  for (const height of [2160, 1080, 720, 90, 0, undefined]) {
+    const player = { getVariantTracks: () => [{ height, active: true }], configure() {}, selectVariantTrack() {} };
+    const quality = createQuality({ player, storage: null, key: 'k' });
+    quality.loaded(true);
+    const offered = quality.view().items.slice(1).map(i => i.label);
+    assert.deepEqual(offered, names.qualityName(height) ? [names.qualityName(height)] : [], `height ${height}`);
+  }
 });
 
 // The drawer state machine on a form the test edits: rig.selection is what the
@@ -1374,7 +1449,7 @@ test('preflight is single-flight: changes made meanwhile cost one more request, 
   h.calls[2].resolve(answer({ reasons: [{ code: 'codec_params_differ', detail: 'x', rep_id: 'v2' }], eligible: false }));
   await tick();
   assert.deepEqual(plain(fmt.reasonText(h.last().answer.reasons[0])),
-    { text: '各 Period 的編碼參數不同，無法接成一個檔案，可以改選單一 Period（Representation v2）', detail: 'x' });
+    { text: '各時段的編碼參數不同，無法接成一個檔案，可以改選單一時段（軌道 v2）', detail: 'x' });
   assert.equal(h.last().canSubmit, false);
 });
 
@@ -1497,7 +1572,7 @@ test('holes offer 仍要匯出 only when overridable, and the box stays once tic
   await new Promise(r => setImmediate(r));
   assert.equal(h.node('exportAllowHolesRow').hidden, false);
   assert.equal(h.node('exportSubmit').disabled, true);
-  assert.match(h.node('exportHoles').children[0].textContent, /v2，Period 0：缺 3 段（#3–4、#9）/);
+  assert.match(h.node('exportHoles').children[0].textContent, /軌道 v2，時段 0：缺 3 段（#3–4、#9）/);
 
   h.node('exportAllowHoles').checked = true; h.change();
   assert.equal(plain(h.calls[1].args[1]).allow_holes, true);
@@ -1559,7 +1634,7 @@ test('why an Export cannot start: each reason with the server words on a second 
   }));
   await new Promise(r => setImmediate(r));
   assert.deepEqual(h.node('exportReasons').children.map(li => [li.textContent, ...li.children.map(c => c.textContent)]), [
-    ['所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1、Period 0）', '技術細節：3 segments missing'],
+    ['所選軌道缺少片段，可以勾選「仍要匯出」略過（軌道 v1、時段 0）', '技術細節：3 segments missing'],
     ['磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
   ]);
   assert.match(h.node('exportVideo').children[0].textContent, / — 不支援的編碼$/, 'a one-line option has no room for the server words');
@@ -1567,9 +1642,9 @@ test('why an Export cannot start: each reason with the server words on a second 
 
 test('the reason of a reason: sentence and place on the main line, server words on their own', () => {
   assert.deepEqual(plain(fmt.reasonText({ code: 'holes', rep_id: 'v1', period_id: '0', detail: 'd' })),
-    { text: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1、Period 0）', detail: 'd' });
+    { text: '所選軌道缺少片段，可以勾選「仍要匯出」略過（軌道 v1、時段 0）', detail: 'd' });
   assert.deepEqual(plain(fmt.reasonText({ code: 'not_vod', period_id: '2' })),
-    { text: '頻道還不是 VOD，要先轉成 VOD 才能匯出（Period 2）', detail: '' });
+    { text: '頻道還不是 VOD，要先轉成 VOD 才能匯出（時段 2）', detail: '' });
   assert.deepEqual(plain(fmt.reasonText({ code: 'brand_new', detail: 'd' })), { text: 'brand_new', detail: 'd' });
 });
 
@@ -1582,7 +1657,7 @@ test('why an Export produced no file: the sentence, or the reasons joined, then 
     { code: 'missing_key', detail: 'y' },
     { code: 'not_vod' },
   ] }), {
-    text: '所選 Representation 缺少片段，可以勾選「仍要匯出」略過（Representation v1）；缺少解密金鑰，請先在頻道的「解密金鑰」新增；頻道還不是 VOD，要先轉成 VOD 才能匯出',
+    text: '所選軌道缺少片段，可以勾選「仍要匯出」略過（軌道 v1）；缺少解密金鑰，請先在頻道的「解密金鑰」新增；頻道還不是 VOD，要先轉成 VOD 才能匯出',
     detail: 'x；y',
   });
   assert.deepEqual(text({ code: 'holes', detail: 'ignored', reasons: [{ code: 'not_vod' }] }),
@@ -2558,14 +2633,14 @@ test('errors and Export reasons say what the operator can do', () => {
   for (const [code, text] of [
     ['not_vod', '頻道還不是 VOD，要先轉成 VOD 才能匯出'],
     ['channel_not_running', '頻道沒有在執行，請先啟動'],
-    ['rep_unknown', '找不到所選的 Representation，請重新選擇'],
-    ['rep_missing_in_period', '所選的 Representation 不在這個 Period 內，請改選另一個'],
-    ['rep_ambiguous', '這個頻道有重複的 Representation ID，無法匯出'],
+    ['rep_unknown', '找不到所選的軌道，請重新選擇'],
+    ['rep_missing_in_period', '所選的軌道不在這個時段內，請改選另一個'],
+    ['rep_ambiguous', '這個頻道有重複的軌道 ID，無法匯出'],
     ['missing_key', '缺少解密金鑰，請先在頻道的「解密金鑰」新增'],
     ['passthrough_encrypted', '這個頻道維持加密，內容無法匯出'],
     ['discontinuity_mismatch', '影像與音訊中斷的位置不一致，無法接成一個檔案'],
     ['disk_insufficient', '磁碟可用空間不足，請先刪除不需要的匯出檔或資料'],
-    ['holes', '所選 Representation 缺少片段，可以勾選「仍要匯出」略過'],
+    ['holes', '所選軌道缺少片段，可以勾選「仍要匯出」略過'],
     ['unsupported_scheme', '不支援的加密方式'],
   ]) assert.equal(fmt.reasonText({ code }).text, text, `reason ${code}`);
   for (const [code, text] of [
