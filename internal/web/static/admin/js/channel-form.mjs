@@ -60,6 +60,31 @@ export function keyModeDescription(keyMode) {
   return KEY_MODE_DESC[keyMode] || '';
 }
 
+/**
+ * The id each data-role element of #channelFieldsTpl gets in the form with this
+ * prefix (add, edit). Both forms stamp the same markup into one document, so an
+ * id carries the prefix; forms.js also points each label's `for` through this.
+ */
+export function fieldIds(prefix) {
+  return {
+    'title': `${prefix}TitleInput`,
+    'source-type': `${prefix}SourceType`,
+    'source-url': `${prefix}SourceURL`,
+    'fetch-headers': `${prefix}FetchHeaders`,
+    'license-headers': `${prefix}LicenseHeaders`,
+    'key-mode': `${prefix}KeyMode`,
+    'key-mode-hint': `${prefix}KeyModeHint`,
+    'key-mode-desc': `${prefix}KeyModeDesc`,
+    'keys-field': `${prefix}KeysField`,
+    'content-keys': `${prefix}ContentKeys`,
+    'drm-section': `${prefix}DrmSection`,
+    'playready-hint': `${prefix}PlayReadyHint`,
+    'widevine-hint': `${prefix}WidevineHint`,
+    'history': `${prefix}History`,
+    'history-limits': `${prefix}HistoryLimits`,
+  };
+}
+
 /** The source URL's placeholder, which follows the protocol. */
 export function sourceURLPlaceholder(sourceType) {
   return sourceType === 'hls'

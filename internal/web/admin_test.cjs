@@ -328,8 +328,21 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
     const limits = [nodes.get(`${prefix}Form`).elements.history_max_age, nodes.get(`${prefix}Form`).elements.history_max_bytes];
     add(`${prefix}HistoryLimits`, { hidden: true, querySelectorAll: () => limits });
   }
-  const fragment = { querySelectorAll: () => [], querySelector: () => ({ hidden: true, remove() {} }) };
-  add('channelFieldsTpl', { content: { cloneNode: () => fragment } });
+  // The fields template as a fragment holds, for the two selectors that stamp
+  // ids: its data-role elements and the labels that point at one.
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
+  const stamped = {
+    '[data-role]': () => [...fieldsTpl.matchAll(/data-role="([\w-]+)"/g)].map(m => Object.assign(fakeEl(), { dataset: { role: m[1] } })),
+    'label[data-for]': () => [...fieldsTpl.matchAll(/<label data-for="([\w-]+)"/g)].map(m => Object.assign(fakeEl('label'), { dataset: { for: m[1] } })),
+  };
+  const mounts = [];
+  const fragment = () => {
+    const els = Object.fromEntries(Object.entries(stamped).map(([sel, make]) => [sel, make()]));
+    mounts.push(els);
+    return { querySelectorAll: sel => els[sel] || [], querySelector: () => ({ hidden: true, remove() {} }) };
+  };
+  add('channelFieldsTpl', { content: { cloneNode: fragment } });
   // A header row, as loadHeaders stamps it. The fake lists no rows back, so a
   // header the body carries came from the stored config, not from the form.
   const row = () => {
@@ -366,7 +379,7 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
   Object.defineProperty(ctx, 'configFor', { get: () => id => named('PublicConfig', configFor(id)), set: fn => { configFor = fn; }, configurable: true });
   ctx.configure({ message: (...args) => messages.push(args), changed() {} });
   ctx.initForms();
-  return { ctx, page, node: id => nodes.get(id), setHistory: v => { historyNow = v; }, setMode: v => { modeNow = v; }, setStopped: v => { stoppedNow = v; }, calls, messages, submit: id => nodes.get(id).listeners.submit({ preventDefault() {} }) };
+  return { ctx, page, mounts, node: id => nodes.get(id), setHistory: v => { historyNow = v; }, setMode: v => { modeNow = v; }, setStopped: v => { stoppedNow = v; }, calls, messages, submit: id => nodes.get(id).listeners.submit({ preventDefault() {} }) };
 }
 
 test('busy while in flight', async () => {
@@ -3280,6 +3293,59 @@ test('the page leaves validation to the server, labels briefly, and stacks a hea
   const phone = css.slice(css.indexOf('@media (max-width: 760px)'), css.indexOf('@media (max-width: 360px)'));
   assert.match(phone, /\.header-row \{ grid-template-columns: minmax\(0, 1fr\) var\(--h-touch\);/);
   assert.match(phone, /\.header-row \.hdr-name \{ grid-column: 1 \/ -1; \}/);
+});
+
+test('mounting the fields gives each field and the label that names it the form\'s own id', () => {
+  const h = formsDom();
+  assert.equal(h.mounts.length, 2, 'the add and the edit form each mount the fields once');
+  const [els] = h.mounts;
+  const byRole = Object.fromEntries(els['[data-role]'].map(e => [e.dataset.role, e.id]));
+  assert.equal(byRole['source-url'], 'addSourceURL');
+  for (const label of els['label[data-for]']) {
+    assert.equal(label.htmlFor, byRole[label.dataset.for], `the label for ${label.dataset.for}`);
+    assert.ok(label.htmlFor.startsWith('add') || label.htmlFor.startsWith('edit'));
+  }
+  assert.deepEqual(els['label[data-for]'].map(l => l.dataset.for).sort(), ['content-keys', 'source-url', 'title']);
+});
+
+test('every text field, select and progress bar of the page has a name, and a visible label points at its field', () => {
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
+  // The shared fields: a label names the field it has data-for, which forms.js
+  // turns into `for` with the id the form's prefix gives that field.
+  const roles = new Map([...fieldsTpl.matchAll(/<(input|textarea|select)\b[^>]*\bdata-role="([\w-]+)"/g)].map(m => [m[2], m[1]]));
+  const pointed = [...fieldsTpl.matchAll(/<label data-for="([\w-]+)">/g)].map(m => m[1]);
+  assert.deepEqual([...pointed].sort(), ['content-keys', 'source-url', 'title']);
+  for (const role of pointed) assert.ok(roles.has(role), `a label points at ${role}, which no field of the template has`);
+  // Both forms are in one document: no id is shared, and every role has one.
+  const add = channelForm.fieldIds('add'), edit = channelForm.fieldIds('edit');
+  const allRoles = [...fieldsTpl.matchAll(/data-role="([\w-]+)"/g)].map(m => m[1]);
+  for (const role of new Set(allRoles)) assert.ok(add[role] && edit[role] && add[role] !== edit[role], `${role} has an id in each form`);
+  assert.equal(new Set([...Object.values(add), ...Object.values(edit)]).size, Object.keys(add).length * 2);
+  // No other element of the page already has the id a form stamps.
+  const declared = [...html.replace(fieldsTpl, '').matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+  for (const id of [...Object.values(add), ...Object.values(edit)]) assert.ok(!declared.includes(id), `${id} is taken`);
+
+  // Every control that is not a checkbox or radio inside its own label has a
+  // name: aria-label, a label with for, or a label pointing at it.
+  const labelled = new Set([...html.matchAll(/<label[^>]*\bfor="([^"]+)"/g)].map(m => m[1]));
+  const nameless = [];
+  for (const m of html.matchAll(/<(input|textarea|select|progress)\b([^>]*)>/g)) {
+    const attrs = m[2];
+    if (/type="(checkbox|radio)"/.test(attrs)) continue;
+    const id = (attrs.match(/\bid="([^"]+)"/) || [])[1];
+    const role = (attrs.match(/data-role="([\w-]+)"/) || [])[1];
+    if (/\baria-label="[^"]+"/.test(attrs) || (id && labelled.has(id)) || (role && pointed.includes(role))) continue;
+    nameless.push(m[0]);
+  }
+  assert.deepEqual(nameless, []);
+  // The names are the words the page shows.
+  const named = tag => [...html.matchAll(new RegExp(`<${tag}\\b[^>]*aria-label="([^"]+)"`, 'g'))].map(m => m[1]);
+  assert.deepEqual(named('progress'), ['進度', '匯出進度']);
+  assert.ok(named('input').includes('搜尋標題、URL 或 ID'));
+  assert.ok(named('input').includes('PlayReady 授權 URL') && named('input').includes('Widevine 授權 URL'));
+  assert.ok(named('input').includes('Header 名稱') && named('input').includes('Header 值'));
+  assert.ok(named('textarea').includes('解密金鑰'));
 });
 
 test('the page has a place for every summary figure and filter count, and no other', () => {
