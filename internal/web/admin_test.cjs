@@ -2670,9 +2670,22 @@ test('the form offers all, limited and window, with the limits under limited alo
   const limits = fields.match(/data-role="history-limits"[^>]*>([\s\S]*?)<span class="hint">([^<]*)<\/span>/);
   assert.ok(limits, 'a limits block');
   assert.match(limits[1], /<label>最長保存時間<[\s\S]*name="history_max_age"[^>]*placeholder="例如 168h"/);
-  assert.match(limits[1], /<label>容量上限<[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500GiB"/);
+  assert.match(limits[1], /<label>容量上限<[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500 GiB"/);
   assert.equal(limits[2], '超過保存時間或容量（先到者為準）的舊片段會被刪除；直播視窗內的片段一律保留。');
   assert.match(fields, /data-role="history-limits" hidden/, 'hidden until limited is chosen');
+});
+
+test('a size typed with or without a space is sent to the server without one, and an error says it with one', () => {
+  const body = size => channelForm.channelBody({ source_type: 'dash', key_mode: 'passthrough', history: 'limited', history_max_age: '168h', history_max_bytes: size, fetch_headers: [], license_headers: [] }, { keepEmptyHeaders: false });
+  for (const [typed, sent] of [['500GiB', '500GiB'], ['500 GiB', '500GiB'], [' 500  GiB ', '500GiB'], ['0 B', '0B'], ['', undefined], ['500 GB', '500 GB'], ['five GiB', 'five GiB']]) {
+    assert.equal(body(typed).history_max_bytes, sent, JSON.stringify(typed));
+  }
+  assert.equal(body('500 GiB').history_max_age, '168h', 'the age is not touched');
+  assert.equal(channelForm.restartFields(['history_max_bytes'], { history: 'limited', history_max_bytes: '500GiB' }, { history: 'limited', history_max_age: '', history_max_bytes: '500 GiB' }).length, 0, 'the same size with a space is no change');
+  const text = fmt.failureText('無法儲存', { field: 'history_max_bytes', code: 'invalid_value' }).text;
+  assert.match(text, /請用 500 GiB、100 MiB 這樣的大小/);
+  // The age's example has no space: a duration has none.
+  assert.match(fmt.failureText('', { field: 'history_max_age', code: 'invalid_value' }).text, /168h、90m/);
 });
 
 test('the history limits are shown and sent for limited alone', () => {
@@ -2839,6 +2852,8 @@ test('historyConfirm asks only when the resolved history comes to delete more', 
     // What the server's validation answers is not decided here.
     ['an age with a day unit', H('all'), H('limited', '7d'), DEF_ALL, 'on_expire', null],
     ['a negative age', H('all'), H('limited', '-1h'), DEF_ALL, 'on_expire', null],
+    ['a size typed with a space is the same size', H('limited', '', '500GiB'), H('limited', '', '500 GiB'), DEF_ALL, 'on_expire', null],
+    ['a size typed with a space and lowered', H('limited', '', '500GiB'), H('limited', '', '400 GiB'), DEF_ALL, 'on_expire', 'lowered'],
     ['a size without a unit', H('all'), H('limited', '', '500'), DEF_ALL, 'on_expire', null],
     ['a size in GB', H('all'), H('limited', '', '500GB'), DEF_ALL, 'on_expire', null],
     ['limited with no limit', H('all'), H('limited'), DEF_ALL, 'on_expire', null],

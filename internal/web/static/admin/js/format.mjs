@@ -327,7 +327,7 @@ const ERROR_TEXT = {
   'history/required': '「有上限」要填最長保存時間或容量上限，至少一項。',
   'history_max_age/invalid_value': '最長保存時間的格式不正確：請用 168h、90m 這樣的時間長度（沒有「天」），不能是負數。',
   'history_max_age/not_applicable': '只有「有上限」才能設定最長保存時間。',
-  'history_max_bytes/invalid_value': '容量上限的格式不正確：請用 500GiB、100MiB 這樣的大小。',
+  'history_max_bytes/invalid_value': '容量上限的格式不正確：請用 500 GiB、100 MiB 這樣的大小。',
   'history_max_bytes/not_applicable': '只有「有上限」才能設定容量上限。',
   'content_keys/not_applicable': '只有 DASH 來源選擇「入庫時解密」的頻道才能使用解密金鑰。',
   'content_keys/required': '請輸入至少一組解密金鑰（每行一組 kid:key）。',
