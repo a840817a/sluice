@@ -2762,7 +2762,7 @@ test('the detail says what history the channel runs under, one limit alone shown
   const line = history => view(diskStatus({ history })).historyLine;
   assert.deepEqual(line({ mode: 'all' }), { text: '全部保留' });
   assert.deepEqual(line({ mode: 'window' }), { text: '只保留直播視窗' });
-  assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400, max_bytes: 500 * 2 ** 30 }), { text: '上限 7 天・500 GiB' });
+  assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400, max_bytes: 500 * 2 ** 30 }), { text: '上限 7 天 · 500 GiB' });
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400 }), { text: '上限 7 天' });
   assert.deepEqual(line({ mode: 'limited', max_bytes: 500 * 2 ** 30 }), { text: '上限 500 GiB' });
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 5400 }), { text: '上限 1 小時 30 分' });
@@ -3406,6 +3406,34 @@ test('the options of a disabled segmented control read at 4.5:1 on what is behin
   assert.equal(decl('.segmented input:disabled', 'cursor'), 'default');
 });
 
+test('the page words its Chinese with full-width brackets and colons, an em dash for no value and one middle dot', () => {
+  const dir = `${__dirname}/static/admin`;
+  const files = ['index.html', ...fs.readdirSync(`${dir}/js`).map(f => `js/${f}`)];
+  const offences = [];
+  for (const f of files) {
+    let inComment = false;
+    fs.readFileSync(`${dir}/${f}`, 'utf8').split('\n').forEach((line, i) => {
+      const t = line.trim();
+      if (f === 'index.html') {
+        if (t.startsWith('<!--') || inComment) { inComment = !t.includes('-->'); return; }
+      } else if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) return;
+      const text = line.replace(/\$\{[^}]*\}/g, 'X');
+      // A missing value is —, never – (an en dash is for a range such as #3–5);
+      // the middle dot is · and not ・.
+      if (/・|•|∙|‧/.test(text)) offences.push(`${f}:${i + 1} a middle dot other than ·`);
+      if (/–/.test(text.replace('`#X–X`', ''))) offences.push(`${f}:${i + 1} an en dash`);
+      // ASCII brackets and colons that belong to a Chinese sentence. What is not
+      // a sentence of ours stays ASCII: the key format kid:key, a URL scheme.
+      const ascii = text.replace(/kid:key/g, 'KIDKEY').replace(/https?:\/\//g, 'URL');
+      if (/[一-鿿][^'"`<>]{0,25}[():,;]|[():,;][^'"`<>]{0,25}[一-鿿]/.test(ascii)) offences.push(`${f}:${i + 1} ASCII punctuation in Chinese: ${t.slice(0, 80)}`);
+    });
+  }
+  assert.deepEqual(offences, []);
+  // The summary's placeholders are the em dash, as a row's missing figure is.
+  const html = fs.readFileSync(`${dir}/index.html`, 'utf8');
+  assert.equal([...html.matchAll(/<ul class="summary">([\s\S]*?)<\/ul>/g)][0][1].match(/>—<\/span>/g).length, 5);
+  });
+
 test('the page has a place for every summary figure and filter count, and no other', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const keys = Object.keys(dashboard.summaryView(itemViewModule.summarize({})));
@@ -3813,8 +3841,8 @@ test('the page head says what the disk holds and has free, and 未知 where it c
   assert.deepEqual([failed.used.text, failed.free.text, failed.free.label, failed.leftovers], ['未知', '—', '磁碟剩餘', []]);
 
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(html, /id="diskUsed">–<\/span>磁碟已用/);
-  assert.match(html, /id="diskFree">–<\/span><span id="diskFreeLabel">磁碟剩餘<\/span>/);
+  assert.match(html, /id="diskUsed">—<\/span>磁碟已用/);
+  assert.match(html, /id="diskFree">—<\/span><span id="diskFreeLabel">磁碟剩餘<\/span>/);
   assert.doesNotMatch(html, /已存<\/li>|data-sum="stored"/, 'the summary no longer says 已存');
 });
 

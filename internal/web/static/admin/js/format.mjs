@@ -62,7 +62,7 @@ export function historyText({ mode, max_age_seconds, max_bytes } = {}) {
     const limits = [];
     if (max_age_seconds) limits.push(duration(max_age_seconds));
     if (max_bytes) limits.push(bytes(max_bytes));
-    return `上限 ${limits.join('・')}`;
+    return `上限 ${limits.join(' · ')}`;
   }
   return '全部保留';
 }
