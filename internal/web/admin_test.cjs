@@ -3986,6 +3986,15 @@ test('a row shows the title, and the id only beside a title; a channel without o
   assert.match(narrow, new RegExp(`${idle} \\.r-act \\.btn \\{ margin-left: 10px; \\}`));
   assert.match(narrow, new RegExp(`${idle}\\.open \\.r-act \\{ align-self: start; \\}`), 'open, its button stays beside the first line too');
   assert.equal(itemView('abc', {}, { running: false, stopped: true }).root.group, 'stopped', 'the group the rule goes by');
+  // A row's button is --h-lg tall and --h-touch to hit: the area around it is
+  // measured from inside its 1px border.
+  assert.match(narrow, /\.r-act \.btn \{ height: var\(--h-lg\); position: relative; \}/);
+  assert.match(narrow, /\.r-act \.btn::before \{ content: ""; position: absolute; inset: calc\(\(var\(--h-lg\) - var\(--h-touch\)\) \/ 2 - 1px\); \}/);
+  assert.match(css, /\.btn \{[^}]*border: 1px solid/, 'the border that inset allows for');
+  // In a closed 需要處理 row the remedy is right above 播放, a row gap apart:
+  // its margin makes the distance two insets, so neither takes the other's taps.
+  assert.match(narrow, /\.ch-item\[data-group="attention"\] \.ch-row \{ row-gap: 4px;/);
+  assert.match(narrow, /\.ch-item\[data-group="attention"\]:not\(\.open\) \.r-act > \[data-f="primaryBtn"\] \{ margin-bottom: 4px; \}/);
 });
 
 test('a row counts the sentences of its detail warnings, for 正常 and 未執行 rows only', () => {

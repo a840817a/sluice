@@ -815,11 +815,16 @@ table.tracks .r { text-align: right; }
   .r-figs .r-head { grid-column: auto; flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
   .r-act { grid-area: act; }
   .r-act > [data-f="primaryBtn"] { grid-area: fix; justify-self: end; }
+  /* Closed, the remedy sits right above 播放: with the row's gap this keeps
+   * their two hit areas from sharing a pixel. */
+  .ch-item[data-group="attention"]:not(.open) .r-act > [data-f="primaryBtn"] { margin-bottom: 4px; }
   .r-act > [data-f="playLink"] { grid-area: act; justify-self: end; }
   .r-note { grid-area: note; grid-column: auto; align-self: center; }
-  /* A button of a row is --h-lg tall, with --h-touch to hit. */
+  /* A button of a row is --h-lg tall, with --h-touch to hit. The inset counts
+   * from inside the button's 1px border, so it is a pixel more than half the
+   * difference. */
   .r-act .btn { height: var(--h-lg); position: relative; }
-  .r-act .btn::before { content: ""; position: absolute; inset: -4px; }
+  .r-act .btn::before { content: ""; position: absolute; inset: calc((var(--h-lg) - var(--h-touch)) / 2 - 1px); }
   .grid-2 { grid-template-columns: 1fr; }
   .drawer-head, .drawer-body, .drawer-foot { padding-left: 16px; padding-right: 16px; }
 
