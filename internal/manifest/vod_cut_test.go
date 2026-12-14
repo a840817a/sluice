@@ -35,9 +35,11 @@ func TestServedVODCut(t *testing.T) {
 		{"hole in audio only", one, at(1000,
 			video("p0", "v0", nos(1, 9)), audio("p0", "a0", nos(1, 4, 8, 9)), text("p0", "t0", nos(1, 9))),
 			"p0", 8 * time.Second},
+		// The origin puts v1 0.1 s before v0 (its presentationTimeOffset):
+		// the Period starts with v1, and v0's 6 s end 0.1 s later.
 		{"holes in different Representations end at the first", one, at(1000,
 			video("p0", "v0", nos(1, 3, 7, 9)), video("p0", "v1", nos(1, 5, 9, 9)), audio("p0", "a0", nos(1, 9))),
-			"p0", 6 * time.Second},
+			"p0", 6100 * time.Millisecond},
 		{"hole in a later period", two, append(
 			at(1000, goldenTracks("p0", nos(1, 5))...),
 			at(5000, goldenTracks("p1", nos(1, 2, 4, 5))...)...), // far apart in time: the periods are laid out one after another
