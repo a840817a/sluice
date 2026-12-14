@@ -30,8 +30,9 @@ type channelVOD struct {
 	// vodWarnings lists what an operator should know about the VOD, by group
 	// (vodWarningGroup): the restart-safety steps that failed, where a hole
 	// ends playback short of what is stored, and which Representations of
-	// the source it holds nothing of. It is nil until one is recorded. None blocks completion, which is served from the in-memory
-	// index regardless. warnMu orders its writers.
+	// the source it holds nothing of. It is nil until one is recorded. None
+	// blocks completion, which is served from the in-memory index
+	// regardless. warnMu orders its writers.
 	warnMu        sync.Mutex
 	vodWarnings   atomic.Pointer[[vodWarningGroups][]string]
 	vodIndex      atomic.Pointer[index.ChannelIndex] // non-nil after a successful VOD transition

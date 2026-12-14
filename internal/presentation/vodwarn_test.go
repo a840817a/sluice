@@ -154,3 +154,22 @@ func TestVODPlaybackWarningsWithoutAnMPD(t *testing.T) {
 		t.Errorf("VODPlaybackWarnings = %q, want none", got)
 	}
 }
+
+// The detail is what the source states and no more: a DASH video without a
+// size and text without a language are named bare, and audio with a language
+// carries it.
+func TestVODPlaybackWarningsDetailIsWhatTheSourceStates(t *testing.T) {
+	ch, snap := vodCutChannel(t, nil, "p0")
+	sets := ch.ParsedMPD.Periods[0].AdaptationSets
+	sets[0].Representations[0].Height = 0
+	sets[1].Lang = "ja"
+	sets[2].Lang = ""
+	want := []string{
+		`video Representation "v0"` + notOffered,
+		`audio Representation "a0" (ja)` + notOffered,
+		`text Representation "t0"` + notOffered,
+	}
+	if got := testGenerator().VODPlaybackWarnings(ch, snap); !slices.Equal(got, want) {
+		t.Errorf("VODPlaybackWarnings =\n%q\nwant\n%q", got, want)
+	}
+}
