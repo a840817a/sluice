@@ -266,13 +266,35 @@ export function exportLine(job) {
   return `匯出${label}`;
 }
 
-/** A timestamp as local "MM-DD HH:MM", or '' when absent or unparseable. */
-export function shortTime(iso) {
+const pad2 = n => String(n).padStart(2, '0');
+
+/**
+ * A timestamp as local "MM-DD HH:MM" when it falls in the year of `now`
+ * (milliseconds, as Date.now() gives), else "YYYY-MM-DD HH:MM"; '' when absent
+ * or unparseable. Without the year a time of last December would read as this
+ * one's. fullTime says the rest, for the element's title.
+ */
+export function shortTime(iso, now = Date.now()) {
   const t = Date.parse(iso);
   if (!t) return '';
   const d = new Date(t);
-  const p = n => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const date = `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `${d.getFullYear()}-`;
+  return `${year}${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
+ * A timestamp as local "YYYY-MM-DD HH:MM:SS UTC+8": the date with its year,
+ * the seconds, and the zone the clock is in as an offset from UTC. '' when
+ * absent or unparseable.
+ */
+export function fullTime(iso) {
+  const t = Date.parse(iso);
+  if (!t) return '';
+  const d = new Date(t);
+  const east = -d.getTimezoneOffset();
+  const zone = `UTC${east < 0 ? '-' : '+'}${Math.floor(Math.abs(east) / 60)}${Math.abs(east) % 60 ? `:${pad2(Math.abs(east) % 60)}` : ''}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())} ${zone}`;
 }
 
 /** Missing segment numbers of one Hole, e.g. "#3–5, #9"; long lists end in "…". */

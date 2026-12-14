@@ -3940,8 +3940,49 @@ test('with ingest held the notice says so, that content stays and nothing is del
   assert.equal(note.hidden, true);
 });
 
+// The zone a test clock is in, for the duration of fn. Node follows TZ at run time.
+function inZone(zone, fn) {
+  const was = process.env.TZ;
+  process.env.TZ = zone;
+  try { fn(); } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+}
+
+test('a time is MM-DD HH:MM within the current year and carries its year otherwise, and its title says it in full with the zone', () => {
+  inZone('Asia/Taipei', () => {
+    const now = Date.parse('2026-12-14T09:00:00+08:00');
+    const cases = [
+      // [iso, short, full]
+      ['2026-12-13T19:43:05+08:00', '12-13 19:43', '2026-12-13 19:43:05 UTC+8'],
+      ['2026-01-01T00:00:00+08:00', '01-01 00:00', '2026-01-01 00:00:00 UTC+8'],
+      ['2025-12-31T23:59:59+08:00', '2025-12-31 23:59', '2025-12-31 23:59:59 UTC+8'],
+      ['2027-01-01T00:00:00+08:00', '2027-01-01 00:00', '2027-01-01 00:00:00 UTC+8'],
+      ['2026-12-31T16:30:00Z', '2027-01-01 00:30', '2027-01-01 00:30:00 UTC+8'], // the local year decides, not UTC's
+    ];
+    for (const [iso, short, full] of cases) {
+      assert.equal(fmt.shortTime(iso, now), short, iso);
+      assert.equal(fmt.fullTime(iso), full, iso);
+    }
+    // The same instant is this year's or last year's by the clock it is asked at.
+    assert.equal(fmt.shortTime('2026-12-13T19:43:05+08:00', Date.parse('2027-01-02T00:00:00+08:00')), '2026-12-13 19:43');
+    for (const bad of ['', undefined, 'not a time']) assert.deepEqual([fmt.shortTime(bad, now), fmt.fullTime(bad)], ['', ''], String(bad));
+  });
+  inZone('UTC', () => assert.equal(fmt.fullTime('2026-12-13T19:43:05Z'), '2026-12-13 19:43:05 UTC+0'));
+  inZone('America/St_Johns', () => assert.equal(fmt.fullTime('2026-12-13T19:43:05Z'), '2026-12-13 16:13:05 UTC-3:30'));
+  inZone('Asia/Kolkata', () => assert.equal(fmt.fullTime('2026-12-13T19:43:05Z'), '2026-12-14 01:13:05 UTC+5:30'));
+});
+
+test('an Export row shows its time with a title that says it in full', () => {
+  inZone('Asia/Taipei', () => {
+    const row = exportDrawer.exportRowView(named('Job', { id: 'e1', channel_id: 'c', state: 'completed', filename: 'a.mp4', size_bytes: 1, created_at: '2025-12-13T19:43:05+08:00' }), false);
+    assert.deepEqual(plain(row.refs.time), { text: '2025-12-13 19:43', attrs: { title: '2025-12-13 19:43:05 UTC+8' } });
+    const none = exportDrawer.exportRowView(named('Job', { id: 'e1', channel_id: 'c', state: 'queued', filename: 'a.mp4' }), false);
+    assert.deepEqual(plain(none.refs.time), { text: '', attrs: { title: null } });
+  });
+});
+
 test('an item says its ingest is held for low disk space and since when, and keeps its mode badge and group', () => {
-  const since = '2026-12-08T10:15:00Z';
+  // Local June 8th of this year, so the short time carries no year whatever the clock.
+  const since = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
   const hold = (extra = {}) => ({ reason: 'low_disk_space', since, free_bytes: 1, resume_at_bytes: 2, ...extra });
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="ingestHold" hidden><\/p>/);
@@ -3952,14 +3993,17 @@ test('an item says its ingest is held for low disk space and since when, and kee
   const when = fmt.shortTime(since);
   assert.match(when, /^\d\d-\d\d \d\d:\d\d$/);
   const held = view(diskStatus({ ingest_hold: hold() }));
-  assert.deepEqual(held.ingestHold, { hidden: false, text: `擷取暫停：磁碟空間不足（自 ${when} 起）` });
+  assert.deepEqual(plain(held.ingestHold), { hidden: false, text: `擷取暫停：磁碟空間不足（自 ${when} 起）`, attrs: { title: fmt.fullTime(since) } });
+  assert.match(held.ingestHold.attrs.title, /^\d{4}-06-08 10:15:00 UTC[+-]\d/, 'the title has the year, the seconds and the zone');
   assert.equal(held.modeBadge.text, '直播', 'the mode is still shown');
   const ingesting = view(diskStatus({ mode: 'static_ingesting', ingest_hold: hold() }));
   assert.deepEqual([ingesting.modeBadge.text, ingesting.ingestHold.hidden], ['下載中', false]);
 
   // A reason the page has no words for still reads as held; a missing since is left out.
   assert.equal(view(diskStatus({ ingest_hold: hold({ reason: 'something_new' }) })).ingestHold.text, `擷取暫停（自 ${when} 起）`);
-  assert.equal(view(diskStatus({ ingest_hold: hold({ since: undefined }) })).ingestHold.text, '擷取暫停：磁碟空間不足');
+  const noSince = view(diskStatus({ ingest_hold: hold({ since: undefined }) })).ingestHold;
+  assert.equal(noSince.text, '擷取暫停：磁碟空間不足');
+  assert.equal(noSince.attrs.title, null, 'no time, no title');
 
   // It is not a fault of the channel: not degraded, not in 需要處理, not counted as 異常.
   const status = diskStatus({ ingest_hold: hold() });

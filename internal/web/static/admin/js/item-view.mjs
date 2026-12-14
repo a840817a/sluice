@@ -608,7 +608,10 @@ function ingestHoldView(set, hold) {
   if (!hold) return;
   const reason = HOLD_REASON[hold.reason];
   const when = fmt.shortTime(hold.since);
-  set('ingestHold', { text: `擷取暫停${reason ? `：${reason}` : ''}${when ? `（自 ${when} 起）` : ''}` });
+  set('ingestHold', {
+    text: `擷取暫停${reason ? `：${reason}` : ''}${when ? `（自 ${when} 起）` : ''}`,
+    attrs: { title: fmt.fullTime(hold.since) || null },
+  });
 }
 
 /**
