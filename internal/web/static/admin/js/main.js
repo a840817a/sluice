@@ -9,7 +9,7 @@ import * as exportsUI from './exports.js';
 import { initMenus } from './menu.js';
 import { initDialog } from './dialog.js';
 import { renderDisk } from './disk.js';
-import { clearMsg, clearMsgIf, showMsg } from './toast.js';
+import { announce, clearMsg, clearMsgIf, showMsg } from './toast.js';
 
 // ── poll loop ───────────────────────────────────────────────────────────────
 
@@ -40,13 +40,20 @@ const poller = createPoller({
   onOutage(kind, text, detail) {
     if (kind === 'toast') {
       outageText = text;
+      announce('');
       showMsg(text, 'err', { sticky: true, detail });
     } else {
       showLoadFailed(text);
     }
   },
+  // The loss was announced by its toast, so the way back is announced once too:
+  // the toast going away says nothing to a screen reader. Only for a loss that
+  // had a toast; one before the first load only had the list.
   onRecover() {
-    if (outageText) clearMsgIf(outageText);
+    if (outageText) {
+      clearMsgIf(outageText);
+      announce('gateway 已連線');
+    }
     outageText = null;
   },
   onHealth: setGateway,

@@ -3495,6 +3495,16 @@ function toastDom() {
   return { ctx, el, timers };
 }
 
+test('announce writes the status region and nothing else, and says the same words again after a reset', () => {
+  const h = toastDom();
+  h.ctx.announce('gateway 已連線');
+  assert.equal(h.el('announce').textContent, 'gateway 已連線');
+  h.ctx.announce('');
+  assert.equal(h.el('announce').textContent, '');
+  assert.equal(h.el('msg').hidden, true, 'the toast is not touched');
+  assert.equal(h.el('msgText').textContent, '');
+});
+
 test('the toast shows untranslated server words on their own line, and errors stay until closed', () => {
   const h = toastDom();
   h.ctx.showMsg('還原成直播失敗。', 'err', { detail: 'channel is not in VOD mode' });
@@ -3911,10 +3921,10 @@ test('an item says its ingest is held for low disk space and since when, and kee
 });
 
 test('the poll fetches the disk beside the channels, and a disk call that fails still lets the channels draw', async () => {
-  const drawn = [], disks = [], shown = [], cleared = [], seen = {};
+  const drawn = [], disks = [], shown = [], cleared = [], said = [], seen = {};
   let opts = null, diskCall = async () => diskAnswer([]);
   const node = () => Object.assign(fakeEl(), { querySelector: () => null });
-  const document = { getElementById: node, querySelector: node, hidden: false, addEventListener() {} };
+  const document = { getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener() {} };
   const noop = () => {};
   harness('admin/js/main.js', {
     document,
@@ -3932,7 +3942,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
       './menu.js': { initMenus: noop },
       './dialog.js': { initDialog: noop },
       './disk.js': { renderDisk: d => disks.push(d) },
-      './toast.js': { clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
+      './toast.js': { announce: text => said.push(text), clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
     },
   });
   const signal = {};
@@ -3955,6 +3965,29 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   assert.deepEqual(plain(shown), [['無法取得頻道狀態，將持續重試…', 'err', { sticky: true, detail: 'disk on fire' }]]);
   opts.onRecover();
   assert.deepEqual(cleared, ['無法取得頻道狀態，將持續重試…']);
+  // The loss is the toast's to announce; the page's status region only resets,
+  // then says the way back once. A recovery with no toast before it says nothing.
+  assert.deepEqual(said, ['', 'gateway 已連線']);
+  opts.onRecover();
+  opts.onOutage('load-failed', '無法取得頻道狀態');
+  opts.onRecover();
+  assert.deepEqual(said, ['', 'gateway 已連線'], 'one announcement per loss, none for a load that never happened');
+  opts.onOutage('toast', '無法取得頻道狀態，將持續重試…', '');
+  opts.onRecover();
+  assert.deepEqual(said, ['', 'gateway 已連線', '', 'gateway 已連線'], 'the next loss and recovery are announced again');
+});
+
+test('only a message, a notice and the status region are live: no element whose text follows a poll is', () => {
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  // The toast is the one aria-live; the low-space notice and the announcement
+  // region are the only role=status.
+  assert.deepEqual([...html.matchAll(/<[^>]*\baria-live="[^"]*"[^>]*>/g)].map(m => m[0].match(/id="(\w+)"/)[1]), ['msg']);
+  assert.deepEqual([...html.matchAll(/<[^>]*\brole="status"[^>]*>/g)].map(m => m[0].match(/id="(\w+)"/)[1]), ['lowSpaceNote', 'announce']);
+  for (const id of ['channelItemTpl', 'exportRowTpl', 'trackRowTpl', 'leftoverRowTpl']) {
+    assert.doesNotMatch(templateHTML(html, id), /aria-live|role="(status|log|timer)"/, `${id} has a live region`);
+  }
+  assert.doesNotMatch(html.match(/<div class="gw-status"[^>]*>/)[0], /aria-live|role=/, 'the gateway state in the top bar is not live');
+  assert.match(html, /<p class="vh" id="announce" role="status"><\/p>/);
 });
 
 // ── The channel list as rows: what a row and its detail hold ────────────────
@@ -4266,7 +4299,7 @@ function rowsPage() {
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './dialog.js': { initDialog: noop }, './disk.js': { renderDisk: noop },
-      './toast.js': { clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
     },
   });
   const poll = channels => opts.render({ channels: plain(channels), exports: [], disk: null });

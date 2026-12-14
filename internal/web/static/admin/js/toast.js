@@ -31,6 +31,15 @@ export function showMsg(text, type, { sticky = type === 'err', detail = '' } = {
   }
 }
 
+/**
+ * Says something to a screen reader without showing it, in the page's one
+ * status region (#announce). The text is replaced, so saying the same words
+ * again after '' is a new announcement.
+ */
+export function announce(text) {
+  document.getElementById('announce').textContent = text;
+}
+
 export function clearMsg() {
   const el = document.getElementById('msg');
   el.hidden = true;

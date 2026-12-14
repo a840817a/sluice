@@ -79,7 +79,7 @@
       <p class="note warn" data-f="decryptWarning" hidden></p>
       <p class="note warn" data-f="ingestHold" hidden></p>
 
-      <div class="prog-meta" aria-live="polite">
+      <div class="prog-meta">
         <span data-f="factSegs"></span>
         <span data-f="metaRate"></span>
         <span data-f="metaEta"></span>
@@ -90,7 +90,7 @@
       </div>
 
       <div class="ch-export-prog" data-f="exportBox" hidden>
-        <div class="prog-meta" aria-live="polite"><span data-f="exportLine"></span></div>
+        <div class="prog-meta"><span data-f="exportLine"></span></div>
         <progress class="prog-bar" data-f="exportBar" aria-label="匯出進度" hidden></progress>
       </div>
 
@@ -611,6 +611,11 @@
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
   </button>
 </div>
+
+<!-- Said once when a lost gateway comes back; the loss itself is the toast's.
+     Nothing that changes with a poll is a live region. Outside .shell, so an
+     open drawer's inert page does not silence it. -->
+<p class="vh" id="announce" role="status"></p>
 
 <script type="module" src="/admin/js/main.js"></script>
 </body>
