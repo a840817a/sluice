@@ -390,6 +390,7 @@
       "running": "bool",
       "source_status": "SourceStatus",
       "source_url": "string",
+      "start_failure": "StartFailure",
       "stopped": "bool",
       "tracks": "[]TrackStats",
       "vod_warnings": "[]string"
@@ -580,6 +581,10 @@
       "ended_targets": "number",
       "origin_type": "string",
       "poll_targets": "number"
+    },
+    "StartFailure": {
+      "at": "string",
+      "message": "string"
     },
     "TrackStats": {
       "as_id": "string",

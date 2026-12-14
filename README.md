@@ -615,6 +615,15 @@ is deleted, and at what free space ingest resumes. Each held channel's detail ca
 counted under 「異常」 or listed under 「需要處理」. The notice is hidden when the disk
 call fails.
 
+A channel whose last start failed has a `start_failure` object in the same two status
+responses, and has none otherwise: `message` is the start's error (the text the admin API
+answered the failed request with, after `start error: `; at boot, the one in the log) and
+`at` when it happened. It stays until a start of the channel works or the channel is
+deleted, so an operator's stop does not clear it; the gateway keeps it in memory only, and
+a restart of the gateway forgets it unless that boot's own start fails again. The admin
+page counts it in the row's 「N 則警告」 and shows 「上次啟動失敗」 with the time and the
+message in the channel's detail; the channel stays under 「未執行」.
+
 #### Create Channel
 
 ```bash

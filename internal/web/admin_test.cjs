@@ -4096,6 +4096,74 @@ test('an item says its ingest is held for low disk space and since when, and kee
   assert.equal(ref('ingestHold').hidden, true);
 });
 
+test('a channel that failed to start says so in its detail, with the server words, and stays a 未執行 row with its 啟動 button', () => {
+  // Local June 8th of this year, and one of last year, so the short time reads as the page's other times do.
+  const at = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
+  const lastYear = new Date(new Date().getFullYear() - 1, 11, 3, 9, 5).toISOString();
+  const message = 'recover interrupted decryption: /data/c/periods/p0/audio_1 and the copy moved aside both exist';
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="startFailure" hidden><\/p>/);
+  const stopped = (extra = {}) => ({ running: false, stopped: false, actions: ['restart', 'delete'], ...extra });
+
+  assert.deepEqual(view(stopped()).startFailure, { hidden: true }, 'no failure, nothing shown');
+
+  const refs = view(stopped({ start_failure: { message, at } }));
+  assert.equal(refs.startFailure.hidden, false);
+  assert.deepEqual(entriesOf(refs.startFailure), [[`上次啟動失敗（${fmt.shortTime(at)}）`, message]], 'the sentence, then the server words unchanged');
+  assert.match(fmt.shortTime(at), /^06-08 10:15$/);
+  assert.deepEqual(plain(refs.startFailure.attrs), { title: fmt.fullTime(at) });
+  assert.match(refs.startFailure.attrs.title, /^\d{4}-06-08 10:15:00 UTC[+-]\d/);
+  assert.match(entriesOf(view(stopped({ start_failure: { message, at: lastYear } })).startFailure)[0][0], /^上次啟動失敗（\d{4}-12-03 09:05）$/, 'another year says its year');
+  // A time the page cannot read leaves the time out, and the title with it.
+  const noTime = view(stopped({ start_failure: { message } })).startFailure;
+  assert.deepEqual([entriesOf(noTime)[0][0], noTime.attrs.title], ['上次啟動失敗', null]);
+
+  // The row: one warning, the same tag and button as without it, the same group.
+  for (const base of [stopped(), stopped({ stopped: true })]) {
+    const without = view(base);
+    const withFailure = view({ ...base, start_failure: { message, at } });
+    assert.deepEqual([withFailure.warnCount.hidden, withFailure.warnCount.text], [false, '1 則警告']);
+    assert.deepEqual(plain(withFailure.modeBadge), plain(without.modeBadge), 'the tag is as it was');
+    assert.deepEqual(plain(withFailure.primaryBtn), plain(without.primaryBtn), 'so is 啟動');
+    assert.deepEqual([withFailure.primaryBtn.text, withFailure.primaryBtn.attrs['data-action']], ['啟動', 'restart']);
+    assert.deepEqual(plain(withFailure.rowNote), plain(without.rowNote), 'no sentence under the row');
+    assert.equal(itemViewModule.isDegraded({ ...base, start_failure: { message, at } }), false);
+    const item = itemView('c', {}, { ...base, start_failure: { message, at } });
+    assert.deepEqual([item.root.group, item.root.degraded, item.root.mode], ['stopped', '', 'stopped']);
+    assert.deepEqual(plain(itemViewModule.groupChannels({ c: { config: {}, status: { ...base, start_failure: { message, at } } } })).map(g => [g.key, g.label]), [['stopped', '未執行']]);
+    assert.equal(itemViewModule.summarize({ c: { config: {}, status: { ...base, start_failure: { message, at } } } }).degraded, 0);
+  }
+  // The detail's other blanks stay: facts empty, VOD and decrypt warnings hidden.
+  const blank = view(stopped({ start_failure: { message, at }, vod_warnings: ['a'], decrypt_warnings: [{ kind: 'malformed', message: 'm' }] }));
+  assert.deepEqual([blank.vodWarning.hidden, blank.decryptWarning.hidden, blank.factSegs.text], [true, true, '']);
+
+  // A running channel never shows one, whatever its status carries.
+  const running = view(diskStatus({ start_failure: { message, at } }));
+  assert.equal(running.startFailure.hidden, true);
+  assert.equal(running.warnCount.hidden, true);
+  assert.equal(itemView('c', {}, diskStatus({ start_failure: { message, at } })).root.group, 'healthy');
+
+  // On the page's own templates: the note draws, is left alone while nothing changes,
+  // and the note and the count go with the failure, in the same node.
+  const nodes = itemTemplates(html);
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports });
+  const list = fakeEl();
+  const draw = s => items.renderItems(list, plain({ c: { config: { title: 'T' }, status: s } }), null);
+  const item = () => list.children.find(c => c.dataset && c.dataset.channelId === 'c');
+  const ref = name => item().querySelectorAll().find(r => r.dataset.f === name);
+  draw(stopped({ start_failure: { message, at } }));
+  const node = item();
+  const entry = ref('startFailure').children[0];
+  assert.deepEqual([ref('startFailure').hidden, ref('warnCount').textContent, ref('warnCount').hidden], [false, '1 則警告', false]);
+  assert.deepEqual(noteLines(ref('startFailure')), [[`上次啟動失敗（${fmt.shortTime(at)}）`, `技術細節：${message}`]]);
+  assert.equal(ref('startFailure').getAttribute('title'), fmt.fullTime(at));
+  draw(stopped({ start_failure: { message, at } }));
+  assert.equal(ref('startFailure').children[0], entry, 'the same poll again: the same nodes');
+  draw(stopped());
+  assert.equal(item(), node, 'the item is not rebuilt');
+  assert.deepEqual([ref('startFailure').hidden, ref('warnCount').hidden], [true, true]);
+});
+
 test('the poll fetches the disk beside the channels, and a disk call that fails still lets the channels draw', async () => {
   const drawn = [], disks = [], shown = [], cleared = [], said = [], seen = {};
   let opts = null, diskCall = async () => diskAnswer([]);
@@ -4277,6 +4345,7 @@ test('a row counts the sentences of its detail warnings, for 正常 and 未執�
   const over = { mode: 'limited', over_limit: true };
   const hold = { reason: 'low_disk_space', since: '2026-12-08T10:15:00Z' };
   const seg = { stage: 'fetch', message: 'm' };
+  const failure = { message: 'm', at: '2026-12-14T10:15:00Z' };
   const live = (extra, progress = {}) => ({ running: true, mode: 'live', progress, ...extra });
   const cases = [
     ['none', live({}), 0],
@@ -4284,6 +4353,9 @@ test('a row counts the sentences of its detail warnings, for 正常 and 未執�
     ['VOD warnings are one sentence however many there are', { running: true, mode: 'vod', vod_warnings: ['a', 'b', 'c'] }, 1],
     ['each decrypt warning is a sentence', live({ decrypt_warnings: [warn(), warn(), warn()] }), 3],
     ['a held ingest', live({ ingest_hold: hold }), 1],
+    ['a failed start', { running: false, start_failure: failure }, 1],
+    ['a failed start with notes it cannot have beside it', { running: false, start_failure: failure, vod_warnings: ['a'], decrypt_warnings: [warn()] }, 1],
+    ['a running channel ignores a failed start', live({ start_failure: failure }), 0],
     ['history over its limit', live({ history: over }), 1],
     ['a limited history under its limit', live({ history: { mode: 'limited', over_limit: false } }), 0],
     ['all of them', live({ vod_warnings: ['a', 'b'], decrypt_warnings: [warn(), warn()], ingest_hold: hold, history: over }, { last_segment_error: seg }), 6],
@@ -4299,7 +4371,7 @@ test('a row counts the sentences of its detail warnings, for 正常 and 未執�
     // The row says no more than the detail's notes hold.
     const shown = k => !!refs[k] && !refs[k].hidden;
     const notes = ['segError', 'vodWarning', 'decryptWarning'].reduce((sum, k) => sum + (shown(k) ? refs[k].entries.length : 0), 0)
-      + (shown('ingestHold') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
+      + (shown('ingestHold') ? 1 : 0) + (shown('startFailure') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
     assert.equal(notes, n, `${name}: the notes of the detail`);
   }
   // A channel in 需要處理 says its sentence instead, though its detail has the warnings.
