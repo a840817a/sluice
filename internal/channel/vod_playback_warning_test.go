@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,5 +88,84 @@ func TestVODWarningGroupsAreRecordedApart(t *testing.T) {
 	v.recordWarnings(manifestWarnings, []string{"m2"})
 	if got, want := strings.Join(v.warnings(), ","), "m2,p2"; got != want {
 		t.Errorf("after recording the others, warnings = %q, want %q", got, want)
+	}
+}
+
+// unstoredLines are the vod_warnings that name a Representation the VOD
+// holds nothing of.
+func unstoredLines(rt *channelRuntime) []string {
+	var out []string
+	for _, w := range rt.vod.warnings() {
+		if strings.Contains(w, "has no stored segment") {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// A VOD that holds nothing of a Representation its source declared says so
+// in vod_warnings at each publication, and the line goes once a republication
+// finds the Representation stored: it is one of the playback group.
+func TestVODWarningNamesARepresentationWithNothingStored(t *testing.T) {
+	m := managerForTransition(t)
+	rt := registerRuntime(t, m, "ch", ModeVOD)
+	dataDir := m.gwCfg.Store.DataDir
+	seedClearPeriod(t, dataDir, "ch", "p")
+
+	// Nothing of the audio is on disk when the VOD is entered; all of it is
+	// before the republish.
+	dir := exportLoc(dataDir, "ch", "p", clearReps[1]).Dir()
+	aside := filepath.Join(t.TempDir(), "aside")
+	if err := os.Rename(dir, aside); err != nil {
+		t.Fatal(err)
+	}
+	vodCI := index.NewChannelIndex(publishPolicy(rt.Config()), index.Retention{})
+	if err := index.RebuildFromDisk(vodCI, dataDir, "ch"); err != nil {
+		t.Fatal(err)
+	}
+	rt.enterVOD(vodCI, false)
+
+	if _, whole := m.publishVOD(context.Background(), rt, publishConverted); !whole {
+		t.Fatal("conversion publication not whole")
+	}
+	want := []string{`audio Representation "a" has no stored segment: the VOD does not offer it`}
+	if got := unstoredLines(rt); !slices.Equal(got, want) {
+		t.Fatalf("after publishing a VOD without its audio, vod_warnings = %q, want %q among them", rt.vod.warnings(), want)
+	}
+
+	if err := os.Rename(aside, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, whole := m.publishVOD(context.Background(), rt, publishRefetched); !whole {
+		t.Fatal("refetched publication not whole")
+	}
+	if got := unstoredLines(rt); len(got) != 0 {
+		t.Errorf("after the audio was stored, vod_warnings still has %q", got)
+	}
+}
+
+// A VOD restored at start names the Representation it holds nothing of too:
+// the line is worked out from what is stored, not kept from the transition.
+// Here the video's init is stored and none of its segments, as when every
+// segment request failed.
+func TestRestoredVODNamesARepresentationWithNothingStored(t *testing.T) {
+	_, rt, _ := vodChannel(t, "ch", func(dataDir string) {
+		seedClearPeriod(t, dataDir, "ch", "p")
+		loc := exportLoc(dataDir, "ch", "p", clearReps[0])
+		for n := 1; n <= clearReps[0].segments; n++ {
+			if err := os.Remove(loc.SegmentPath(uint64(n), store.ExtFMP4)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.Stat(loc.InitPath()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if rt.Mode() != ModeVOD {
+		t.Fatalf("mode = %v, want VOD", rt.Mode())
+	}
+	want := `video Representation "v" (160x90) has no stored segment: the VOD does not offer it`
+	if got := buildStatus(rt).VODWarnings; !slices.Contains(got, want) {
+		t.Errorf("vod_warnings = %q, want %q", got, want)
 	}
 }
