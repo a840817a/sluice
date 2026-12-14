@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a840817a/sluice/internal/index"
 	"github.com/a840817a/sluice/internal/index/indextest"
@@ -438,6 +439,131 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 	})
 }
 
+// The tracks of a live channel are not stored in step, and nothing holds the
+// one that is ahead: the A/V barrier publishes a track's segments while the
+// other track has nothing committed, which is so at a start, before the
+// other's AdaptationSet is in the index, and later whenever all the other has
+// is published. The live window is measured for each Representation. So a
+// track can be listed past a hole in its numbers before the other has a
+// segment there. A cut there would leave the other track out, and a player
+// that loads such a manifest does not take the track up when it comes back.
+// So the cut waits (liveCutWait): the manifest lists what it would without
+// the segments after the hole, until every audio and video AdaptationSet has
+// a segment after it or more than the wait is listed there. A hole at the
+// live edge is no cut while the safe edge still hides it.
+func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	cfg := goldenConfig(ModeLive)
+	cfg.Window = index.Window{Depth: 120 * time.Second, SafeEdge: 6 * time.Second} // the gateway's defaults
+
+	one := func(tr track, n uint64) indextest.Seg {
+		tr.spans = nos(n, n)
+		return at(1000, tr)[0].segs()[0]
+	}
+	v := func(n uint64) indextest.Seg { return one(video("p0", "v0", nil), n) }
+	v1 := func(n uint64) indextest.Seg { return one(video("p0", "v1", nil), n) }
+	a := func(n uint64) indextest.Seg { return one(audio("p0", "a0", nil), n) }
+	// audioFrom is audio segments first to last, stored after the rest.
+	audioFrom := func(first, last uint64) []indextest.Seg {
+		var segs []indextest.Seg
+		for n := first; n <= last; n++ {
+			segs = append(segs, a(n))
+		}
+		return segs
+	}
+	// inStep is segments 1 to last of both tracks, stored one after the other.
+	inStep := func(last uint64, then ...indextest.Seg) []indextest.Seg {
+		var segs []indextest.Seg
+		for n := uint64(1); n <= last; n++ {
+			segs = append(segs, v(n), a(n))
+		}
+		return append(segs, then...)
+	}
+
+	// listing is what the manifest says of one Representation: the numbers
+	// it lists, or that it announces the origin's template, or neither when
+	// the Representation is left out.
+	type listing struct {
+		nos       []uint64
+		announced bool
+	}
+	lists := func(n ...uint64) listing { return listing{nos: n} }
+	leftOut, announced := listing{}, listing{announced: true}
+
+	for _, tc := range []struct {
+		name         string
+		stored       []indextest.Seg // in the order ingest commits them
+		video, audio listing
+		video1       listing // v1, the second Representation of the video AdaptationSet
+	}{
+		{"start: audio 1 and 3 before any video",
+			[]indextest.Seg{a(1), a(3)}, announced, lists(1), announced},
+		{"start: the hole fills",
+			[]indextest.Seg{a(1), a(3), a(2)}, announced, lists(1, 2, 3), announced},
+		{"start: video short of the cut",
+			[]indextest.Seg{a(1), a(3), v(1), v(2)}, lists(1, 2), lists(1), announced},
+		{"start: video at the cut",
+			[]indextest.Seg{a(1), a(3), v(1), v(2), v(3)}, lists(3), lists(3), leftOut},
+		{"start: video 1 and 3 before any audio",
+			[]indextest.Seg{v(1), v(3)}, lists(1), announced, announced},
+		{"start: one Representation short of the cut is not waited for",
+			[]indextest.Seg{v(1), a(1), v1(1), v(3), a(3)}, lists(3), lists(3), leftOut},
+		{"running: a hole at the live edge is behind the safe edge",
+			inStep(98, a(100)), lists(nums(36, 95)...), lists(nums(38, 97)...), announced},
+		{"running: a lost segment leaves the safe edge with video one segment behind",
+			inStep(98, a(100), v(99), v(100), a(101), v(101), a(102), v(102), a(103)),
+			lists(nums(40, 99)...), lists(nums(41, 98)...), announced},
+		{"running: video catches up",
+			inStep(98, a(100), v(99), v(100), a(101), v(101), a(102), v(102), a(103), v(103)), lists(100), lists(100), leftOut},
+		{"running: video stays behind, 8 s listed after the hole",
+			inStep(98, audioFrom(100, 106)...), lists(nums(36, 95)...), lists(nums(44, 98)...), announced},
+		{"running: video stays behind, 14 s listed after the hole",
+			inStep(98, audioFrom(100, 109)...), leftOut, lists(nums(100, 106)...), leftOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// No AdaptationSet is in the index before its first commit, as in
+			// ingest, and nothing here needs every segment published.
+			ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+			for _, s := range tc.stored {
+				ci.Commit(s.Ref, s.State)
+			}
+			got := serve(t, origin, ci.Snapshot(), cfg)
+			for key, want := range map[string]listing{"p0/v0": tc.video, "p0/v1": tc.video1, "p0/a0": tc.audio} {
+				if rep, ok := got.reps[key]; want.announced {
+					if !ok || rep.timeline {
+						t.Errorf("%s = %+v, listed %v; want the origin's template:\n%s", key, rep, ok, got.raw)
+					}
+					continue
+				} else if ok && len(want.nos) == 0 {
+					t.Errorf("%s = %+v, want it left out:\n%s", key, rep, got.raw)
+				}
+				got.lists(t, key, want.nos...)
+			}
+		})
+	}
+}
+
+// The wait is for the newest period only: once a later period lists a
+// segment, the cut is made at once, as before.
+func TestServedLiveCutDoesNotWaitOnceALaterPeriodLists(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`), goldenPeriod("p1", ` start="PT6S"`))
+	ahead := []track{video("p0", "v0", nos(1, 2)), audio("p0", "a0", nos(1, 1, 3, 3))}
+
+	got := serve(t, origin, publish(t, index.PublishAVBarrier, at(1000, ahead...)...), holeConfig(ModeLive))
+	got.lists(t, "p0/v0", 1, 2)
+	got.lists(t, "p0/a0", 1)
+
+	later := append(ahead, video("p1", "v0", nos(1, 1)), audio("p1", "a0", nos(1, 1)))
+	got = serve(t, origin, publish(t, index.PublishAVBarrier, at(1000, later...)...), holeConfig(ModeLive))
+	got.lists(t, "p0/v0")
+	if _, ok := got.reps["p0/v0"]; ok {
+		t.Errorf("p0/v0 is listed, want it left out:\n%s", got.raw)
+	}
+	got.lists(t, "p0/a0", 3)
+	got.lists(t, "p1/v0", 1)
+	got.lists(t, "p1/a0", 1)
+}
+
 // A static source still being downloaded lists the run that has grown from its
 // start, so a segment that arrives out of order is listed once it joins it.
 func TestServedStaticIngestingGrowsAsTheHoleFills(t *testing.T) {
@@ -691,19 +817,27 @@ func TestServedCutWhenTimestampsRewind(t *testing.T) {
 	v := video("p0", "v0", []span{{1, 2, 0}, {3, 3, -98 * v90}, {5, 5, -100 * v90}}) // 1000, 1002, 906, -, 908
 	a := audio("p0", "a0", []span{{1, 1, 0}, {3, 3, -98 * a48}})                     // 1000, -, 906
 	snap := publish(t, index.PublishImmediately, at(1000, v, a)...)
+	// The same with video 5 to 10, 12 s of it: more than a live cut waits
+	// for the audio (liveCutWait).
+	v.spans = []span{{1, 2, 0}, {3, 3, -98 * v90}, {5, 10, -100 * v90}}
+	ahead := publish(t, index.PublishImmediately, at(1000, v, a)...)
 
 	for _, m := range []struct {
 		name string
 		mode Mode
+		snap index.Snapshot
 		v, a []uint64
 	}{
-		{"vod", ModeVOD, []uint64{1}, []uint64{1}},
-		{"static", ModeStatic, []uint64{1}, []uint64{1}},
-		{"static ingesting", ModeStaticIngesting, []uint64{1}, []uint64{1}},
-		{"live", ModeLive, []uint64{5}, nil}, // the audio's newest run ends where the video's starts
+		{"vod", ModeVOD, snap, []uint64{1}, []uint64{1}},
+		{"static", ModeStatic, snap, []uint64{1}, []uint64{1}},
+		{"static ingesting", ModeStaticIngesting, snap, []uint64{1}, []uint64{1}},
+		// The audio's newest run ends where video 5 starts, so the cut there
+		// waits for the audio, and the one behind it is made.
+		{"live", ModeLive, snap, []uint64{3}, []uint64{3}},
+		{"live, the audio stays behind", ModeLive, ahead, nums(5, 10), nil},
 	} {
 		t.Run(m.name, func(t *testing.T) {
-			got := serve(t, origin, snap, holeConfig(m.mode))
+			got := serve(t, origin, m.snap, holeConfig(m.mode))
 			got.wantPeriods(t, "p0")
 			got.lists(t, "p0/v0", m.v...)
 			got.lists(t, "p0/a0", m.a...)

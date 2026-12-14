@@ -38,12 +38,12 @@ covers. The repository directory is still named `mpd` (the project's old name);
   fixtures". A wrong key decrypts without error, so compare with `clear/`.
 - A channel reports VOD before the transition writes its local playlists, so a
   test that hashes the whole channel directory right after VOD races them.
+- A live DASH manifest may list less than is stored, even one track: `waitServedSets`.
 - Front-end logic is tested with `node --test`: the admin UI in
   `internal/web/admin_test.cjs`, the player in `internal/web/player_test.cjs`.
   Both import the `.mjs` modules. The admin tests' contract checks and the
   player's fake Shaka `Player` are described in `docs/agents/testing.md`.
-- Longer procedures (refactor checks, admin UI and player checks, reproducing a
-  Stop race) are in `docs/agents/testing.md`.
+- Refactor, admin UI and player checks, a Stop race: `docs/agents/testing.md`.
 
 ## Running the gateway by hand
 

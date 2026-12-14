@@ -68,6 +68,26 @@ func (f *fixture) servedTracks(id string) map[string][]setTracks {
 	return servedTracks(f.t, body)
 }
 
+// waitServedSets waits until the served manifest lists want AdaptationSets in
+// period, and returns them. A live manifest can list fewer: once one track is
+// stored more than ten seconds past a hole in its numbers and another has no
+// segment there, the manifest starts after the hole and leaves that track
+// out until it gets there. A test that reads a set by position waits for it
+// here.
+func (f *fixture) waitServedSets(id, period string, want int) []setTracks {
+	f.t.Helper()
+	var sets []setTracks
+	waitFor(f.t, fmt.Sprintf("the manifest of %s to list %d AdaptationSets in period %s", id, want, period), func() bool {
+		code, body := f.get("/v1/channels/" + id + "/manifest.mpd")
+		if code != http.StatusOK {
+			return false
+		}
+		sets = servedTracks(f.t, body)[period]
+		return len(sets) == want
+	})
+	return sets
+}
+
 // tracksSource serves testdata/tracks/dash, the static source with a Label on
 // every AdaptationSet and an AudioChannelConfiguration on each audio
 // Representation.
