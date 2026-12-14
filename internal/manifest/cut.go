@@ -77,8 +77,8 @@ type servedRun struct {
 	dropped map[string]bool
 	// cut are the periods the run cuts at a time: the one in which timed
 	// audio or video has a hole in its numbers. A Representation of such a
-	// period that the cut empties is left out, and is not announced from the
-	// origin's template either.
+	// period that the cut empties is left out, and is not named with nothing
+	// listed either.
 	cut map[string]bool
 }
 

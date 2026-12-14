@@ -165,8 +165,8 @@ func TestDASHManifestOfAStoredHoleListsOneRun(t *testing.T) {
 }
 
 // listedBySet reads which segment numbers a served manifest lists for each
-// AdaptationSet, by contentType: none for one it announces by a template
-// without a timeline, and no entry for one it leaves out.
+// AdaptationSet, by contentType: none for one it names with nothing listed,
+// and no entry for one it leaves out.
 func listedBySet(t *testing.T, mpd []byte) map[string][]uint64 {
 	t.Helper()
 	var doc struct {

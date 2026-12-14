@@ -11,7 +11,9 @@
         </SegmentTemplate>
       </Representation>
       <Representation id="v1" width="320" height="180" bandwidth="400000" codecs="avc1.64001f">
-        <SegmentTemplate duration="180000" timescale="90000" media="v1/channels/ch1/segments/p0/v1/$Number%09d$.m4s" initialization="v1/channels/ch1/init/p0/v1.mp4" startNumber="1" presentationTimeOffset="9000"/>
+        <SegmentTemplate timescale="90000" media="v1/channels/ch1/segments/p0/v1/$Number%09d$.m4s" initialization="v1/channels/ch1/init/p0/v1.mp4" startNumber="1">
+          <SegmentTimeline/>
+        </SegmentTemplate>
       </Representation>
     </AdaptationSet>
     <AdaptationSet mimeType="audio/mp4" contentType="audio">

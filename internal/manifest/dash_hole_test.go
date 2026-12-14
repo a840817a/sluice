@@ -25,7 +25,8 @@ type servedRep struct {
 	startNumber uint64
 	pto         uint64
 	end         int64 // where the last listed segment ends, in ticks
-	timeline    bool  // false: the origin's template, announced before any segment is stored
+	timeline    bool  // false: named before any segment is stored
+	empty       bool  // named with a SegmentTimeline that has no entry, as a dynamic manifest does
 }
 
 type servedPeriod struct {
@@ -100,8 +101,8 @@ func serveParsed(t *testing.T, p *imdp.ParsedMPD, snap index.Snapshot, cfg Gener
 			for _, rep := range set.Reps {
 				key := period.ID + "/" + rep.ID
 				tmpl := rep.Template
-				if tmpl.Timeline == nil {
-					got.reps[key] = servedRep{}
+				if tmpl.Timeline == nil || len(tmpl.Timeline.S) == 0 {
+					got.reps[key] = servedRep{empty: tmpl.Timeline != nil}
 					continue
 				}
 				sr := servedRep{timeline: true, startNumber: 1, pto: tmpl.PTO}
@@ -511,7 +512,7 @@ func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
 	}
 
 	// listing is what the manifest says of one Representation: the numbers
-	// it lists, or that it announces the origin's template, or neither when
+	// it lists, or that it names it with nothing to list yet, or neither when
 	// the Representation is left out.
 	type listing struct {
 		nos       []uint64
@@ -560,8 +561,8 @@ func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
 			got := serve(t, origin, ci.Snapshot(), cfg)
 			for key, want := range map[string]listing{"p0/v0": tc.video, "p0/v1": tc.video1, "p0/a0": tc.audio} {
 				if rep, ok := got.reps[key]; want.announced {
-					if !ok || rep.timeline {
-						t.Errorf("%s = %+v, listed %v; want the origin's template:\n%s", key, rep, ok, got.raw)
+					if !ok || !rep.empty {
+						t.Errorf("%s = %+v, listed %v; want an empty SegmentTimeline:\n%s", key, rep, ok, got.raw)
 					}
 					continue
 				} else if ok && len(want.nos) == 0 {
