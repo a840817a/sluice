@@ -494,7 +494,7 @@ const PLAYER_BODY = PLAYER_HTML.slice(PLAYER_HTML.indexOf('<body>') + 6, PLAYER_
 // What the page's markup attributes set on an element, besides the attribute.
 const MARKUP_PROPS = {
   id: (e, v) => { e.id = v; }, class: (e, v) => v.split(/\s+/).forEach(c => e.classList.add(c)),
-  hidden: e => { e.hidden = true; }, title: (e, v) => { e.title = v; }, value: (e, v) => { e.value = v; },
+  hidden: e => { e.hidden = true; }, disabled: e => { e.disabled = true; }, title: (e, v) => { e.title = v; }, value: (e, v) => { e.value = v; },
   type: (e, v) => { e.type = v; }, tabindex: (e, v) => { e.tabIndex = Number(v); },
   style: (e, v) => v.split(';').filter(Boolean).forEach(d => { const [k, x] = d.split(':'); e.style[k.trim()] = x.trim(); }),
 };
@@ -537,7 +537,7 @@ function eventTarget() {
 
 async function pageHarness(t, {
   health = { title: 'Channel One', running: true, manifest_url: '/v1/channels/c1/manifest.m3u8', drm: { playready: false, widevine: false } },
-  healthFails = false, healthResponse = null, supported = true, pip = false, real = false, deferStart = false, refusePlay = false, liveSource = false,
+  healthFails = false, healthResponse = null, supported = true, ready = true, pip = false, real = false, deferStart = false, refusePlay = false, liveSource = false,
   storage = mapStorage(), textTracks = () => [], audioTracks = () => [],
 } = {}) {
   const { SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG } = await playbackModule, timeline = await timelineModule;
@@ -693,6 +693,9 @@ async function pageHarness(t, {
       else health$.resolve({ ok: true, json: async () => health });
       fire(document, 'DOMContentLoaded');
       await pg.settle();
+      // The first load finished, as it has by the time a viewer presses anything;
+      // a test of the page before that passes ready: false.
+      if (ready && supported && !healthFails && !real) playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
     },
   };
   t.after(() => fire(window, 'pagehide'));
@@ -1502,7 +1505,7 @@ test('Home and End on the progress bar go to the start and the end of what can b
   assert.deepEqual(take(), [0, 120]);
   // A live channel's bar spans its seek range; End is the live edge.
   pg.shakaPlayer.range = { start: 300, end: 420 };
-  pg.playback.emit({ type: 'state', state: { ...LOADING, live: true } });
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: true } });
   press('Home'); press('End');
   assert.deepEqual(take(), [300, 420]);
   // Other keys and modified ones are not the bar's.
@@ -4115,4 +4118,113 @@ test('the iPhone fullscreen path leaves an ended video ended: no resume, replay 
   assert.deepEqual(pg.playback.plays(), []);
   assert.equal(pg.face().name, '重播');
   assert.match(PLAYER_HTML, /<svg id="ico-replay" viewBox="0 0 24 24" style="display:none">/);
+});
+
+
+// ── Controls that would do nothing are disabled ─────────────────────────────
+test('which controls and keys wait for the player, as pure data', async () => {
+  const c = await controlsModule;
+  assert.deepEqual([[false, false], [true, false], [false, true], [true, true], [undefined, undefined]].map(([ready, failed]) => c.canAct({ ready, failed })),
+    [false, true, false, false, false]);
+  assert.deepEqual(c.NEEDS_PLAYER_BUTTONS, ['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'trk-btn', 'qual-btn', 'btn-pip']);
+  const actions = ['toggle', 'back', 'forward', 'backLong', 'forwardLong', 'louder', 'quieter', 'mute', 'fullscreen', 'pip', 'subtitles', 'closeMenu', 'seekTo'];
+  assert.deepEqual(actions.filter(a => !c.keyActs(a, false)),
+    ['toggle', 'back', 'forward', 'backLong', 'forwardLong', 'pip', 'subtitles', 'seekTo']);
+  assert.deepEqual(actions.filter(a => !c.keyActs(a, true)), []);
+});
+
+// What the markup says before any script runs.
+const markupOf = id => PLAYER_HTML.match(new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*>`))[0];
+// A control's state: disabled for a button, aria-disabled for the slider, and
+// whether Tab would stop there.
+const stateOf = pg => Object.fromEntries([...['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'trk-btn', 'qual-btn', 'btn-pip', 'btn-mute', 'btn-fs'].map(id => [id, pg.el(id).disabled]),
+  ['prog-wrap', pg.el('prog-wrap').getAttribute('aria-disabled') === 'true' && pg.el('prog-wrap').tabIndex < 0]]);
+const ALL_WAIT = { 'btn-play': true, 'btn-back': true, 'btn-fwd': true, 'btn-live': true, 'trk-btn': true, 'qual-btn': true, 'btn-pip': true, 'btn-mute': false, 'btn-fs': false, 'prog-wrap': true };
+const ALL_ABLE = Object.fromEntries(Object.keys(ALL_WAIT).map(k => [k, false]));
+
+test('every control that needs the player is disabled in the markup, before any script runs', () => {
+  for (const id of ['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'trk-btn', 'qual-btn', 'btn-pip']) {
+    assert.match(markupOf(id), /\sdisabled[\s>]/, id);
+  }
+  for (const id of ['btn-mute', 'btn-fs']) assert.doesNotMatch(markupOf(id), /disabled/, id);
+  assert.match(markupOf('prog-wrap'), /aria-disabled="true"/);
+  assert.match(markupOf('prog-wrap'), /tabindex="-1"/);
+  // Dimmed, and no hover or pointer for what does nothing.
+  const css = pageCSS();
+  assert.match(css, /\.ibtn:disabled \{ opacity: \.4; cursor: default; \}/);
+  assert.match(css, /\.ibtn:disabled:hover \{ background: none; \}/);
+  assert.match(css, /#prog-wrap\[aria-disabled="true"\] \{ opacity: \.4; cursor: default; \}/);
+});
+
+test('from load until the player can act, and after a fatal error, the controls that would do nothing are disabled', async t => {
+  const pg = await pageHarness(t, { ready: false, pip: true });
+  assert.deepEqual(stateOf(pg), ALL_WAIT, 'before the load');
+  // Loading is under way: still waiting.
+  pg.playback.emit({ type: 'state', state: { ...LOADING, loading: true } });
+  assert.deepEqual(stateOf(pg), ALL_WAIT);
+  // The load finished: they can act, and the focus did not move.
+  pg.el('btn-fs').focus();
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  assert.deepEqual(stateOf(pg), ALL_ABLE);
+  assert.equal(pg.el('prog-wrap').tabIndex, 0);
+  assert.equal(pg.el('prog-wrap').getAttribute('aria-disabled'), 'false');
+  assert.equal(pg.document.activeElement, pg.el('btn-fs'), 'no focus jump');
+  // A fatal error: disabled again, with the mute button and fullscreen alive.
+  pg.playback.emit({ type: 'error', message: 'x', detail: '', retry: true });
+  assert.deepEqual(stateOf(pg), ALL_WAIT, 'after a fatal error');
+  // A new attempt that loads clears it.
+  pg.playback.emit({ type: 'loaded', initial: false });
+  assert.deepEqual(stateOf(pg), ALL_ABLE);
+  pg.playback.emit({ type: 'recovering' });
+  assert.deepEqual(stateOf(pg), ALL_ABLE, 'a recovery is not a fatal error');
+});
+
+test('an unsupported browser leaves the controls disabled', async t => {
+  const pg = await pageHarness(t, { supported: false });
+  assert.deepEqual(stateOf(pg), ALL_WAIT);
+});
+
+test('the progress bar does nothing while it is disabled: pointer, Home and End', async t => {
+  const pg = await pageHarness(t, { ready: false }), bar = pg.el('prog-wrap');
+  bar.rect = { left: 0, width: 1000 };
+  pg.fire(bar, 'pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 500 });
+  pg.fire(bar, 'pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 500 });
+  pg.fire(bar, 'keydown', keydown('Home')); pg.fire(bar, 'keydown', keydown('End'));
+  pg.fire(bar, 'pointerenter', { pointerType: 'mouse', clientX: 500 });
+  assert.deepEqual(pg.playback.seeks(), []);
+  assert.equal(pg.el('prog-tip').classList.contains('show'), false);
+  assert.equal(pg.el('prog-wrap').classList.contains('dragging'), false);
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  pg.fire(bar, 'pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 500 });
+  assert.deepEqual(pg.playback.seeks(), [50]);
+});
+
+test('keys follow the same rule: a key that does nothing shows nothing', async t => {
+  const pg = await keyboardPage(t, {});
+  pg.playback.emit({ type: 'state', state: { ...LOADING } });   // the player cannot act
+  pg.el('seek-toast').classList.remove('show');
+  const acted = [];
+  for (const key of ['k', ' ', 'ArrowLeft', 'ArrowRight', 'j', 'l', 'c', '3', 'i']) {
+    const r = pg.press(key);
+    acted.push([key, r.did.filter(d => d !== 'controls shown'), toastOf(pg).up]);
+  }
+  assert.deepEqual(acted.filter(([, did, up]) => did.length || up), []);
+  assert.deepEqual(pg.playback.calls.filter(c => c[0] !== 'start'), []);
+  // Mute, volume and fullscreen work, and say so.
+  assert.deepEqual(pg.press('m').did.filter(d => d !== 'controls shown'), ['mute true']);
+  assert.equal(toastOf(pg).text, '靜音');
+  assert.equal(pg.press('ArrowUp').did.some(d => d.startsWith('volume')), true);
+  assert.equal(pg.press('f').did.includes('fullscreen'), true);
+  // The surface taps and the Media Session do nothing either.
+  pg.el('wrap').clientWidth = 1000;
+  pg.fire('wrap', 'pointerdown', { pointerType: 'mouse' }); pg.fire(pg.video, 'click', { clientX: 500 });
+  await pg.clock.advance(1000);   // a single tap would play or pause
+  pg.fire('wrap', 'pointerdown', { pointerType: 'mouse' }); pg.fire(pg.video, 'click', { clientX: 900 });
+  await pg.clock.advance(100);
+  pg.fire('wrap', 'pointerdown', { pointerType: 'mouse' }); pg.fire(pg.video, 'click', { clientX: 900 });
+  await pg.clock.advance(1000);
+  assert.deepEqual(pg.playback.calls.filter(c => c[0] === 'seek' || c[0] === 'play'), []);
+  // Able again: the same keys act.
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  assert.deepEqual(pg.press('ArrowRight').did.filter(d => d !== 'controls shown'), ['seek 10']);
 });

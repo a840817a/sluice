@@ -26,3 +26,17 @@ export function playFace({ paused, ended, live }) {
   if (ended && !live) return { name: '重播', icon: 'replay' };
   return paused ? { name: '播放', icon: 'play' } : { name: '暫停', icon: 'pause' };
 }
+
+// Whether the controls that need a player to act can: from the page's load
+// until the first load has finished they cannot, and after a fatal error they
+// cannot again. The mute and volume controls and fullscreen do not wait: they
+// work on the page's own video element.
+export const canAct = ({ ready, failed }) => !!ready && !failed;
+
+// The ids of the buttons that do nothing without it.
+export const NEEDS_PLAYER_BUTTONS = ['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'trk-btn', 'qual-btn', 'btn-pip'];
+
+// The keyboard follows the buttons. These are the shortcut actions (keys.mjs)
+// that need the player; the volume, mute, fullscreen and Escape keys do not.
+const KEYS_NEEDING_PLAYER = new Set(['toggle', 'back', 'forward', 'backLong', 'forwardLong', 'subtitles', 'seekTo', 'pip']);
+export const keyActs = (action, able) => able || !KEYS_NEEDING_PLAYER.has(action);
