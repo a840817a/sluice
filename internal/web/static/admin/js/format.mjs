@@ -54,7 +54,7 @@ export function duration(totalSeconds) {
 
 /**
  * A channel's resolved history (status.history) in words: 全部保留,
- * 上限 7 天・500 GiB (one limit alone shows alone), 只保留直播視窗.
+ * 上限 7 天 · 500 GiB (one limit alone shows alone), 只保留直播視窗.
  */
 export function historyText({ mode, max_age_seconds, max_bytes } = {}) {
   if (mode === 'window') return '只保留直播視窗';
@@ -62,7 +62,7 @@ export function historyText({ mode, max_age_seconds, max_bytes } = {}) {
     const limits = [];
     if (max_age_seconds) limits.push(duration(max_age_seconds));
     if (max_bytes) limits.push(bytes(max_bytes));
-    return `上限 ${limits.join('・')}`;
+    return `上限 ${limits.join(' · ')}`;
   }
   return '全部保留';
 }
@@ -266,13 +266,35 @@ export function exportLine(job) {
   return `匯出${label}`;
 }
 
-/** A timestamp as local "MM-DD HH:MM", or '' when absent or unparseable. */
-export function shortTime(iso) {
+const pad2 = n => String(n).padStart(2, '0');
+
+/**
+ * A timestamp as local "MM-DD HH:MM" when it falls in the year of `now`
+ * (milliseconds, as Date.now() gives), else "YYYY-MM-DD HH:MM"; '' when absent
+ * or unparseable. Without the year a time of last December would read as this
+ * one's. fullTime says the rest, for the element's title.
+ */
+export function shortTime(iso, now = Date.now()) {
   const t = Date.parse(iso);
   if (!t) return '';
   const d = new Date(t);
-  const p = n => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const date = `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `${d.getFullYear()}-`;
+  return `${year}${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
+ * A timestamp as local "YYYY-MM-DD HH:MM:SS UTC+8": the date with its year,
+ * the seconds, and the zone the clock is in as an offset from UTC. '' when
+ * absent or unparseable.
+ */
+export function fullTime(iso) {
+  const t = Date.parse(iso);
+  if (!t) return '';
+  const d = new Date(t);
+  const east = -d.getTimezoneOffset();
+  const zone = `UTC${east < 0 ? '-' : '+'}${Math.floor(Math.abs(east) / 60)}${Math.abs(east) % 60 ? `:${pad2(Math.abs(east) % 60)}` : ''}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())} ${zone}`;
 }
 
 /** Missing segment numbers of one Hole, e.g. "#3–5, #9"; long lists end in "…". */
@@ -327,7 +349,7 @@ const ERROR_TEXT = {
   'history/required': '「有上限」要填最長保存時間或容量上限，至少一項。',
   'history_max_age/invalid_value': '最長保存時間的格式不正確：請用 168h、90m 這樣的時間長度（沒有「天」），不能是負數。',
   'history_max_age/not_applicable': '只有「有上限」才能設定最長保存時間。',
-  'history_max_bytes/invalid_value': '容量上限的格式不正確：請用 500GiB、100MiB 這樣的大小。',
+  'history_max_bytes/invalid_value': '容量上限的格式不正確：請用 500 GiB、100 MiB 這樣的大小。',
   'history_max_bytes/not_applicable': '只有「有上限」才能設定容量上限。',
   'content_keys/not_applicable': '只有 DASH 來源選擇「入庫時解密」的頻道才能使用解密金鑰。',
   'content_keys/required': '請輸入至少一組解密金鑰（每行一組 kid:key）。',

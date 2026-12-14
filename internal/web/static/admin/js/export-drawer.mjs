@@ -313,7 +313,7 @@ export function exportRowView(job, showChannel) {
       name: { text: job.filename, attrs: { title: job.filename || '' } },
       channel: { hidden: !showChannel, text: showChannel ? job.channel_id : '' },
       size: { text: size },
-      time: { text: fmt.shortTime(job.created_at) },
+      time: { text: fmt.shortTime(job.created_at), attrs: { title: fmt.fullTime(job.created_at) || null } },
       error: { hidden: !error.text, entries: error.text ? [fmt.noteEntry(error.text, error.detail)] : [] },
       download: { hidden: job.state !== 'completed' },
       cancel: { hidden: !active },

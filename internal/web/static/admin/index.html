@@ -11,8 +11,8 @@
 <!-- Header key/value row -->
 <template id="headerRowTpl">
   <div class="header-row">
-    <input class="hdr-name"  placeholder="Header 名稱">
-    <input class="hdr-value" placeholder="值">
+    <input class="hdr-name"  placeholder="Header 名稱" aria-label="Header 名稱">
+    <input class="hdr-value" placeholder="值" aria-label="Header 值">
     <button type="button" class="btn-remove" title="移除" aria-label="移除">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
     </button>
@@ -48,7 +48,7 @@
         <div class="r-fig r-bw" data-f="cellBw"><span class="vh">頻寬 </span><span class="mono" data-f="statBw"></span><span class="u" data-f="statBwU"></span></div>
         <div class="r-fig r-head" data-f="cellHead" hidden>
           <span class="vh">進度 </span>
-          <progress class="prog-bar" data-f="progBar" hidden></progress>
+          <progress class="prog-bar" data-f="progBar" aria-label="進度" hidden></progress>
           <span class="r-headline"><span data-f="progMain"></span><span class="u" data-f="progUnit"></span></span>
         </div>
         <div class="r-fig r-stored" data-f="cellStored"><span class="vh">已存 </span><span class="mono" data-f="statBytes"></span><span class="u" data-f="statBytesU"></span></div>
@@ -79,7 +79,7 @@
       <p class="note warn" data-f="decryptWarning" hidden></p>
       <p class="note warn" data-f="ingestHold" hidden></p>
 
-      <div class="prog-meta" aria-live="polite">
+      <div class="prog-meta">
         <span data-f="factSegs"></span>
         <span data-f="metaRate"></span>
         <span data-f="metaEta"></span>
@@ -90,8 +90,8 @@
       </div>
 
       <div class="ch-export-prog" data-f="exportBox" hidden>
-        <div class="prog-meta" aria-live="polite"><span data-f="exportLine"></span></div>
-        <progress class="prog-bar" data-f="exportBar" hidden></progress>
+        <div class="prog-meta"><span data-f="exportLine"></span></div>
+        <progress class="prog-bar" data-f="exportBar" aria-label="匯出進度" hidden></progress>
       </div>
 
       <!-- What the channel's directory holds now: not 已存, which counts what it
@@ -142,7 +142,7 @@
         <summary data-f="keysSummary">解密金鑰</summary>
         <p class="ch-key-ids mono" data-f="keyIds"></p>
         <form class="ch-keys-form" data-keys-form>
-          <textarea name="content_keys" class="mono" rows="2" spellcheck="false" autocomplete="off"
+          <textarea name="content_keys" class="mono" rows="2" spellcheck="false" autocomplete="off" aria-label="解密金鑰"
             placeholder="每行一組 kid:key（各 32 位十六進位）"></textarea>
           <p class="note err" data-f="keysError" role="alert" hidden></p>
           <button type="submit" class="btn">新增金鑰</button>
@@ -222,8 +222,12 @@
   <div class="fsec">
     <div class="sec-label">來源</div>
     <div class="field full">
-      <label>標題（選填）</label>
-      <input name="title" placeholder="我的直播頻道">
+      <label data-for="source-url">來源 URL <span class="req">*</span><span class="tag restart" data-restart hidden>需重啟</span></label>
+      <input name="source_url" data-role="source-url" class="mono" placeholder="https://cdn.example.com/stream.mpd" aria-required="true">
+    </div>
+    <div class="field full">
+      <label data-for="title">標題（選填）</label>
+      <input name="title" data-role="title" placeholder="我的直播頻道">
     </div>
     <div class="grid-2">
       <!-- Two-option fields are radio groups drawn as a segmented control: both
@@ -247,14 +251,10 @@
       </fieldset>
     </div>
     <div class="field full" data-role="keys-field" hidden>
-      <label>解密金鑰 <span class="req">*</span></label>
-      <textarea name="content_keys" class="mono" rows="3" spellcheck="false" autocomplete="off"
+      <label data-for="content-keys">解密金鑰 <span class="req">*</span></label>
+      <textarea name="content_keys" data-role="content-keys" class="mono" rows="3" spellcheck="false" autocomplete="off"
         placeholder="每行一組 kid:key（各 32 位十六進位）"></textarea>
       <span class="hint">新增後只顯示 KID；之後可以在頻道的「解密金鑰」新增金鑰，已有金鑰的 KID 不能更改。</span>
-    </div>
-    <div class="field full">
-      <label>來源 URL <span class="req">*</span><span class="tag restart" data-restart hidden>需重啟</span></label>
-      <input name="source_url" data-role="source-url" class="mono" placeholder="https://cdn.example.com/stream.mpd" aria-required="true">
     </div>
   </div>
 
@@ -263,12 +263,12 @@
     <div class="grid-2">
       <div class="field">
         <label class="inline-checkbox"><input type="checkbox" name="enable_playready">PlayReady</label>
-        <input name="playready_license_url" class="mono" placeholder="https://drm.example.com/pr">
+        <input name="playready_license_url" class="mono" aria-label="PlayReady 授權 URL" placeholder="https://drm.example.com/pr">
         <span class="hint" data-role="playready-hint" hidden>PlayReady 尚未啟用：manifest 不會標示它，授權請求也會被拒絕。勾選上方的 PlayReady 即可啟用。</span>
       </div>
       <div class="field">
         <label class="inline-checkbox"><input type="checkbox" name="enable_widevine">Widevine</label>
-        <input name="widevine_license_url" class="mono" placeholder="https://drm.example.com/wv">
+        <input name="widevine_license_url" class="mono" aria-label="Widevine 授權 URL" placeholder="https://drm.example.com/wv">
         <span class="hint" data-role="widevine-hint" hidden>Widevine 尚未啟用：manifest 不會標示它，授權請求也會被拒絕。勾選上方的 Widevine 即可啟用。</span>
       </div>
     </div>
@@ -296,7 +296,7 @@
         </div>
         <div class="field">
           <label>容量上限<span class="tag restart" data-restart hidden>需重啟</span></label>
-          <input name="history_max_bytes" aria-label="容量上限" class="mono" placeholder="例如 500GiB" autocomplete="off" spellcheck="false">
+          <input name="history_max_bytes" aria-label="容量上限" class="mono" placeholder="例如 500 GiB" autocomplete="off" spellcheck="false">
         </div>
       </div>
       <span class="hint">超過保存時間或容量（先到者為準）的舊片段會被刪除；直播視窗內的片段一律保留。</span>
@@ -349,13 +349,12 @@
       <!-- The page's totals, on the heading's own line so the list starts
            high. Channels that need attention are not counted here: they are
            the list's first group, and the 需要處理 filter carries their number. -->
-      <ul class="summary">
-        <li><span class="fig mono" data-sum="total">–</span>頻道</li>
-        <li><span class="fig mono" data-sum="running">–</span>執行中</li>
-        <li><span class="fig mono" data-sum="throughput">–</span>總吞吐</li>
-        <li><span class="fig mono" data-sum="stored">–</span>已存</li>
-        <li><span class="fig mono" id="diskUsed">–</span>磁碟已用</li>
-        <li><span class="fig mono" id="diskFree">–</span>磁碟剩餘</li>
+      <ul class="summary" id="summary">
+        <li><span class="fig mono" data-sum="total">—</span>頻道</li>
+        <li><span class="fig mono" data-sum="running">—</span>執行中</li>
+        <li><span class="fig mono" data-sum="throughput">—</span>總吞吐</li>
+        <li><span class="fig mono" id="diskUsed">—</span>磁碟已用</li>
+        <li><span class="fig mono" id="diskFree">—</span><span id="diskFreeLabel">磁碟剩餘</span></li>
       </ul>
       <button class="btn btn-primary btn-lg" id="openAdd" type="button">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
@@ -367,10 +366,10 @@
          not one channel's, so it is said here once as well as on each channel. -->
     <p class="note warn" id="lowSpaceNote" role="status" hidden></p>
 
-    <div class="toolbar">
+    <div class="toolbar" id="toolbar">
       <label class="search">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input type="search" id="search" placeholder="搜尋標題、URL 或 ID" autocomplete="off">
+        <input type="search" id="search" aria-label="搜尋標題、URL 或 ID" placeholder="搜尋標題、URL 或 ID" autocomplete="off">
       </label>
       <div class="filters" id="filters" role="group" aria-label="狀態篩選">
         <button type="button" class="pill" data-filter="all" aria-pressed="true">全部 <span class="n" data-count="all">0</span></button>
@@ -411,6 +410,9 @@
       <ul class="export-list" id="leftoverList"></ul>
     </section>
   </main>
+  <!-- As tall as the toast stands while it shows (toast.js), so the toast never
+       sits on the end of the list. -->
+  <div class="toast-room" id="toastRoom" aria-hidden="true"></div>
 </div>
 
 <!-- Add drawer -->
@@ -611,6 +613,11 @@
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
   </button>
 </div>
+
+<!-- Said once when a lost gateway comes back; the loss itself is the toast's.
+     Nothing that changes with a poll is a live region. Outside .shell, so an
+     open drawer's inert page does not silence it. -->
+<p class="vh" id="announce" role="status"></p>
 
 <script type="module" src="/admin/js/main.js"></script>
 </body>

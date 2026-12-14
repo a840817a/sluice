@@ -3,7 +3,7 @@
 import * as api from './api.js';
 import { configFor, fillError, historyFor, isStopped, modeFor, restartFieldsFor } from './items.js';
 import {
-  CHECKBOXES, FormSession, HISTORY_FIELDS, channelBody, drmHints, fieldError, fieldLabel, fieldVisibility,
+  CHECKBOXES, FormSession, HISTORY_FIELDS, channelBody, drmHints, fieldError, fieldIds, fieldLabel, fieldVisibility,
   historyConfirm, keyModeDescription, parseKeyLines, restartFields, shownHistory, sourceURLPlaceholder,
 } from './channel-form.mjs';
 import { confirmAction } from './dialog.js';
@@ -82,23 +82,14 @@ function mountFields(form, prefix, { showRestart, editing = false }) {
   const tpl = document.getElementById('channelFieldsTpl');
   const frag = tpl.content.cloneNode(true);
 
-  const ids = {
-    'source-type': `${prefix}SourceType`,
-    'source-url': `${prefix}SourceURL`,
-    'fetch-headers': `${prefix}FetchHeaders`,
-    'license-headers': `${prefix}LicenseHeaders`,
-    'key-mode': `${prefix}KeyMode`,
-    'key-mode-hint': `${prefix}KeyModeHint`,
-    'key-mode-desc': `${prefix}KeyModeDesc`,
-    'keys-field': `${prefix}KeysField`,
-    'drm-section': `${prefix}DrmSection`,
-    'playready-hint': `${prefix}PlayReadyHint`,
-    'widevine-hint': `${prefix}WidevineHint`,
-    'history': `${prefix}History`,
-    'history-limits': `${prefix}HistoryLimits`,
-  };
+  const ids = fieldIds(prefix);
   frag.querySelectorAll('[data-role]').forEach(el => {
     el.id = ids[el.dataset.role];
+  });
+  // A label points at its field by the id just stamped, so a click on the label
+  // focuses the field and the field is named by it.
+  frag.querySelectorAll('label[data-for]').forEach(el => {
+    el.htmlFor = ids[el.dataset.for];
   });
   // Each "+ 新增" button targets the header list it sits under.
   frag.querySelectorAll('[data-add-header]').forEach(btn => {

@@ -60,6 +60,31 @@ export function keyModeDescription(keyMode) {
   return KEY_MODE_DESC[keyMode] || '';
 }
 
+/**
+ * The id each data-role element of #channelFieldsTpl gets in the form with this
+ * prefix (add, edit). Both forms stamp the same markup into one document, so an
+ * id carries the prefix; forms.js also points each label's `for` through this.
+ */
+export function fieldIds(prefix) {
+  return {
+    'title': `${prefix}TitleInput`,
+    'source-type': `${prefix}SourceType`,
+    'source-url': `${prefix}SourceURL`,
+    'fetch-headers': `${prefix}FetchHeaders`,
+    'license-headers': `${prefix}LicenseHeaders`,
+    'key-mode': `${prefix}KeyMode`,
+    'key-mode-hint': `${prefix}KeyModeHint`,
+    'key-mode-desc': `${prefix}KeyModeDesc`,
+    'keys-field': `${prefix}KeysField`,
+    'content-keys': `${prefix}ContentKeys`,
+    'drm-section': `${prefix}DrmSection`,
+    'playready-hint': `${prefix}PlayReadyHint`,
+    'widevine-hint': `${prefix}WidevineHint`,
+    'history': `${prefix}History`,
+    'history-limits': `${prefix}HistoryLimits`,
+  };
+}
+
 /** The source URL's placeholder, which follows the protocol. */
 export function sourceURLPlaceholder(sourceType) {
   return sourceType === 'hls'
@@ -146,7 +171,7 @@ export function channelBody(values, { keepEmptyHeaders, stored = null }) {
   const body = {};
   Object.entries(values).forEach(([k, v]) => {
     if (LISTS.includes(k) || CHECKBOXES.includes(k) || !applies(k)) return;
-    if (keepEmptyHeaders || v) body[k] = v;
+    if (keepEmptyHeaders || v) body[k] = k === 'history_max_bytes' ? sizeForServer(v) : v;
   });
   body.enabled = true;
   // The textarea holds one kid:key per line and the API wants a list. Keys only
@@ -193,11 +218,26 @@ function parseAge(text) {
   return Math.round(total * 1e6) / 1e6;
 }
 
+// A size as the form takes it: digits, then a unit, with or without a space
+// between (「500 GiB」 is how the hint spells it).
+const SIZE_TEXT = /^(\d+)\s*(B|KiB|MiB|GiB|TiB)$/;
+
+/**
+ * A size field's text as the server wants it: the server reads 500GiB and not
+ * 500 GiB, so the space the operator may type is dropped. Anything that is not
+ * a size is sent as typed, for the server to refuse.
+ */
+export function sizeForServer(text) {
+  const s = String(text ?? '').trim();
+  const m = SIZE_TEXT.exec(s);
+  return m ? `${m[1]}${m[2]}` : s;
+}
+
 /** A size such as 500GiB or 0 in bytes, as the server reads it; '' is 0, anything else is null. */
 function parseSize(text) {
   const s = String(text ?? '').trim();
   if (s === '' || s === '0') return 0n;
-  const m = /^(\d+)(B|KiB|MiB|GiB|TiB)$/.exec(s);
+  const m = SIZE_TEXT.exec(s);
   return m ? BigInt(m[1]) * SIZE_UNITS[m[2]] : null;
 }
 

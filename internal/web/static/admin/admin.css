@@ -557,9 +557,14 @@ table.tracks .r { text-align: right; }
   box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 .segmented input:disabled { cursor: default; }
-.segmented:has(input:disabled) { opacity: .6; }
-.segmented:has(input:disabled) label:hover span { color: var(--text-muted); }
-.segmented:has(input:disabled) input:checked + span { color: var(--accent); }
+/* A control that cannot change is flat and neutral, not dimmed: opacity would
+ * pull its text under 4.5:1. The chosen option keeps a fill but loses the
+ * accent, and nothing reacts to the pointer. */
+.segmented:has(input:disabled) { background: var(--surface); border-color: var(--border-subtle); }
+.segmented:has(input:disabled) label { cursor: default; }
+.segmented:has(input:disabled) span,
+.segmented:has(input:disabled) label:hover span { color: var(--text-faint); }
+.segmented:has(input:disabled) input:checked + span { background: var(--surface-3); color: var(--text-2); box-shadow: none; }
 .segmented[aria-invalid="true"] { border-color: var(--danger); }
 .fsec { display: flex; flex-direction: column; gap: 14px; }
 .sec-label {
@@ -692,6 +697,10 @@ table.tracks .r { text-align: right; }
 #exportError { overflow-wrap: anywhere; }
 
 /* ── Misc ── */
+/* The room toast.js keeps at the end of the page while the toast shows; in the
+ * shell's column it is the last thing, below the content's own padding. */
+.toast-room { flex: none; }
+
 /* ── Toast ──
  * Fixed to the viewport so the result of an action is seen wherever the page
  * is scrolled, and above the overlays (z-index 100). */

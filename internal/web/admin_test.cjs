@@ -328,8 +328,21 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
     const limits = [nodes.get(`${prefix}Form`).elements.history_max_age, nodes.get(`${prefix}Form`).elements.history_max_bytes];
     add(`${prefix}HistoryLimits`, { hidden: true, querySelectorAll: () => limits });
   }
-  const fragment = { querySelectorAll: () => [], querySelector: () => ({ hidden: true, remove() {} }) };
-  add('channelFieldsTpl', { content: { cloneNode: () => fragment } });
+  // The fields template as a fragment holds, for the two selectors that stamp
+  // ids: its data-role elements and the labels that point at one.
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
+  const stamped = {
+    '[data-role]': () => [...fieldsTpl.matchAll(/data-role="([\w-]+)"/g)].map(m => Object.assign(fakeEl(), { dataset: { role: m[1] } })),
+    'label[data-for]': () => [...fieldsTpl.matchAll(/<label data-for="([\w-]+)"/g)].map(m => Object.assign(fakeEl('label'), { dataset: { for: m[1] } })),
+  };
+  const mounts = [];
+  const fragment = () => {
+    const els = Object.fromEntries(Object.entries(stamped).map(([sel, make]) => [sel, make()]));
+    mounts.push(els);
+    return { querySelectorAll: sel => els[sel] || [], querySelector: () => ({ hidden: true, remove() {} }) };
+  };
+  add('channelFieldsTpl', { content: { cloneNode: fragment } });
   // A header row, as loadHeaders stamps it. The fake lists no rows back, so a
   // header the body carries came from the stored config, not from the form.
   const row = () => {
@@ -366,7 +379,7 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
   Object.defineProperty(ctx, 'configFor', { get: () => id => named('PublicConfig', configFor(id)), set: fn => { configFor = fn; }, configurable: true });
   ctx.configure({ message: (...args) => messages.push(args), changed() {} });
   ctx.initForms();
-  return { ctx, page, node: id => nodes.get(id), setHistory: v => { historyNow = v; }, setMode: v => { modeNow = v; }, setStopped: v => { stoppedNow = v; }, calls, messages, submit: id => nodes.get(id).listeners.submit({ preventDefault() {} }) };
+  return { ctx, page, mounts, node: id => nodes.get(id), setHistory: v => { historyNow = v; }, setMode: v => { modeNow = v; }, setStopped: v => { stoppedNow = v; }, calls, messages, submit: id => nodes.get(id).listeners.submit({ preventDefault() {} }) };
 }
 
 test('busy while in flight', async () => {
@@ -2106,9 +2119,10 @@ test('the summary adds up what running channels move and hold', () => {
     d: { status: { running: false, mode: 'live' } },
   });
   assert.deepEqual(
-    [s.total, s.running, s.stopped, s.bytesPerSec, s.bytes],
-    [4, 3, 1, 1000, 5120],
+    [s.total, s.running, s.stopped, s.bytesPerSec],
+    [4, 3, 1, 1000],
   );
+  assert.equal('bytes' in s, false, 'what the channels hold is on their rows, not in the page summary');
 });
 
 test('channels are grouped: needing attention first, then healthy, then stopped, each by id', () => {
@@ -2656,9 +2670,22 @@ test('the form offers all, limited and window, with the limits under limited alo
   const limits = fields.match(/data-role="history-limits"[^>]*>([\s\S]*?)<span class="hint">([^<]*)<\/span>/);
   assert.ok(limits, 'a limits block');
   assert.match(limits[1], /<label>最長保存時間<[\s\S]*name="history_max_age"[^>]*placeholder="例如 168h"/);
-  assert.match(limits[1], /<label>容量上限<[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500GiB"/);
+  assert.match(limits[1], /<label>容量上限<[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500 GiB"/);
   assert.equal(limits[2], '超過保存時間或容量（先到者為準）的舊片段會被刪除；直播視窗內的片段一律保留。');
   assert.match(fields, /data-role="history-limits" hidden/, 'hidden until limited is chosen');
+});
+
+test('a size typed with or without a space is sent to the server without one, and an error says it with one', () => {
+  const body = size => channelForm.channelBody({ source_type: 'dash', key_mode: 'passthrough', history: 'limited', history_max_age: '168h', history_max_bytes: size, fetch_headers: [], license_headers: [] }, { keepEmptyHeaders: false });
+  for (const [typed, sent] of [['500GiB', '500GiB'], ['500 GiB', '500GiB'], [' 500  GiB ', '500GiB'], ['0 B', '0B'], ['', undefined], ['500 GB', '500 GB'], ['five GiB', 'five GiB']]) {
+    assert.equal(body(typed).history_max_bytes, sent, JSON.stringify(typed));
+  }
+  assert.equal(body('500 GiB').history_max_age, '168h', 'the age is not touched');
+  assert.equal(channelForm.restartFields(['history_max_bytes'], { history: 'limited', history_max_bytes: '500GiB' }, { history: 'limited', history_max_age: '', history_max_bytes: '500 GiB' }).length, 0, 'the same size with a space is no change');
+  const text = fmt.failureText('無法儲存', { field: 'history_max_bytes', code: 'invalid_value' }).text;
+  assert.match(text, /請用 500 GiB、100 MiB 這樣的大小/);
+  // The age's example has no space: a duration has none.
+  assert.match(fmt.failureText('', { field: 'history_max_age', code: 'invalid_value' }).text, /168h、90m/);
 });
 
 test('the history limits are shown and sent for limited alone', () => {
@@ -2735,7 +2762,7 @@ test('the detail says what history the channel runs under, one limit alone shown
   const line = history => view(diskStatus({ history })).historyLine;
   assert.deepEqual(line({ mode: 'all' }), { text: '全部保留' });
   assert.deepEqual(line({ mode: 'window' }), { text: '只保留直播視窗' });
-  assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400, max_bytes: 500 * 2 ** 30 }), { text: '上限 7 天・500 GiB' });
+  assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400, max_bytes: 500 * 2 ** 30 }), { text: '上限 7 天 · 500 GiB' });
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 7 * 86400 }), { text: '上限 7 天' });
   assert.deepEqual(line({ mode: 'limited', max_bytes: 500 * 2 ** 30 }), { text: '上限 500 GiB' });
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 5400 }), { text: '上限 1 小時 30 分' });
@@ -2825,6 +2852,8 @@ test('historyConfirm asks only when the resolved history comes to delete more', 
     // What the server's validation answers is not decided here.
     ['an age with a day unit', H('all'), H('limited', '7d'), DEF_ALL, 'on_expire', null],
     ['a negative age', H('all'), H('limited', '-1h'), DEF_ALL, 'on_expire', null],
+    ['a size typed with a space is the same size', H('limited', '', '500GiB'), H('limited', '', '500 GiB'), DEF_ALL, 'on_expire', null],
+    ['a size typed with a space and lowered', H('limited', '', '500GiB'), H('limited', '', '400 GiB'), DEF_ALL, 'on_expire', 'lowered'],
     ['a size without a unit', H('all'), H('limited', '', '500'), DEF_ALL, 'on_expire', null],
     ['a size in GB', H('all'), H('limited', '', '500GB'), DEF_ALL, 'on_expire', null],
     ['limited with no limit', H('all'), H('limited'), DEF_ALL, 'on_expire', null],
@@ -3250,17 +3279,17 @@ test('summary colours appear only above zero', () => {
   assert.equal(busy['count.degraded'].hot, true);
 });
 
-test('the summary says counts, rate and storage as text, each a figure and its unit', () => {
+test('the summary says counts and rate as text, each a figure and its unit, in the unit words the rows use', () => {
   const v = dashboard.summaryView({
     total: 1234, running: 2, degraded: 2, bytesPerSec: 2048, bytes: 1024,
     live: 1, ingesting: 0, vod: 1, stopped: 0,
   });
-  assert.deepEqual([v.total.text, v.running.text, v.throughput.text, v.stored.text], ['1,234', '2', '2.0 KiB/s', '1.0 KiB']);
+  assert.deepEqual([v.total.text, v.running.text, v.throughput.text], ['1,234', '2', '2.0 KiB/秒']);
+  assert.equal('stored' in v, false, 'the page summary has no 已存: each row has its own');
   assert.equal(v['count.live'].text, '1');
   assert.equal(v['count.stopped'].text, '0');
   const none = dashboard.summaryView({ total: 0, running: 0, degraded: 0, bytesPerSec: 0, bytes: 0, live: 0, ingesting: 0, vod: 0, stopped: 0 });
   assert.equal(none.throughput.text, '—');
-  assert.equal(none.stored.text, '—');
 });
 
 test('the page leaves validation to the server, labels briefly, and stacks a header row on a phone', () => {
@@ -3281,6 +3310,143 @@ test('the page leaves validation to the server, labels briefly, and stacks a hea
   assert.match(phone, /\.header-row \{ grid-template-columns: minmax\(0, 1fr\) var\(--h-touch\);/);
   assert.match(phone, /\.header-row \.hdr-name \{ grid-column: 1 \/ -1; \}/);
 });
+
+test('mounting the fields gives each field and the label that names it the form\'s own id', () => {
+  const h = formsDom();
+  assert.equal(h.mounts.length, 2, 'the add and the edit form each mount the fields once');
+  const [els] = h.mounts;
+  const byRole = Object.fromEntries(els['[data-role]'].map(e => [e.dataset.role, e.id]));
+  assert.equal(byRole['source-url'], 'addSourceURL');
+  for (const label of els['label[data-for]']) {
+    assert.equal(label.htmlFor, byRole[label.dataset.for], `the label for ${label.dataset.for}`);
+    assert.ok(label.htmlFor.startsWith('add') || label.htmlFor.startsWith('edit'));
+  }
+  assert.deepEqual(els['label[data-for]'].map(l => l.dataset.for).sort(), ['content-keys', 'source-url', 'title']);
+});
+
+test('the add and edit forms ask for the source URL first and the title second, the other fields in their order, and the first field is what an opened drawer focuses', () => {
+  const fields = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const names = [];
+  for (const m of fields.matchAll(/<(?:input|textarea|select)\b[^>]*\bname="(\w+)"/g)) if (!names.includes(m[1])) names.push(m[1]);
+  assert.deepEqual(names, ['source_url', 'title', 'source_type', 'key_mode', 'content_keys', 'enable_playready', 'playready_license_url',
+    'enable_widevine', 'widevine_license_url', 'forward_client_ip', 'history', 'history_max_age', 'history_max_bytes']);
+  // overlay.js focuses the first input that is not a checkbox, in document order.
+  const first = [...fields.matchAll(/<input\b[^>]*>/g)].map(m => m[0]).find(tag => !/type="checkbox"/.test(tag));
+  assert.match(first, /name="source_url"/);
+  assert.match(fs.readFileSync(`${__dirname}/static/admin/js/overlay.js`, 'utf8'), /querySelector\('input:not\(\[type="checkbox"\]\)'\)/);
+  // The labels read as they did: the title says it is optional.
+  assert.match(fields, /<label data-for="title">標題（選填）<\/label>/);
+});
+
+test('every text field, select and progress bar of the page has a name, and a visible label points at its field', () => {
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
+  // The shared fields: a label names the field it has data-for, which forms.js
+  // turns into `for` with the id the form's prefix gives that field.
+  const roles = new Map([...fieldsTpl.matchAll(/<(input|textarea|select)\b[^>]*\bdata-role="([\w-]+)"/g)].map(m => [m[2], m[1]]));
+  const pointed = [...fieldsTpl.matchAll(/<label data-for="([\w-]+)">/g)].map(m => m[1]);
+  assert.deepEqual([...pointed].sort(), ['content-keys', 'source-url', 'title']);
+  for (const role of pointed) assert.ok(roles.has(role), `a label points at ${role}, which no field of the template has`);
+  // Both forms are in one document: no id is shared, and every role has one.
+  const add = channelForm.fieldIds('add'), edit = channelForm.fieldIds('edit');
+  const allRoles = [...fieldsTpl.matchAll(/data-role="([\w-]+)"/g)].map(m => m[1]);
+  for (const role of new Set(allRoles)) assert.ok(add[role] && edit[role] && add[role] !== edit[role], `${role} has an id in each form`);
+  assert.equal(new Set([...Object.values(add), ...Object.values(edit)]).size, Object.keys(add).length * 2);
+  // No other element of the page already has the id a form stamps.
+  const declared = [...html.replace(fieldsTpl, '').matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+  for (const id of [...Object.values(add), ...Object.values(edit)]) assert.ok(!declared.includes(id), `${id} is taken`);
+
+  // Every control that is not a checkbox or radio inside its own label has a
+  // name: aria-label, a label with for, or a label pointing at it.
+  const labelled = new Set([...html.matchAll(/<label[^>]*\bfor="([^"]+)"/g)].map(m => m[1]));
+  const nameless = [];
+  for (const m of html.matchAll(/<(input|textarea|select|progress)\b([^>]*)>/g)) {
+    const attrs = m[2];
+    if (/type="(checkbox|radio)"/.test(attrs)) continue;
+    const id = (attrs.match(/\bid="([^"]+)"/) || [])[1];
+    const role = (attrs.match(/data-role="([\w-]+)"/) || [])[1];
+    if (/\baria-label="[^"]+"/.test(attrs) || (id && labelled.has(id)) || (role && pointed.includes(role))) continue;
+    nameless.push(m[0]);
+  }
+  assert.deepEqual(nameless, []);
+  // The names are the words the page shows.
+  const named = tag => [...html.matchAll(new RegExp(`<${tag}\\b[^>]*aria-label="([^"]+)"`, 'g'))].map(m => m[1]);
+  assert.deepEqual(named('progress'), ['進度', '匯出進度']);
+  assert.ok(named('input').includes('搜尋標題、URL 或 ID'));
+  assert.ok(named('input').includes('PlayReady 授權 URL') && named('input').includes('Widevine 授權 URL'));
+  assert.ok(named('input').includes('Header 名稱') && named('input').includes('Header 值'));
+  assert.ok(named('textarea').includes('解密金鑰'));
+});
+
+test('the options of a disabled segmented control read at 4.5:1 on what is behind them, and still look disabled', () => {
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const tokens = Object.fromEntries([...css.slice(0, css.indexOf('}')).matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})\b/gi)].map(m => [m[1], m[2]]));
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.trim().replace(/\s+/g, ' '), body]);
+  // Every declaration that applies to a selector, later ones over earlier ones.
+  const decl = (sel, prop) => {
+    let value = null;
+    for (const [selectors, body] of rules) {
+      if (!selectors.split(',').map(x => x.trim()).includes(sel)) continue;
+      const m = body.match(new RegExp(`(?:^|[;\\s])${prop}:\\s*([^;]+)`));
+      if (m) value = m[1].trim();
+    }
+    return value;
+  };
+  const colour = v => { const m = /^var\((--[\w-]+)\)$/.exec(v || ''); assert.ok(m && tokens[m[1]], `${v} is a token`); return tokens[m[1]]; };
+  const lum = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+
+  const off = '.segmented:has(input:disabled)';
+  // The box sits on the drawer, which is opaque; nothing here may be dimmed
+  // with opacity, which is what put the text under 4.5:1.
+  for (const [sel, body] of rules) if (sel.includes(off)) assert.doesNotMatch(body, /opacity/, `${sel} dims`);
+  const drawer = colour(decl('.drawer', 'background'));
+  const box = colour(decl(off, 'background'));
+  assert.equal(box, drawer, 'the box is flat on the drawer, so the drawer is what is behind an unchosen option');
+  const unchosen = colour(decl(`${off} span`, 'color'));
+  const chosen = colour(decl(`${off} input:checked + span`, 'color'));
+  const chosenBg = colour(decl(`${off} input:checked + span`, 'background'));
+  assert.ok(contrast(unchosen, box) >= 4.5, `an unchosen option is ${contrast(unchosen, box).toFixed(2)}:1`);
+  assert.ok(contrast(chosen, chosenBg) >= 4.5, `the chosen option is ${contrast(chosen, chosenBg).toFixed(2)}:1`);
+  // Still disabled: not the colours of an enabled one, no reaction to the pointer.
+  assert.notEqual(unchosen, colour(decl('.segmented span', 'color')));
+  assert.notEqual(chosen, colour(decl('.segmented input:checked + span', 'color')));
+  assert.notEqual(chosenBg, colour(decl('.segmented input:checked + span', 'background')));
+  assert.equal(decl(`${off} label:hover span`, 'color'), decl(`${off} span`, 'color'), 'hover changes nothing');
+  assert.equal(decl(`${off} label`, 'cursor'), 'default');
+  assert.equal(decl('.segmented input:disabled', 'cursor'), 'default');
+});
+
+test('the page words its Chinese with full-width brackets and colons, an em dash for no value and one middle dot', () => {
+  const dir = `${__dirname}/static/admin`;
+  const files = ['index.html', ...fs.readdirSync(`${dir}/js`).map(f => `js/${f}`)];
+  const offences = [];
+  for (const f of files) {
+    let inComment = false;
+    fs.readFileSync(`${dir}/${f}`, 'utf8').split('\n').forEach((line, i) => {
+      const t = line.trim();
+      if (f === 'index.html') {
+        if (t.startsWith('<!--') || inComment) { inComment = !t.includes('-->'); return; }
+      } else if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) return;
+      const text = line.replace(/\$\{[^}]*\}/g, 'X');
+      // A missing value is —, never – (an en dash is for a range such as #3–5);
+      // the middle dot is · and not ・.
+      if (/・|•|∙|‧/.test(text)) offences.push(`${f}:${i + 1} a middle dot other than ·`);
+      if (/–/.test(text.replace('`#X–X`', ''))) offences.push(`${f}:${i + 1} an en dash`);
+      // ASCII brackets and colons that belong to a Chinese sentence. What is not
+      // a sentence of ours stays ASCII: the key format kid:key, a URL scheme.
+      const ascii = text.replace(/kid:key/g, 'KIDKEY').replace(/https?:\/\//g, 'URL');
+      if (/[一-鿿][^'"`<>]{0,25}[():,;]|[():,;][^'"`<>]{0,25}[一-鿿]/.test(ascii)) offences.push(`${f}:${i + 1} ASCII punctuation in Chinese: ${t.slice(0, 80)}`);
+    });
+  }
+  assert.deepEqual(offences, []);
+  // The summary's placeholders are the em dash, as a row's missing figure is.
+  const html = fs.readFileSync(`${dir}/index.html`, 'utf8');
+  assert.equal([...html.matchAll(/<ul class="summary"[^>]*>([\s\S]*?)<\/ul>/g)][0][1].match(/>—<\/span>/g).length, 5);
+  });
 
 test('the page has a place for every summary figure and filter count, and no other', () => {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
@@ -3419,15 +3585,55 @@ function toastDom() {
   const els = {};
   const el = id => (els[id] ||= Object.assign(fakeEl(), { id, dataset: {} }));
   el('msg').hidden = true;
+  // The toast stands 24px above the bottom of an 800px viewport and is `tall`
+  // px high; #toastRoom is the element the page keeps clear with.
+  const stand = { tall: 60 };
+  el('msg').getBoundingClientRect = () => ({ top: 800 - 24 - stand.tall });
+  el('toastRoom').style = { height: '' };
+  const observed = [];
   const timers = new Map();
   let next = 0;
   const ctx = domHarness('toast.js', {
     document: { getElementById: el },
+    innerHeight: 800,
+    ResizeObserver: class { constructor(fn) { observed.push(fn); } observe() {} },
     setTimeout(fn, delay) { timers.set(++next, { fn, delay }); return next; },
     clearTimeout(id) { timers.delete(id); },
   });
-  return { ctx, el, timers };
+  return { ctx, el, timers, stand, observed };
 }
+
+test('the page keeps room for the toast at its end while the toast shows, as the toast is tall, and gives it back', () => {
+  const h = toastDom();
+  const room = () => h.el('toastRoom').style.height;
+  assert.equal(room(), '', 'no toast, no room');
+  h.ctx.showMsg('還原成直播失敗。', 'err', { detail: 'channel is not in VOD mode' });
+  assert.equal(room(), `${60 + 24 + 16}px`, 'its height, its distance from the bottom and a gap');
+  h.stand.tall = 140; // a longer message, or a narrower window, makes it taller
+  h.ctx.showMsg('另一則更長的訊息', 'err');
+  assert.equal(room(), `${140 + 24 + 16}px`, 'a replaced message');
+  h.stand.tall = 200; // the toast wrapping again on resize, with the message unchanged
+  assert.equal(h.observed.length, 1, 'the toast is watched for size changes');
+  h.observed[0]();
+  assert.equal(room(), `${200 + 24 + 16}px`);
+  h.ctx.clearMsg();
+  assert.equal(room(), '', 'the extra room goes with the toast');
+  h.ctx.showMsg('已重啟', 'ok');
+  assert.notEqual(room(), '');
+  h.timers.forEach(t => t.fn());
+  assert.equal(room(), '', 'a message that clears itself gives it back too');
+  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<div class="toast-room" id="toastRoom" aria-hidden="true"><\/div>\n<\/div>/, 'the last thing in the shell');
+});
+
+test('announce writes the status region and nothing else, and says the same words again after a reset', () => {
+  const h = toastDom();
+  h.ctx.announce('gateway 已連線');
+  assert.equal(h.el('announce').textContent, 'gateway 已連線');
+  h.ctx.announce('');
+  assert.equal(h.el('announce').textContent, '');
+  assert.equal(h.el('msg').hidden, true, 'the toast is not touched');
+  assert.equal(h.el('msgText').textContent, '');
+});
 
 test('the toast shows untranslated server words on their own line, and errors stay until closed', () => {
   const h = toastDom();
@@ -3667,19 +3873,21 @@ test('a detail shows what its directory holds, 計算中 until it is measured, a
 test('the page head says what the disk holds and has free, and 未知 where it cannot say', () => {
   const { diskView } = dashboard;
   const known = diskView({ free_bytes: 120 * 2 ** 30, total_bytes: 500 * 2 ** 30, used_bytes: 3 * 2 ** 30, leftovers: [] });
-  assert.deepEqual([known.used.text, known.free.text, known.leftovers], ['3.0 GiB', '120 GiB / 500 GiB', []]);
+  assert.deepEqual([known.used.text, known.free.text, known.free.label, known.leftovers], ['3.0 GiB', '120 GiB', '磁碟剩餘（共 500 GiB）', []]);
   // A host that cannot report its filesystem still has the gateway's own figure.
   const noFree = diskView({ used_bytes: 1024, leftovers: [] });
-  assert.deepEqual([noFree.used.text, noFree.free.text], ['1.0 KiB', '未知']);
+  assert.deepEqual([noFree.used.text, noFree.free.text, noFree.free.label], ['1.0 KiB', '—', '磁碟剩餘']);
   // A full disk is a figure, not an unknown one.
-  assert.equal(diskView({ free_bytes: 0, total_bytes: 1024, used_bytes: 0, leftovers: [] }).free.text, '0 B / 1.0 KiB');
+  const full = diskView({ free_bytes: 0, total_bytes: 1024, used_bytes: 0, leftovers: [] }).free;
+  assert.deepEqual([full.text, full.label], ['0 B', '磁碟剩餘（共 1.0 KiB）']);
   // A failed call knows neither.
   const failed = diskView(null);
-  assert.deepEqual([failed.used.text, failed.free.text, failed.leftovers], ['未知', '未知', []]);
+  assert.deepEqual([failed.used.text, failed.free.text, failed.free.label, failed.leftovers], ['未知', '—', '磁碟剩餘', []]);
 
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(html, /id="diskUsed">–<\/span>磁碟已用/);
-  assert.match(html, /id="diskFree">–<\/span>磁碟剩餘/);
+  assert.match(html, /id="diskUsed">—<\/span>磁碟已用/);
+  assert.match(html, /id="diskFree">—<\/span><span id="diskFreeLabel">磁碟剩餘<\/span>/);
+  assert.doesNotMatch(html, /已存<\/li>|data-sum="stored"/, 'the summary no longer says 已存');
 });
 
 function diskDom() {
@@ -3703,7 +3911,7 @@ test('the leftover list is hidden when empty, and shows each directory with its 
   const h = diskDom();
   h.disk.renderDisk(diskAnswer([]));
   assert.equal(h.node('leftovers').hidden, true);
-  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent], ['1.0 KiB', '2.0 KiB / 4.0 KiB']);
+  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent, h.node('diskFreeLabel').textContent], ['1.0 KiB', '2.0 KiB', '磁碟剩餘（共 4.0 KiB）']);
 
   h.disk.renderDisk(diskAnswer([
     { name: 'old-a', data_bytes: 1048576, export_bytes: 0 },
@@ -3740,7 +3948,7 @@ test('a failed disk call reads 未知 and hides the leftovers, and does not touc
   const h = diskDom();
   h.disk.renderDisk(diskAnswer([{ name: 'old', data_bytes: 1, export_bytes: 0 }]));
   h.disk.renderDisk(null);
-  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent, h.node('leftovers').hidden], ['未知', '未知', true]);
+  assert.deepEqual([h.node('diskUsed').textContent, h.node('diskFree').textContent, h.node('diskFreeLabel').textContent, h.node('leftovers').hidden], ['未知', '—', '磁碟剩餘', true]);
   assert.equal(h.rowEls().length, 0);
   // The next good answer brings it all back.
   h.disk.renderDisk(diskAnswer([{ name: 'old', data_bytes: 1, export_bytes: 0 }]));
@@ -3804,8 +4012,49 @@ test('with ingest held the notice says so, that content stays and nothing is del
   assert.equal(note.hidden, true);
 });
 
+// The zone a test clock is in, for the duration of fn. Node follows TZ at run time.
+function inZone(zone, fn) {
+  const was = process.env.TZ;
+  process.env.TZ = zone;
+  try { fn(); } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+}
+
+test('a time is MM-DD HH:MM within the current year and carries its year otherwise, and its title says it in full with the zone', () => {
+  inZone('Asia/Taipei', () => {
+    const now = Date.parse('2026-12-14T09:00:00+08:00');
+    const cases = [
+      // [iso, short, full]
+      ['2026-12-13T19:43:05+08:00', '12-13 19:43', '2026-12-13 19:43:05 UTC+8'],
+      ['2026-01-01T00:00:00+08:00', '01-01 00:00', '2026-01-01 00:00:00 UTC+8'],
+      ['2025-12-31T23:59:59+08:00', '2025-12-31 23:59', '2025-12-31 23:59:59 UTC+8'],
+      ['2027-01-01T00:00:00+08:00', '2027-01-01 00:00', '2027-01-01 00:00:00 UTC+8'],
+      ['2026-12-31T16:30:00Z', '2027-01-01 00:30', '2027-01-01 00:30:00 UTC+8'], // the local year decides, not UTC's
+    ];
+    for (const [iso, short, full] of cases) {
+      assert.equal(fmt.shortTime(iso, now), short, iso);
+      assert.equal(fmt.fullTime(iso), full, iso);
+    }
+    // The same instant is this year's or last year's by the clock it is asked at.
+    assert.equal(fmt.shortTime('2026-12-13T19:43:05+08:00', Date.parse('2027-01-02T00:00:00+08:00')), '2026-12-13 19:43');
+    for (const bad of ['', undefined, 'not a time']) assert.deepEqual([fmt.shortTime(bad, now), fmt.fullTime(bad)], ['', ''], String(bad));
+  });
+  inZone('UTC', () => assert.equal(fmt.fullTime('2026-12-13T19:43:05Z'), '2026-12-13 19:43:05 UTC+0'));
+  inZone('America/St_Johns', () => assert.equal(fmt.fullTime('2026-12-13T19:43:05Z'), '2026-12-13 16:13:05 UTC-3:30'));
+  inZone('Asia/Kolkata', () => assert.equal(fmt.fullTime('2026-12-13T19:43:05Z'), '2026-12-14 01:13:05 UTC+5:30'));
+});
+
+test('an Export row shows its time with a title that says it in full', () => {
+  inZone('Asia/Taipei', () => {
+    const row = exportDrawer.exportRowView(named('Job', { id: 'e1', channel_id: 'c', state: 'completed', filename: 'a.mp4', size_bytes: 1, created_at: '2025-12-13T19:43:05+08:00' }), false);
+    assert.deepEqual(plain(row.refs.time), { text: '2025-12-13 19:43', attrs: { title: '2025-12-13 19:43:05 UTC+8' } });
+    const none = exportDrawer.exportRowView(named('Job', { id: 'e1', channel_id: 'c', state: 'queued', filename: 'a.mp4' }), false);
+    assert.deepEqual(plain(none.refs.time), { text: '', attrs: { title: null } });
+  });
+});
+
 test('an item says its ingest is held for low disk space and since when, and keeps its mode badge and group', () => {
-  const since = '2026-12-08T10:15:00Z';
+  // Local June 8th of this year, so the short time carries no year whatever the clock.
+  const since = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
   const hold = (extra = {}) => ({ reason: 'low_disk_space', since, free_bytes: 1, resume_at_bytes: 2, ...extra });
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="ingestHold" hidden><\/p>/);
@@ -3816,14 +4065,17 @@ test('an item says its ingest is held for low disk space and since when, and kee
   const when = fmt.shortTime(since);
   assert.match(when, /^\d\d-\d\d \d\d:\d\d$/);
   const held = view(diskStatus({ ingest_hold: hold() }));
-  assert.deepEqual(held.ingestHold, { hidden: false, text: `擷取暫停：磁碟空間不足（自 ${when} 起）` });
+  assert.deepEqual(plain(held.ingestHold), { hidden: false, text: `擷取暫停：磁碟空間不足（自 ${when} 起）`, attrs: { title: fmt.fullTime(since) } });
+  assert.match(held.ingestHold.attrs.title, /^\d{4}-06-08 10:15:00 UTC[+-]\d/, 'the title has the year, the seconds and the zone');
   assert.equal(held.modeBadge.text, '直播', 'the mode is still shown');
   const ingesting = view(diskStatus({ mode: 'static_ingesting', ingest_hold: hold() }));
   assert.deepEqual([ingesting.modeBadge.text, ingesting.ingestHold.hidden], ['下載中', false]);
 
   // A reason the page has no words for still reads as held; a missing since is left out.
   assert.equal(view(diskStatus({ ingest_hold: hold({ reason: 'something_new' }) })).ingestHold.text, `擷取暫停（自 ${when} 起）`);
-  assert.equal(view(diskStatus({ ingest_hold: hold({ since: undefined }) })).ingestHold.text, '擷取暫停：磁碟空間不足');
+  const noSince = view(diskStatus({ ingest_hold: hold({ since: undefined }) })).ingestHold;
+  assert.equal(noSince.text, '擷取暫停：磁碟空間不足');
+  assert.equal(noSince.attrs.title, null, 'no time, no title');
 
   // It is not a fault of the channel: not degraded, not in 需要處理, not counted as 異常.
   const status = diskStatus({ ingest_hold: hold() });
@@ -3845,10 +4097,10 @@ test('an item says its ingest is held for low disk space and since when, and kee
 });
 
 test('the poll fetches the disk beside the channels, and a disk call that fails still lets the channels draw', async () => {
-  const drawn = [], disks = [], shown = [], cleared = [], seen = {};
+  const drawn = [], disks = [], shown = [], cleared = [], said = [], seen = {};
   let opts = null, diskCall = async () => diskAnswer([]);
   const node = () => Object.assign(fakeEl(), { querySelector: () => null });
-  const document = { getElementById: node, querySelector: node, hidden: false, addEventListener() {} };
+  const document = { getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener() {} };
   const noop = () => {};
   harness('admin/js/main.js', {
     document,
@@ -3866,7 +4118,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
       './menu.js': { initMenus: noop },
       './dialog.js': { initDialog: noop },
       './disk.js': { renderDisk: d => disks.push(d) },
-      './toast.js': { clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
+      './toast.js': { announce: text => said.push(text), clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
     },
   });
   const signal = {};
@@ -3889,6 +4141,29 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   assert.deepEqual(plain(shown), [['無法取得頻道狀態，將持續重試…', 'err', { sticky: true, detail: 'disk on fire' }]]);
   opts.onRecover();
   assert.deepEqual(cleared, ['無法取得頻道狀態，將持續重試…']);
+  // The loss is the toast's to announce; the page's status region only resets,
+  // then says the way back once. A recovery with no toast before it says nothing.
+  assert.deepEqual(said, ['', 'gateway 已連線']);
+  opts.onRecover();
+  opts.onOutage('load-failed', '無法取得頻道狀態');
+  opts.onRecover();
+  assert.deepEqual(said, ['', 'gateway 已連線'], 'one announcement per loss, none for a load that never happened');
+  opts.onOutage('toast', '無法取得頻道狀態，將持續重試…', '');
+  opts.onRecover();
+  assert.deepEqual(said, ['', 'gateway 已連線', '', 'gateway 已連線'], 'the next loss and recovery are announced again');
+});
+
+test('only a message, a notice and the status region are live: no element whose text follows a poll is', () => {
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  // The toast is the one aria-live; the low-space notice and the announcement
+  // region are the only role=status.
+  assert.deepEqual([...html.matchAll(/<[^>]*\baria-live="[^"]*"[^>]*>/g)].map(m => m[0].match(/id="(\w+)"/)[1]), ['msg']);
+  assert.deepEqual([...html.matchAll(/<[^>]*\brole="status"[^>]*>/g)].map(m => m[0].match(/id="(\w+)"/)[1]), ['lowSpaceNote', 'announce']);
+  for (const id of ['channelItemTpl', 'exportRowTpl', 'trackRowTpl', 'leftoverRowTpl']) {
+    assert.doesNotMatch(templateHTML(html, id), /aria-live|role="(status|log|timer)"/, `${id} has a live region`);
+  }
+  assert.doesNotMatch(html.match(/<div class="gw-status"[^>]*>/)[0], /aria-live|role=/, 'the gateway state in the top bar is not live');
+  assert.match(html, /<p class="vh" id="announce" role="status"><\/p>/);
 });
 
 // ── The channel list as rows: what a row and its detail hold ────────────────
@@ -4200,7 +4475,7 @@ function rowsPage() {
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './dialog.js': { initDialog: noop }, './disk.js': { renderDisk: noop },
-      './toast.js': { clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
     },
   });
   const poll = channels => opts.render({ channels: plain(channels), exports: [], disk: null });
@@ -4403,6 +4678,39 @@ test('the column header shows while there are rows, and hides when the list is e
   assert.equal(page.header.hidden, true, 'no channels');
   page.poll(rowsData());
   assert.equal(page.header.hidden, false);
+});
+
+test('with no channels the summary, search, filters and header add button are hidden and the empty list has the one 新增頻道; any channel brings them back', () => {
+  // Before the first answer, and after a failed one, the page shows everything.
+  assert.deepEqual(plain(dashboard.chromeView(null)), { summary: { hidden: false }, toolbar: { hidden: false }, headerAdd: { hidden: false } });
+  assert.deepEqual(plain(dashboard.chromeView(1)), plain(dashboard.chromeView(null)));
+  assert.deepEqual(plain(dashboard.chromeView(0)), { summary: { hidden: true }, toolbar: { hidden: true }, headerAdd: { hidden: true } });
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  for (const tag of ['<ul class="summary" id="summary"', '<div class="toolbar" id="toolbar"', '<button class="btn btn-primary btn-lg" id="openAdd"']) {
+    assert.ok(html.includes(tag), tag);
+  }
+  assert.doesNotMatch(html, /id="(summary|toolbar|openAdd)"[^>]* hidden/, 'nothing starts hidden: a gateway with channels never flashes the empty page');
+  // The search box and the pills are both in the toolbar.
+  const toolbar = html.match(/<div class="toolbar" id="toolbar">([\s\S]*?)\n    <\/div>\n\n    <div class="channels">/)[1];
+  assert.match(toolbar, /id="search"/);
+  assert.match(toolbar, /id="filters"/);
+
+  const page = rowsPage();
+  const shown = () => ['summary', 'toolbar', 'openAdd'].map(id => !page.node(id).hidden);
+  assert.deepEqual(shown(), [true, true, true]);
+  page.poll(rowsData());
+  assert.deepEqual(shown(), [true, true, true]);
+  page.search('zzz');
+  assert.deepEqual(shown(), [true, true, true], 'a filter that matches nothing is not an empty list');
+  page.search('');
+  page.poll({});
+  assert.deepEqual(shown(), [false, false, false], 'the gateway answered with no channels');
+  const adds = page.list.children.flatMap(c => c.children).filter(c => c.dataset && c.dataset.openAdd !== undefined);
+  assert.deepEqual(adds.map(b => b.textContent), ['新增頻道'], 'the empty list has the one add button');
+  page.poll({ a: liveCh('Alpha', 1) });
+  assert.deepEqual(shown(), [true, true, true], 'the first channel brings the page back');
+  page.poll({});
+  assert.deepEqual(shown(), [false, false, false], 'and an emptied list takes it away again');
 });
 
 test('the page gives the row its words: a toggle, a column header of buttons, and a note that closes with the row', () => {

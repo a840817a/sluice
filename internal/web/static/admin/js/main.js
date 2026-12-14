@@ -3,13 +3,13 @@
 import * as api from './api.js';
 import { summarize } from './item-view.mjs';
 import { fillError, initColumns, patchText, renderItems } from './items.js';
-import { createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
+import { chromeView, createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
 import * as forms from './forms.js';
 import * as exportsUI from './exports.js';
 import { initMenus } from './menu.js';
 import { initDialog } from './dialog.js';
 import { renderDisk } from './disk.js';
-import { clearMsg, clearMsgIf, showMsg } from './toast.js';
+import { announce, clearMsg, clearMsgIf, showMsg } from './toast.js';
 
 // ── poll loop ───────────────────────────────────────────────────────────────
 
@@ -35,18 +35,26 @@ const poller = createPoller({
     renderDisk(disk);
     if (disk && disk.history_default) forms.setHistoryDefault(disk.history_default, disk.cleanup);
     renderSummary(summarize(channels || {}));
+    renderChrome(channels ? Object.keys(channels).length : null);
     applyFilter();
   },
   onOutage(kind, text, detail) {
     if (kind === 'toast') {
       outageText = text;
+      announce('');
       showMsg(text, 'err', { sticky: true, detail });
     } else {
       showLoadFailed(text);
     }
   },
+  // The loss was announced by its toast, so the way back is announced once too:
+  // the toast going away says nothing to a screen reader. Only for a loss that
+  // had a toast; one before the first load only had the list.
   onRecover() {
-    if (outageText) clearMsgIf(outageText);
+    if (outageText) {
+      clearMsgIf(outageText);
+      announce('gateway 已連線');
+    }
     outageText = null;
   },
   onHealth: setGateway,
@@ -118,10 +126,18 @@ function renderSummary(s) {
   document.querySelector('[data-sum="running"]').classList.toggle('ok', v.running.hot);
   document.querySelector('[data-filter="degraded"]').classList.toggle('none', !v['count.degraded'].hot);
   setFigure('throughput', v.throughput.text);
-  setFigure('stored', v.stored.text);
 
   for (const chip of ['all', 'live', 'ingesting', 'vod', 'degraded', 'stopped']) {
     setCount(chip, v[`count.${chip}`].text);
+  }
+}
+
+/** Hides the summary, the toolbar and the header's add button while there are no channels. */
+function renderChrome(count) {
+  const view = chromeView(count);
+  for (const [id, part] of [['summary', view.summary], ['toolbar', view.toolbar], ['openAdd', view.headerAdd]]) {
+    const el = document.getElementById(id);
+    if (el.hidden !== part.hidden) el.hidden = part.hidden;
   }
 }
 
