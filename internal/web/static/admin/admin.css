@@ -801,6 +801,14 @@ table.tracks .r { text-align: right; }
   /* An open row's title may run to several lines: the tag stays beside the
    * first, in a box as tall as that line and the toggle's padding. */
   .ch-item.open .r-state { align-self: start; min-height: calc(1.45em + 16px); }
+  /* A channel that is not running has no figures, so its row is one line:
+   * its button follows its tag. The gap is the button's own, so a row with
+   * no button still ends its tag at the row's edge. */
+  .ch-item[data-group="stopped"] .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state act"; column-gap: 0; }
+  .ch-item[data-group="stopped"] .r-figs { display: none; }
+  .ch-item[data-group="stopped"] .r-state { margin-left: 10px; }
+  .ch-item[data-group="stopped"] .r-act .btn { margin-left: 10px; }
+  .ch-item[data-group="stopped"].open .r-act { align-self: start; }
   .r-warn { order: -1; }
   .r-figs { grid-area: figs; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: var(--fs-md); }
   .r-figs .r-fig { text-align: left; overflow: visible; }
