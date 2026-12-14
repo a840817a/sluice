@@ -17,3 +17,12 @@ export function seekMessage(total) {
     ? { text: `倒退 ${-total} 秒`, side: -1 }
     : { text: `快轉 ${total} 秒`, side: +1 };
 }
+
+// What the play button is and says: a finite stream that played to its end
+// offers a replay, a paused video play, a playing one pause. A live stream has
+// no end to reach, so it never offers one. icon is the id suffix of the icon
+// shown (ico-play, ico-pause, ico-replay).
+export function playFace({ paused, ended, live }) {
+  if (ended && !live) return { name: '重播', icon: 'replay' };
+  return paused ? { name: '播放', icon: 'play' } : { name: '暫停', icon: 'pause' };
+}

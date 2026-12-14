@@ -4002,3 +4002,117 @@ test('the message line is placed by its side class: 25% and 75% of the video, ce
   assert.match(cssRule(css, '#seek-toast'), /position: absolute;/);
   assert.match(cssRule(css, '#center'), /position: relative;/);
 });
+
+
+// ── The ended state ─────────────────────────────────────────────────────────
+test('the play button is a replay button for a finite stream at its end, and never for a live one', async () => {
+  const { playFace } = await controlsModule;
+  const table = [
+    // paused, ended, live → name, icon
+    [true, false, false, '播放', 'play'], [false, false, false, '暫停', 'pause'],
+    [true, true, false, '重播', 'replay'], [false, true, false, '重播', 'replay'],
+    [true, true, true, '播放', 'play'], [false, true, true, '暫停', 'pause'],
+    [true, false, true, '播放', 'play'], [false, false, true, '暫停', 'pause'],
+  ];
+  for (const [paused, ended, live, name, icon] of table) {
+    assert.deepEqual(playFace({ paused, ended, live }), { name, icon }, JSON.stringify({ paused, ended, live }));
+  }
+});
+
+// A page whose video has just played to its end, as a browser reports it: the
+// position at the end, paused, `ended`, then the pause and ended events.
+async function endedPage(t, { live = false } = {}) {
+  const pg = await keyboardPage(t, { live });
+  const video = pg.video;
+  video.paused = false; video.currentTime = 50;
+  pg.playback.emit({ type: 'play' });
+  video.currentTime = video.duration; video.paused = true; video.ended = true;
+  pg.fire(video, 'timeupdate'); pg.playback.emit({ type: 'pause' }); pg.fire(video, 'ended');
+  pg.face = () => ({
+    name: pg.el('btn-play').getAttribute('aria-label'), title: pg.el('btn-play').title,
+    icons: ['play', 'pause', 'replay'].filter(k => pg.el(`ico-${k}`).style.display !== 'none'),
+  });
+  return pg;
+}
+
+test('at the end of a finite stream the play button says 重播 with a replay icon, and the controls stay shown', async t => {
+  const pg = await endedPage(t);
+  assert.deepEqual(pg.face(), { name: '重播', title: '重播（Space / K）', icons: ['replay'] });
+  assert.equal(pg.el('overlay').classList.contains('hidden'), false);
+  await pg.clock.advance(10000);
+  assert.equal(pg.el('overlay').classList.contains('hidden'), false, 'the controls stay');
+  // The ended event alone is enough: it shows the replay and the controls.
+  const alone = await keyboardPage(t);
+  alone.video.paused = false; alone.video.currentTime = 50;
+  alone.playback.emit({ type: 'play' });
+  alone.el('overlay').classList.add('hidden');
+  alone.video.currentTime = alone.video.duration; alone.video.ended = true;
+  alone.fire(alone.video, 'ended');
+  assert.equal(alone.el('btn-play').getAttribute('aria-label'), '重播');
+  assert.equal(alone.el('overlay').classList.contains('hidden'), false);
+  // Before the end the same page said 播放 / 暫停.
+  const before = await keyboardPage(t);
+  before.video.paused = true; before.playback.emit({ type: 'pause' });
+  assert.equal(before.el('btn-play').getAttribute('aria-label'), '播放');
+});
+
+test('click, Space and K on the replay button start again from the beginning', async t => {
+  for (const how of ['click', ' ', 'k']) {
+    const pg = await endedPage(t);
+    pg.playback.calls.length = 0;
+    if (how === 'click') pg.fire('btn-play', 'click');
+    else pg.press(how);
+    await pg.settle();
+    assert.deepEqual(pg.playback.seeks(), [0], `${how}: back to the start first`);
+    assert.deepEqual(pg.playback.plays(), [['play', true]], how);
+    const order = pg.playback.calls.map(c => c[0]);
+    assert.ok(order.indexOf('seek') < order.indexOf('play'), `${how}: seek, then play`);
+  }
+  // A browser that leaves `paused` false at the end still replays, not pauses.
+  const odd = await endedPage(t);
+  odd.video.paused = false; odd.fire(odd.video, 'ended');
+  odd.playback.calls.length = 0;
+  odd.fire('btn-play', 'click'); await odd.settle();
+  assert.deepEqual([odd.playback.seeks(), odd.video.pauses], [[0], 0]);
+  // A tap on the picture replays too.
+  const pg = await endedPage(t);
+  pg.el('wrap').clientWidth = 1000;
+  pg.fire(pg.video, 'click', { clientX: 500 });
+  await pg.clock.advance(1000);
+  assert.deepEqual(pg.playback.seeks(), [0]);
+});
+
+test('the replay state ends as soon as the position leaves the end, and never holds for a live stream', async t => {
+  const pg = await endedPage(t), video = pg.video;
+  // A seek back: the browser clears ended with the seek.
+  video.currentTime = 20; video.ended = false;
+  pg.fire(video, 'seeking');
+  assert.deepEqual(pg.face().icons, ['play']);
+  assert.equal(pg.face().name, '播放');
+  // Back at the end it is the replay again, noticed by the next progress event, too.
+  video.currentTime = video.duration; video.ended = true;
+  pg.playback.emit({ type: 'progress' });
+  assert.equal(pg.face().name, '重播');
+  // Replaying: playing clears it.
+  video.ended = false; video.paused = false; pg.playback.emit({ type: 'play' });
+  assert.deepEqual(pg.face(), { name: '暫停', title: '暫停（Space / K）', icons: ['pause'] });
+  // Live: a stream that reports ended is not a replay.
+  const live = await endedPage(t, { live: true });
+  assert.deepEqual(live.face(), { name: '播放', title: '播放（Space / K）', icons: ['play'] });
+  // A stream that turns out to be live loses it.
+  const turned = await endedPage(t);
+  turned.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: true } });
+  assert.equal(turned.face().name, '播放');
+});
+
+test('the iPhone fullscreen path leaves an ended video ended: no resume, replay offered', async t => {
+  const pg = await endedPage(t), video = pg.video;
+  pg.playback.calls.length = 0;
+  pg.fire(video, 'webkitbeginfullscreen');
+  pg.fire(video, 'pause');
+  pg.fire(video, 'webkitendfullscreen');
+  await pg.clock.advance(2000);
+  assert.deepEqual(pg.playback.plays(), []);
+  assert.equal(pg.face().name, '重播');
+  assert.match(PLAYER_HTML, /<svg id="ico-replay" viewBox="0 0 24 24" style="display:none">/);
+});
