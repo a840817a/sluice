@@ -5,6 +5,7 @@ import { positionFraction, bufferFraction, timeAt, labelAt, timeDisplay } from '
 import { createSurfaceTaps } from './taps.mjs';
 import { createShortcuts } from './keys.mjs';
 import { fitInViewport } from './menufit.mjs';
+import { FULLSCREEN_REFUSED, muteMessage, seekToMessage, seekMessage } from './controls.mjs';
 const channelID   = location.pathname.split('/').filter(Boolean).pop();
 const prLicURL    = `/v1/channels/${channelID}/license/playready`;
 const wvLicURL    = `/v1/channels/${channelID}/license/widevine`;
@@ -400,15 +401,20 @@ function seek(delta, total = delta) {
   if (!playback) return;
   try {
     playback.seek(video.currentTime + delta);
-    showToast(total < 0 ? `倒退 ${-total} 秒` : `快轉 ${total} 秒`);
+    const { text, side } = seekMessage(total);
+    showToast(text, 800, side);
   } catch (err) {
     console.warn('[seek failed]', err);
     refreshProgress();
   }
 }
 
-function showToast(msg, duration = 800) {
+// side is the half of the video the message is about: -1 the left, +1 the
+// right, 0 (the default) the centre.
+function showToast(msg, duration = 800, side = 0) {
   seekToast.classList.remove('icon');
+  seekToast.classList.toggle('at-left', side < 0);
+  seekToast.classList.toggle('at-right', side > 0);
   seekToast.textContent = msg;
   seekToast.classList.add('show');
   clearTimeout(toastTimer);
@@ -424,6 +430,8 @@ function showCenterIcon(kind, duration = 520) {
   const icon = CENTER_ICONS[kind];
   if (!icon) return;
   seekToast.classList.add('icon');
+  seekToast.classList.remove('at-left');
+  seekToast.classList.remove('at-right');
   seekToast.innerHTML = icon;
   seekToast.classList.add('show');
   clearTimeout(toastTimer);
@@ -915,13 +923,22 @@ function toggleFullscreen() {
   }
 }
 
+// A request the browser refuses, or one it has no API for, is said so: the
+// viewer pressed a button that seemed to do nothing.
 function enterFullscreen() {
-  if (wrap.requestFullscreen) {
-    wrap.requestFullscreen().catch(() => {});
-  } else if (wrap.webkitRequestFullscreen) {
-    wrap.webkitRequestFullscreen();
-  } else if (video.webkitEnterFullscreen) {
-    video.webkitEnterFullscreen();
+  const refused = () => showToast(FULLSCREEN_REFUSED);
+  try {
+    if (wrap.requestFullscreen) {
+      Promise.resolve(wrap.requestFullscreen()).catch(refused);
+    } else if (wrap.webkitRequestFullscreen) {
+      Promise.resolve(wrap.webkitRequestFullscreen()).catch(refused);
+    } else if (video.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
+    } else {
+      refused();
+    }
+  } catch (_) {
+    refused();
   }
 }
 
@@ -1086,13 +1103,17 @@ const SHORTCUT_ACTIONS = {
   forwardLong() { seek(+LONG_SEEK_STEP); showControls(false); },
   louder() { changeVolume(+0.05); showControls(false); },
   quieter() { changeVolume(-0.05); showControls(false); },
-  mute() { setMuted(!video.muted); showControls(false); },
+  mute() {
+    setMuted(!video.muted);
+    showToast(muteMessage(video.muted));
+    showControls(false);
+  },
   fullscreen() { toggleFullscreen(); },
   pip() { togglePip(); },
   subtitles() { if (playback) playback.toggleText(); showControls(false); },
   closeMenu() { closeAllMenus(); },
   seekTo(tenths) {
-    seekToFraction(tenths / 10);
+    if (seekToFraction(tenths / 10)) showToast(seekToMessage(tenths));
     showControls(false);
   },
 };

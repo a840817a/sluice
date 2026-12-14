@@ -128,6 +128,9 @@ button { font-family: inherit; }
   pointer-events: none;
 }
 #seek-toast.show { opacity: 1; }
+/* A seek message sits in the half of the video it is about, centred there. */
+#seek-toast.at-left { left: 25%; transform: translateX(-50%); }
+#seek-toast.at-right { left: 75%; transform: translateX(-50%); }
 #seek-toast.icon {
   width: 72px;
   height: 72px;

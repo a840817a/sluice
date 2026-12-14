@@ -6,6 +6,7 @@ const { domHarness, fakeEl, deferred } = require('./domharness.cjs');
 const playbackModule = import('./static/player/playback.mjs');
 const timelineModule = import('./static/player/timeline.mjs');
 const menufitModule = import('./static/player/menufit.mjs');
+const controlsModule = import('./static/player/controls.mjs');
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
 class Clock {
@@ -669,7 +670,7 @@ async function pageHarness(t, {
   const location = { pathname: '/player/c1', reloads: 0, reload() { this.reloads++; } };
   const page = domHarness('player/page.js', {
     document, window, location, navigator, shaka,
-    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule },
+    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule, './controls.mjs': await controlsModule },
     fetch: url => {
       fetched.push(url);
       if (fetched.length === 1 || laterHealth === undefined) return health$.promise;
@@ -3866,4 +3867,138 @@ test('the cues are lifted above the control bar while it shows, and come down wh
   const css = PLAYER_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
   assert.match(css, /#video::-webkit-media-text-track-container \{[^}]*transform: translateY\(calc\(-1 \* var\(--cue-lift\)\)\);/);
   assert.match(css, /#wrap\.cues-up \{ --cue-lift: \d+px; \}/);
+});
+
+
+// ── Messages for keys that had none, and where a message appears ────────────
+// What the message line shows right now: its text, whether it is up, and the
+// half of the video it is in (-1 left, +1 right, 0 the centre).
+const toastOf = pg => {
+  const toast = pg.el('seek-toast');
+  const side = toast.classList.contains('at-left') ? -1 : toast.classList.contains('at-right') ? 1 : 0;
+  return { text: toast.textContent, up: toast.classList.contains('show'), side };
+};
+
+test('the messages of the controls, as pure functions', async () => {
+  const c = await controlsModule;
+  assert.deepEqual([true, false].map(c.muteMessage), ['靜音', '取消靜音']);
+  assert.deepEqual([0, 3, 9].map(c.seekToMessage), ['跳到 0%', '跳到 30%', '跳到 90%']);
+  assert.deepEqual([-10, -60, -30].map(c.seekMessage), [
+    { text: '倒退 10 秒', side: -1 }, { text: '倒退 60 秒', side: -1 }, { text: '倒退 30 秒', side: -1 }]);
+  assert.deepEqual([10, 60, 20].map(c.seekMessage), [
+    { text: '快轉 10 秒', side: 1 }, { text: '快轉 60 秒', side: 1 }, { text: '快轉 20 秒', side: 1 }]);
+  assert.equal(c.FULLSCREEN_REFUSED, '無法進入全螢幕');
+});
+
+test('M says 靜音 when it mutes and 取消靜音 when it unmutes, in the centre; the button says nothing', async t => {
+  const pg = await keyboardPage(t);
+  pg.press('m');
+  assert.deepEqual(toastOf(pg), { text: '靜音', up: true, side: 0 });
+  pg.press('m');
+  assert.deepEqual(toastOf(pg), { text: '取消靜音', up: true, side: 0 });
+  // The mouse on the button: the button itself changes, no message.
+  pg.el('seek-toast').classList.remove('show');
+  pg.fire('btn-mute', 'click');
+  assert.equal(pg.video.muted, true);
+  assert.equal(toastOf(pg).up, false);
+  pg.fire('btn-mute', 'click');
+  assert.equal(toastOf(pg).up, false);
+});
+
+test('a digit key says where it jumped, and says nothing when the jump did not happen', async t => {
+  const pg = await keyboardPage(t);
+  pg.press('3');
+  assert.deepEqual(pg.playback.seeks(), [60]);
+  assert.deepEqual(toastOf(pg), { text: '跳到 30%', up: true, side: 0 });
+  pg.press('0');
+  assert.deepEqual(toastOf(pg), { text: '跳到 0%', up: true, side: 0 });
+  pg.press('9');
+  assert.equal(toastOf(pg).text, '跳到 90%');
+  // A live channel whose range cannot be read: no seek, no message.
+  const live = await keyboardPage(t, { live: true });
+  live.shakaPlayer.seekRange = () => { throw new Error('no range'); };
+  live.press('3');
+  assert.deepEqual([live.playback.seeks(), toastOf(live).up], [[], false]);
+});
+
+test('fullscreen that cannot be entered says so; entering and leaving say nothing', async t => {
+  const refusals = {
+    'a rejected request': pg => { pg.el('wrap').requestFullscreen = () => Promise.reject(new Error('denied')); },
+    'no fullscreen API at all': () => {},
+    'a webkit request that throws': pg => { pg.el('wrap').webkitRequestFullscreen = () => { throw new Error('denied'); }; },
+    'the iPhone video player that throws': pg => { pg.video.webkitEnterFullscreen = () => { throw new Error('not ready'); }; },
+  };
+  for (const [name, set] of Object.entries(refusals)) {
+    const pg = await keyboardPage(t);
+    delete pg.el('wrap').requestFullscreen;
+    set(pg);
+    pg.press('f');
+    await pg.settle();
+    assert.deepEqual(toastOf(pg), { text: '無法進入全螢幕', up: true, side: 0 }, name);
+    // The button asks the same way.
+    pg.el('seek-toast').classList.remove('show');
+    pg.fire('btn-fs', 'click');
+    await pg.settle();
+    assert.equal(toastOf(pg).text, '無法進入全螢幕', name);
+  }
+  // An accepted request, and a way out, show nothing.
+  const pg = await keyboardPage(t), asked = [];
+  pg.el('wrap').requestFullscreen = async () => { asked.push('enter'); };
+  pg.document.exitFullscreen = async () => { asked.push('leave'); };
+  pg.press('f'); await pg.settle();
+  pg.document.fullscreenElement = pg.el('wrap');
+  pg.press('f'); await pg.settle();
+  assert.deepEqual([asked, toastOf(pg).up], [['enter', 'leave'], false]);
+  // A leave that is refused stays as it was: no message.
+  pg.document.exitFullscreen = () => Promise.reject(new Error('no'));
+  pg.press('f'); await pg.settle();
+  assert.equal(toastOf(pg).up, false);
+});
+
+test('a seek message is on the side it refers to, centred in that half; the others stay in the centre', async t => {
+  const pg = await pageHarness(t), wrap = pg.el('wrap'), video = pg.video;
+  wrap.clientWidth = 1000; video.paused = false; video.currentTime = 100; video.duration = 600;
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
+  const dbl = async x => {
+    pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: x });
+    await pg.clock.advance(100);
+    pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: x });
+    const seen = toastOf(pg);
+    await pg.clock.advance(5000);
+    return seen;
+  };
+  assert.deepEqual(await dbl(200), { text: '倒退 10 秒', up: true, side: -1 });
+  assert.deepEqual(await dbl(800), { text: '快轉 10 秒', up: true, side: 1 });
+  // A run of taps keeps adding up, on its side.
+  pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: 900 });
+  await pg.clock.advance(100);
+  pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: 900 });
+  await pg.clock.advance(100);
+  pg.fire('wrap', 'pointerdown', { pointerType: 'touch' }); pg.fire(video, 'click', { clientX: 900 });
+  assert.deepEqual(toastOf(pg), { text: '快轉 20 秒', up: true, side: 1 });
+  await pg.clock.advance(5000);
+  // The arrow keys the same.
+  const key = (k, mods) => { pg.fire(wrap, 'keydown', keydown(k, mods)); return toastOf(pg); };
+  assert.deepEqual(key('ArrowLeft'), { text: '倒退 10 秒', up: true, side: -1 });
+  assert.deepEqual(key('ArrowRight'), { text: '快轉 10 秒', up: true, side: 1 });
+  assert.deepEqual(key('ArrowLeft', { shiftKey: true }), { text: '倒退 60 秒', up: true, side: -1 });
+  // The buttons are keys too.
+  pg.fire('btn-back', 'click');
+  assert.deepEqual(toastOf(pg), { text: '倒退 10 秒', up: true, side: -1 });
+  // Everything else: the centre, and after a side message the side is gone.
+  assert.deepEqual(key('ArrowUp'), { text: '音量 100%', up: true, side: 0 });
+  assert.equal(key('m').side, 0);
+  assert.deepEqual(key('5'), { text: '跳到 50%', up: true, side: 0 });
+  key('ArrowRight');
+  pg.fire('btn-play', 'click'); await pg.settle();
+  assert.equal(toastOf(pg).side, 0, 'the play and pause icon is in the centre');
+});
+
+test('the message line is placed by its side class: 25% and 75% of the video, centred on that point', () => {
+  const css = pageCSS();
+  assert.match(css, /#seek-toast\.at-left \{ left: 25%; transform: translateX\(-50%\); \}/);
+  assert.match(css, /#seek-toast\.at-right \{ left: 75%; transform: translateX\(-50%\); \}/);
+  // It is an absolute child of the flex row that spans the video's width.
+  assert.match(cssRule(css, '#seek-toast'), /position: absolute;/);
+  assert.match(cssRule(css, '#center'), /position: relative;/);
 });
