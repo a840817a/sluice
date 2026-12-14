@@ -42,6 +42,10 @@ type servedList struct {
 	// presentationTimeOffset. It names one moment for every Representation
 	// of the Period (anchorPeriod), and is taken before any cut.
 	anchorPTS int64
+	// text and offset are the member's: what puts the Representation on
+	// the Period's timeline (see member).
+	text   bool
+	offset float64
 }
 
 // servedRun is the segments a manifest lists, for every Representation its
@@ -82,12 +86,13 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 				if cfg.Mode == ModeLive {
 					segs = projectPublishedSegments(segs, cfg)
 				}
-				run.lists[key] = servedList{segs: segs}
-				members[i] = append(members[i], member{
+				m := member{
 					key:    key,
 					text:   as.MediaType == imdp.MediaText,
 					offset: orig.Addressing("", period, as, rep).Timing().OffsetSeconds(),
-				})
+				}
+				run.lists[key] = servedList{segs: segs, text: m.text, offset: m.offset}
+				members[i] = append(members[i], m)
 			}
 		}
 		anchorPeriod(run.lists, members[i])
@@ -299,17 +304,19 @@ func hasHole(segs []index.SegmentState) bool {
 // manifest lists of it: nothing of a dropped period, and nothing of a
 // Representation the origin description does not name in a period the run cuts,
 // where it would stretch what the cut ended. Elsewhere such a Representation
-// is what the snapshot holds.
-func (r servedRun) forEachRep(fn func(index.RepRef, []index.SegmentState)) {
+// is what the snapshot holds, on the timeline its timestamps are on.
+func (r servedRun) forEachRep(fn func(index.RepRef, servedList)) {
 	r.snap.ForEachRep(func(ref index.RepRef, published []index.SegmentState) {
 		if r.dropped[ref.PeriodID] {
 			return
 		}
-		if list, ok := r.lists[repKey{ref.PeriodID, ref.ASID, ref.RepID}]; ok {
-			published = list.segs
-		} else if r.cut[ref.PeriodID] {
-			return
+		list, ok := r.lists[repKey{ref.PeriodID, ref.ASID, ref.RepID}]
+		if !ok {
+			if r.cut[ref.PeriodID] {
+				return
+			}
+			list = servedList{segs: published, text: ref.MediaType == index.MediaText}
 		}
-		fn(ref, published)
+		fn(ref, list)
 	})
 }
