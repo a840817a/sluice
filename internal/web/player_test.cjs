@@ -415,6 +415,206 @@ test('Live stall first seeks to the edge, then reloads if playback remains stuck
   assert.equal(h.player.unloads, 1);
 });
 
+// What the video can report while the playhead stands still. Only the first
+// says so.
+const STILL = { waiting: h => h.video.emit('waiting'), nothing: () => {},
+  'playing while the rate is 0': h => { h.video.emit('waiting'); h.video.emit('playing'); },
+  // A seek to where there is nothing, which nothing will complete.
+  'a seek that never ends': h => { h.video.seeking = true; h.video.emit('seeking'); h.video.emit('waiting'); } };
+// The seconds at which h is reloaded while it is watched, each second.
+async function reloadsWithin(h, seconds, each = () => {}) {
+  const at = [];
+  for (let s = 1, seen = h.player.unloads; s <= seconds; s++) {
+    await h.clock.advance(1000);
+    if (h.player.unloads !== seen) { seen = h.player.unloads; at.push(s); }
+    each(s);
+  }
+  return at;
+}
+// h plays on for that many seconds, from where it is.
+async function playOn(h, seconds) {
+  for (let s = 0; s < seconds; s++) { h.video.currentTime += 1; h.video.emit('timeupdate'); await h.clock.advance(1000); }
+}
+
+test('playback that does not move for eight seconds is loaded again where it stood, whatever the video reports', async t => {
+  for (const live of [true, false]) for (const [name, report] of Object.entries(STILL)) {
+    const h = await harness(t, { live }), what = `${live ? 'live' : 'VOD'}, ${name}`;
+    await h.playback.start();
+    await h.clock.advance(1000); // past the first resync nudge of a live stream
+    h.video.currentTime = 50; report(h);
+    await h.clock.advance(7900);
+    assert.equal(h.player.unloads, 0, `${what}: not before eight seconds`);
+    await h.clock.advance(3100);
+    assert.deepEqual([h.player.unloads, h.player.loads.at(-1).start, h.video.paused], [1, 50, false], what);
+  }
+});
+
+test('playback that is paused, has ended or still moves is not stuck', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35;
+  await h.clock.advance(6000); h.video.pause(); await h.clock.advance(60000);
+  await h.video.play(); await h.clock.advance(7000);
+  assert.equal(h.player.unloads, 0, 'a pause starts the eight seconds again');
+  h.video.emit('waiting'); await playOn(h, 40);
+  assert.equal(h.player.unloads, 0, 'moving');
+  h.video.ended = true; await h.clock.advance(60000);
+  assert.equal(h.player.unloads, 0, 'ended');
+});
+
+test('a live stall that the edge does not end is reloaded, also when the jump there never completes', async t => {
+  for (const moves of [false, true]) for (const seeks of [false, true]) {
+    const h = await harness(t, { live: true }), name = `range moves ${moves}, seek hangs ${seeks}`;
+    await h.playback.start(); await h.clock.advance(1000);
+    h.video.currentTime = 99; h.video.emit('waiting');
+    let jumps = 0, last = 99;
+    const reloads = await reloadsWithin(h, 100, () => {
+      if (moves) h.player.range = { start: h.player.range.start + 1, end: h.player.range.end + 1 };
+      if (h.player.unloads) { // each reload goes to the edge, and nothing comes there
+        if (h.player.unloads !== h.seen) { h.seen = h.player.unloads; h.behind = h.player.range.end - h.video.currentTime; assert.ok(h.behind <= 2, `${name}: reloaded ${h.behind} s behind`); }
+        return;
+      }
+      if (h.video.currentTime !== last) { jumps++; last = h.video.currentTime; h.video.seeking = seeks; h.video.emit('waiting'); }
+    });
+    assert.equal(jumps, 1, `${name}: one jump`);
+    assert.ok(reloads.length >= 3 && reloads[0] >= 16 && reloads[0] <= 20, `${name}: ${reloads}`);
+  }
+});
+
+test('a live stream that is stuck at its edge is reloaded at once, there', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 99.5; h.video.emit('waiting');
+  await h.clock.advance(10000);
+  assert.equal(h.player.unloads, 1);
+  assert.ok(Math.abs(h.video.currentTime - 99.5) < 0.01);
+});
+
+test('after the jump to the edge, a place the viewer picks, or one reached by playing on, is kept by a reload', async t => {
+  for (const [name, go] of Object.entries({
+    seek: async h => { h.playback.seek(50); },
+    'playing on': async h => { await playOn(h, 9); h.player.range = { start: 10, end: 150 }; },
+  })) {
+    const h = await harness(t, { live: true });
+    await h.playback.start(); await h.clock.advance(1000);
+    h.video.currentTime = 95; h.video.emit('waiting');
+    await h.clock.advance(9000);
+    assert.deepEqual([h.player.unloads, h.video.currentTime], [0, 99.5], `${name}: jumped`);
+    await go(h);
+    const at = h.video.currentTime;
+    await h.clock.advance(11000);
+    assert.deepEqual([h.player.unloads, h.player.loads.at(-1).start], [1, at], name);
+  }
+});
+
+// A live session whose source lists segments up to `listed`, all buffered.
+function lists(h, listed, { buffered = listed, type = 'video' } = {}) {
+  const refs = end => Array.from({ length: end / 2 }, (_, i) => ({ getStartTime: () => i * 2, getEndTime: () => i * 2 + 2 }));
+  const other = type === 'video' ? 'audio' : 'video';
+  h.player.tracks = [{ id: 3, active: true }];
+  h.player.manifest = { variants: [{ id: 3, [type]: { segmentIndex: refs(listed) }, [other]: { segmentIndex: refs(listed + 20) } }] };
+  h.player.buffered = { [type]: [{ start: 0, end: buffered }], [other]: [{ start: 0, end: buffered }] };
+}
+
+test('a live stream whose source lists nothing more is waited for, not reloaded', async t => {
+  for (const type of ['video', 'audio']) {
+    const h = await harness(t, { live: true });
+    await h.playback.start(); await h.clock.advance(1000);
+    h.video.currentTime = 94.4; lists(h, 96, { type });
+    await h.clock.advance(11000);
+    assert.equal(h.state().busy, true, 'the spinner says that it waits');
+    assert.deepEqual(await reloadsWithin(h, 300), [], type);
+    assert.equal(h.video.currentTime, 94.4);
+    assert.equal(h.events.filter(e => e.type === 'toast').length, 0);
+    // It comes back: eight seconds for what is listed now to arrive.
+    lists(h, 98, { type, buffered: 96 });
+    await h.clock.advance(7000);
+    assert.deepEqual([h.player.unloads, h.video.currentTime], [0, 94.4], `${type}: not while the next segment is fetched`);
+    lists(h, 98, { type }); await playOn(h, 1);
+    assert.equal(h.state().busy, false);
+    await h.clock.advance(60000);
+    assert.equal(h.player.unloads, 0, `${type}: it can stop again`);
+    // More is listed and does not play.
+    lists(h, 120, { type, buffered: 98 });
+    await h.clock.advance(12000);
+    assert.ok(h.player.unloads || h.video.currentTime > 99, `${type}: recovered`);
+  }
+});
+
+test('a viewer beyond what a live source makes is taken back once it makes more', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  lists(h, 40); h.player.buffered = { video: [], audio: [] }; h.video.currentTime = 99.5; h.video.seeking = true; h.video.emit('seeking');
+  assert.deepEqual(await reloadsWithin(h, 60), []);
+  lists(h, 44);
+  assert.equal((await reloadsWithin(h, 12)).length, 1);
+});
+
+test('a live stream that waits for its source still ends when its channel turns VOD', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 95.6; lists(h, 96);
+  await h.clock.advance(40000);
+  h.player.live = false;
+  await h.clock.advance(16000);
+  assert.deepEqual([h.state().liveEnded, h.player.unloads], [true, 0]);
+});
+
+test('a reload that has nothing to play is followed by others, one at a time, and none gives up', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35;
+  // As in a browser with no data: play() is settled by data or an unload.
+  let abort = null;
+  const unload = h.player.unload.bind(h.player);
+  h.player.unload = async () => { if (abort) abort(new Error('interrupted by a new load request')); await unload(); };
+  h.video.playHandler = () => { h.video.paused = false; return new Promise((_, reject) => { abort = reject; }); };
+  let loading = 0, most = 0;
+  h.player.loadHandler = async () => { most = Math.max(most, ++loading); await new Promise(r => h.clock.setTimeout(r, 1500)); loading--; };
+  const at = await reloadsWithin(h, 300, () => assert.equal(h.state().loading, loading > 0, 'loading says whether a reload is under way'));
+  assert.deepEqual([at.length, most], [10, 1], `${at}`);
+  assert.ok(at.slice(1).every((s, i) => s - at[i] >= (i ? 30 : 16)), `${at}`);
+  assert.equal(h.events.filter(e => e.type === 'error').length, 0);
+  assert.deepEqual([h.state().loading, h.video.currentTime], [false, 35]);
+});
+
+test('a reload that is slow or retried is not joined by one for a standstill', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35;
+  h.player.unload = async () => { h.player.unloads++; }; // and the video is not paused by it
+  h.player.loadHandler = async () => { await new Promise(r => h.clock.setTimeout(r, 40000)); };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(39000);
+  assert.deepEqual([h.player.unloads, h.player.loads.length], [1, 2]);
+});
+
+test('a standstill neither hastens a reload that is due nor starts one after the last was given up', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35; h.video.emit('waiting');
+  await h.clock.advance(7500); h.player.emit('error', { severity: 2 });
+  await h.clock.advance(900); assert.equal(h.player.unloads, 0);
+  h.player.unload = async () => { h.player.unloads++; };
+  h.player.loadHandler = async () => { throw new Error('offline'); };
+  await h.clock.advance(400000);
+  assert.deepEqual([h.player.unloads, h.events.filter(e => e.type === 'error').length], [6, 1]);
+});
+
+test('reloads that bring nothing to play come at longer intervals, until playback goes on or the viewer seeks', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35; h.video.emit('waiting');
+  const gaps = at => at.map((s, i) => s - (at[i - 1] || 0));
+  const near = (got, want, what) => {
+    assert.equal(got.length, want.length, `${what}: ${got}`);
+    got.forEach((g, i) => assert.ok(g >= want[i] && g <= want[i] + 3, `${what}: ${got}, want ${want}`));
+  };
+  near(gaps(await reloadsWithin(h, 125)), [8, 16, 30, 30, 30], 'stuck');
+  assert.equal(h.events.filter(e => e.type === 'error').length, 0, 'it never gives up');
+  await playOn(h, 3);
+  near(await reloadsWithin(h, 34), [30], 'the few seconds a reload can bring are not playing on');
+  await playOn(h, 12);
+  near(gaps(await reloadsWithin(h, 28)), [8, 16], 'after it played on');
+  h.playback.seek(20);
+  near(await reloadsWithin(h, 12), [8], 'after a seek of the viewer');
+});
+
 test('autoplay falls back to muted playback and notifies the page', async t => {
   const h = await harness(t);
   h.video.playHandler = async () => { if (!h.video.muted) throw Object.assign(new Error('gesture required'), { name: 'NotAllowedError' }); };
@@ -461,11 +661,7 @@ async function turnedSession(t, { poll = true } = {}) {
 const LIVE_ENDED = { liveEnded: true, paused: true, busy: false, unloads: 0 };
 
 test('a session stuck when its channel turned VOD ends instead of reloading, whatever the video reported', async t => {
-  const told = { waiting: h => h.video.emit('waiting'), nothing: () => {},
-    'playing while the rate is 0': h => { h.video.emit('waiting'); h.video.emit('playing'); },
-    // A seek to where the source never got, which nothing will complete.
-    'a seek that never ends': h => { h.video.seeking = true; h.video.emit('seeking'); h.video.emit('waiting'); } };
-  for (const [name, report] of Object.entries(told)) {
+  for (const [name, report] of Object.entries(STILL)) {
     const h = await turnedSession(t);
     assert.deepEqual([h.state().live, h.state().liveEnded], [false, false], `${name}: turning alone ends nothing`);
     report(h);
@@ -499,9 +695,10 @@ test('a critical error or a stall noticed before the mode ends the session too, 
   failed.player.emit('error', { severity: 2 });
   await failed.clock.advance(1000);
   assert.deepEqual(failed.ended(), LIVE_ENDED);
+  assert.equal(failed.events.filter(e => e.type === 'toast').length, 0, 'no retry is announced');
   const stalled = await harness(t, { live: true });
   await stalled.playback.start(); stalled.video.currentTime = 95;
-  await stalled.clock.advance(3000); stalled.video.emit('waiting');
+  await playOn(stalled, 3); stalled.video.emit('waiting');
   // The mode is read every 5 s and the watchdog looks every 2 s: at 12 s the
   // stall is old enough, and the turn at 11 s has not been noticed yet.
   await stalled.clock.advance(8000); stalled.player.live = false;
@@ -550,6 +747,32 @@ test('a reload that finds the channel turned VOD shows the end and does not play
   assert.equal(h.player.unloads, 1);
 });
 
+test('a VOD that a reload found is an ordinary VOD once the viewer plays it', async t => {
+  const found = async () => {
+    const h = await harness(t, { live: true });
+    await h.playback.start(); h.video.currentTime = 50;
+    h.player.loadHandler = async () => { h.player.live = false; };
+    h.player.emit('error', { severity: 2 });
+    await h.clock.advance(1000);
+    assert.equal(h.state().liveEnded, true, 'the end is said first');
+    h.playback.seek(30); await h.playback.play(); await playOn(h, 10);
+    assert.deepEqual([h.state().liveEnded, h.player.unloads], [false, 1]);
+    return h;
+  };
+  for (const [name, stop] of Object.entries({ ...STILL, 'a critical error': h => h.player.emit('error', { severity: 2 }) })) {
+    const h = await found(), at = h.video.currentTime;
+    stop(h); await h.clock.advance(name === 'a critical error' ? 2000 : 12000);
+    assert.deepEqual([h.state().liveEnded, h.video.paused, h.player.unloads, h.player.loads.at(-1).start], [false, false, 2, at], name);
+  }
+  const end = await found();
+  end.video.paused = true; end.video.emit('ended');
+  assert.equal(end.state().liveEnded, false, 'its end is a VOD\'s');
+  const short = await found();
+  shortAudio(short.player); short.video.currentTime = 9.97; short.video.emit('waiting');
+  await short.clock.advance(6000);
+  assert.equal(short.state().audioOver, true, 'and a short audio is told');
+});
+
 test('a live session that is unloaded for a reload has not turned VOD', async t => {
   // Shaka's isLive() is false while nothing is loaded.
   const h = await harness(t, { live: true });
@@ -594,6 +817,12 @@ test('going back or playing on takes the end away, a seek forward does not, and 
   await h.video.play();
   await h.clock.advance(6000);
   assert.equal(h.state().liveEnded, false, 'resumed by the system, and given its eight seconds again');
+  while (!h.state().liveEnded) await h.clock.advance(100);
+  await h.video.play(); // before the next look at the playhead
+  await h.clock.advance(7500);
+  assert.equal(h.state().liveEnded, false, 'also when resumed at once');
+  await h.clock.advance(4500);
+  assert.equal(h.state().liveEnded, true, 'eight, not longer each time');
 });
 
 // A VOD of 100 s playing es, whose segments end at 10 s, beside an en that has
@@ -735,7 +964,9 @@ test('AV resync waits for a playback-ready event or a hidden video', async t => 
   await h.playback.start(); h.video.currentTime = 40;
   await h.clock.advance(400);
   assert.equal(h.video.currentTime, 40.001);
-  await h.clock.advance(299600);
+  h.player.range = { start: 0, end: 400 };
+  await playOn(h, 299);
+  h.video.currentTime = 40.001; await h.clock.advance(600);
   assert.equal(h.video.currentTime, 40.001, 'visible playback is not nudged by the periodic timer');
   h.context.isHidden = true; h.playback.visibilityChanged();
   await h.clock.advance(0);
@@ -1329,6 +1560,34 @@ test('a touch that reveals the controls keeps the bars out of its way until it t
   assert.equal(pg.toggles(), 1);
 });
 
+
+// standstill.mjs: how long playback stands still, on its own.
+test('standstill counts from the look that first saw the place, and waits longer after each reload', async () => {
+  const { createStandstill } = await import('./static/player/standstill.mjs');
+  const video = { paused: false, ended: false, seeking: false, currentTime: 5 };
+  let time = 0, held = false, playsOn = 0;
+  const s = createStandstill({ video, held: () => held, now: () => time, onPlaysOn: () => playsOn++ });
+  const after = ms => { time += ms; return s.look(); };
+  const stuckAfter = () => { for (let ms = 0; ms <= 60000; ms += 1000) { if (s.isStuck()) return ms; time += 1000; } return null; };
+  assert.deepEqual([s.look(), after(3000), after(3000)], [0, 3000, 6000]);
+  held = true; assert.equal(after(5000), 0, 'held');
+  held = false; assert.equal(after(0), 11000, 'the time counted while it was held');
+  video.paused = true; assert.equal(after(0), 0);
+  video.paused = false; assert.equal(after(0), 0, 'a pause seen starts it again');
+  video.ended = true; assert.equal(after(9000), 0);
+  video.ended = false;
+  // A computer that slept between two looks while it played is not stuck.
+  s.look(); video.currentTime = 6; assert.equal(after(3600000), 0);
+  for (const want of [8000, 16000, 30000, 30000]) { assert.equal(stuckAfter(), want); s.reloading(); s.restart(); }
+  // Moving for less than eight seconds, or by a seek, is not playing on.
+  s.look(); video.currentTime += 7; after(7000);
+  video.seeking = true; video.currentTime += 500; after(60000); video.seeking = false;
+  video.currentTime += 300; after(500);
+  assert.deepEqual([playsOn, stuckAfter()], [0, 30000]);
+  video.currentTime += 1; after(1000);
+  assert.deepEqual([playsOn, stuckAfter()], [1, 8000]);
+  s.reloading(); s.reset(); assert.equal(stuckAfter(), 8000);
+});
 
 // timeline.mjs: the bar's rules, on its own.
 test('the timeline rules: fractions, times, labels and the time text', async t => {
@@ -2780,6 +3039,7 @@ async function outage(t, ms, { watchFor = 400000 } = {}) {
   p.emit('error', { severity: 2 });
   let gaveUpAt = null;
   for (let at = 0; at < watchFor && gaveUpAt === null; at += 250) {
+    if (up() && !pg.video.paused) pg.video.currentTime += 0.25;
     t.mock.timers.tick(250); await pg.clock.advance(250); await pg.settle();
     if (pg.el('error-box').classList.contains('show')) gaveUpAt = now() - t0;
   }

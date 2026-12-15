@@ -309,6 +309,11 @@ with the one on `main` after a change that registers or passes a new type.
   not offer one of those that misses more than 10 s of a period
   (`shortAlternatives` in `internal/presentation`). Player-test
   a change there with two audio tracks and two qualities of unequal length.
+- A change to when the player page reloads (`static/player/standstill.mjs`,
+  `recoverStall` in `playback.mjs`) needs a run in a real Chrome with a live
+  source that stops for a minute and comes back. Shaka holds the rate at 0
+  without a `waiting` event there and plays on by itself, and a reload plays
+  the last seconds again; the fake `Player` shows neither.
 - A manifest that lists as live (a live channel, and a live source that
   ended, until its VOD) lists nothing of a period while only its audio or
   only its video holds a segment, for the first 10 s stored, and then lists
