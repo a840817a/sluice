@@ -39,10 +39,9 @@ func cmafIndex(t testing.TB, periodID string, repIDs []string, n int) *index.Cha
 
 func synthOpts() HLSTrackOptions {
 	return HLSTrackOptions{
-		ASID:                  "0",
-		MediaType:             imdp.MediaVideo,
-		MimeType:              "video/mp4",
-		AvailabilityStartTime: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		ASID:      "0",
+		MediaType: imdp.MediaVideo,
+		MimeType:  "video/mp4",
 	}
 }
 
@@ -61,12 +60,9 @@ func TestDescribeHLSTracksShape(t *testing.T) {
 	}
 
 	// What the manifest is and how it updates is Generate's to decide from its
-	// Mode and window; the description holds only tracks and the anchor.
+	// Mode and window; the description holds only tracks.
 	if p.Type != "" || p.MinimumUpdatePeriod != 0 || p.TimeShiftBufferDepth != 0 {
 		t.Errorf("Type = %v, MUP = %v, TSBD = %v, want none of them", p.Type, p.MinimumUpdatePeriod, p.TimeShiftBufferDepth)
-	}
-	if p.AvailabilityStartTime.IsZero() {
-		t.Error("description has no availabilityStartTime")
 	}
 	if len(p.Periods) != 1 {
 		t.Fatalf("len(Periods) = %d, want 1", len(p.Periods))

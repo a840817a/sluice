@@ -163,6 +163,14 @@ type Watcher struct {
 	// keyed by AdaptationSet and RepID. Each moves to a new period on its own
 	// poll, so after an origin reset some may still write the old one.
 	writing map[string]int
+	// liveStarts is when each period of a live source began, by period ID,
+	// and liveEdges what the start of a period not in it will be measured
+	// from, by period ID and then poll target (livestart.go).
+	liveStarts map[string]hlsdesc.LiveStart
+	liveEdges  map[string]map[string]liveEdge
+
+	// saveMu serialises writes of statePath (writeState). Taken before mu.
+	saveMu sync.Mutex
 
 	// srcErrs holds each variant's current source error, keyed by RepID, so one
 	// variant's healthy poll cannot clear another's failure. The channel's
@@ -199,6 +207,9 @@ func NewWatcher(
 		statePath: statePath,
 		client:    &http.Client{Timeout: 30 * time.Second},
 		keyURIs:   make(map[string]string),
+
+		liveStarts: make(map[string]hlsdesc.LiveStart),
+		liveEdges:  make(map[string]map[string]liveEdge),
 
 		vodVariantTotals: make(map[string]int),
 	}
@@ -815,6 +826,7 @@ func (w *Watcher) enqueueNew(ctx context.Context, v variant, st *variantState, m
 
 	periodID := fmt.Sprintf("%d", st.period)
 	deadline := playlistDeadline(m)
+	w.noteLiveEdge(v, periodID, m, time.Now())
 
 	// Segments already committed for this rep in the current period. Used to
 	// tell a genuine hole (still in the origin's window, worth backfilling) from

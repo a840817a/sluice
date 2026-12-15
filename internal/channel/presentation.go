@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/a840817a/sluice/internal/hlsdesc"
+	"github.com/a840817a/sluice/internal/index"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 	"github.com/a840817a/sluice/internal/presentation"
 )
@@ -28,6 +30,15 @@ func (rt *channelRuntime) tracks(parsed *imdp.ParsedMPD) presentation.Tracks {
 		return presentation.Tracks{ServesHLS: true, ServesDASH: true}
 	}
 	return presentation.TracksFromMPD(parsed)
+}
+
+// liveStarts is what presentation.Channel.LiveStarts is for rt: nil for a
+// DASH source.
+func (rt *channelRuntime) liveStarts() func(snap index.Snapshot, periodIDs []string) (starts map[string]hlsdesc.LiveStart, pending []string) {
+	if rt.hls == nil {
+		return nil
+	}
+	return rt.hls.LiveStarts
 }
 
 // Errors from ResolveKey.

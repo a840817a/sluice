@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a840817a/sluice/internal/mp4box"
+	"github.com/a840817a/sluice/internal/mpd"
 )
 
 // fmp4Init builds a minimal but valid CMAF initialization segment carrying the
@@ -178,5 +180,44 @@ func TestCMAFDiscontinuitySurvivesRestart(t *testing.T) {
 	// The DASH output must also come back from the same rebuilt index.
 	if code, _ := f.get("/v1/channels/cmaf/manifest.mpd"); code != http.StatusOK {
 		t.Errorf("manifest.mpd after restart: got %d", code)
+	}
+}
+
+// The live DASH manifest of an HLS source says when the presentation began,
+// from the first one served, or a player cannot tell where the live edge is
+// and never starts. It says the same on every request and after a restart.
+func TestLiveCMAFManifestSaysWhenItBegan(t *testing.T) {
+	origin := startCMAFOrigin(t, 4, false) // 16 s, listed at once
+	f := newFixture(t, withStoredChannel("cmaf", hlsChannelConfig(origin.URL)))
+
+	// What is written is cut to the second.
+	asked := time.Now().Truncate(time.Second)
+	began := func() time.Time {
+		t.Helper()
+		body := f.waitServed("/v1/channels/cmaf/manifest.mpd")
+		p, err := mpd.Parse(body)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if p.Type != mpd.PresentationDynamic {
+			t.Fatalf("type = %v, want dynamic:\n%s", p.Type, body)
+		}
+		if p.AvailabilityStartTime.IsZero() {
+			t.Fatalf("no availabilityStartTime:\n%s", body)
+		}
+		return p.AvailabilityStartTime
+	}
+	first := began()
+	if earliest, latest := asked.Add(-17*time.Second), time.Now().Add(-16*time.Second); first.Before(earliest) || first.After(latest) {
+		t.Errorf("availabilityStartTime = %v, want 16 s before the playlist was read, %v to %v", first, earliest, latest)
+	}
+
+	time.Sleep(1100 * time.Millisecond)
+	if again := began(); !again.Equal(first) {
+		t.Errorf("availabilityStartTime moved from %v to %v", first, again)
+	}
+	f = f.reboot()
+	if again := began(); !again.Equal(first) {
+		t.Errorf("availabilityStartTime = %v after a restart, want %v", again, first)
 	}
 }

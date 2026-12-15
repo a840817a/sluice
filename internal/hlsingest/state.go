@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -38,6 +39,9 @@ type sourceState struct {
 	IndependentSegments bool               `json:"independent_segments"`
 	FMP4                bool               `json:"fmp4"`
 	KeyURIs             map[string]string  `json:"key_uris,omitempty"`
+	// LiveStarts is when each period of a live source began, by period ID
+	// (livestart.go). A file without it is one written before it was measured.
+	LiveStarts map[string]hlsdesc.LiveStart `json:"live_starts,omitempty"`
 }
 
 // sourceStateVersion is the layout this build reads and writes. Bump it whenever
@@ -78,6 +82,7 @@ func (w *Watcher) snapshotState() sourceState {
 		IndependentSegments: w.independentSegments,
 		FMP4:                w.fmp4,
 		KeyURIs:             make(map[string]string, len(w.keyURIs)),
+		LiveStarts:          maps.Clone(w.liveStarts),
 	}
 	for _, v := range w.variants {
 		st.Variants = append(st.Variants, persistedVariant{
@@ -109,6 +114,10 @@ func (w *Watcher) writeState(durable, requireDescription bool) error {
 		return errors.New("HLS source state path is not configured")
 	}
 
+	// Held from the snapshot to the write, so that of two writers the one
+	// that saw less cannot have the last word.
+	w.saveMu.Lock()
+	defer w.saveMu.Unlock()
 	st := w.snapshotState()
 	if requireDescription && len(st.Variants) == 0 {
 		return errors.New("HLS source description is unavailable")
@@ -197,5 +206,6 @@ func (w *Watcher) loadState() {
 	for id, uri := range st.KeyURIs {
 		w.keyURIs[id] = uri
 	}
+	w.liveStarts = restoreLiveStarts(w.ci, st.LiveStarts)
 	w.mu.Unlock()
 }

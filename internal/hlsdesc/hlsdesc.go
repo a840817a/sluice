@@ -15,9 +15,19 @@
 package hlsdesc
 
 import (
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+// LiveStart is when a period of a live source began: the media at MediaSec
+// seconds, on the timeline of the source's own timestamps, came out at At.
+//
+// The json tags exist for hlsingest's on-disk source state.
+type LiveStart struct {
+	At       time.Time `json:"at"`
+	MediaSec float64   `json:"media_sec"`
+}
 
 // Variant is one video rendition offered in the multivariant playlist.
 //

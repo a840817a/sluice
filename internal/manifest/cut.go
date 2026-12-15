@@ -136,7 +136,8 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 				run.lists[m.key] = list
 			}
 		}
-		anchorPeriod(run.lists, members[i])
+		start, live := cfg.liveStart(period.ID)
+		anchorPeriod(run.lists, members[i], start.MediaSec, live)
 	}
 
 	holed, cutAt, runs := locateCut(members, run.lists, fromOldest)
@@ -440,7 +441,11 @@ type member struct {
 // Text does not move the anchor, as it does not move a cut, unless the Period
 // lists nothing else. An offset cannot be negative, so the anchor is no
 // earlier than the origin's offsets allow.
-func anchorPeriod(lists map[repKey]servedList, members []member) {
+//
+// With fixed, the Period starts at the media time start instead, which does
+// not move as the live window does: each segment keeps its place on the
+// timeline for as long as it is listed (hlsdesc.LiveStart).
+func anchorPeriod(lists map[repKey]servedList, members []member, start float64, fixed bool) {
 	// Where a Representation's first segment lies on the Period's timeline.
 	first := func(m member) (float64, bool) {
 		segs := lists[m.key].segs
@@ -464,6 +469,9 @@ func anchorPeriod(lists map[repKey]servedList, members []member) {
 	}
 	if !found {
 		return
+	}
+	if fixed {
+		anchor = start
 	}
 	for _, m := range members {
 		if _, ok := first(m); ok {
