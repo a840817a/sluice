@@ -58,6 +58,12 @@ document.dispatchEvent(new Event('visibilitychange'));
 and wait about three seconds for the next poll. Check states through the DOM
 rather than screenshots, and find forms by id (`addForm`, `editForm`).
 
+The channel forms follow `FIELDS` in `channel-form.mjs`. A new operator field
+of the Go `Config` fails `'an edit sends every field of the channel back as it
+was loaded'` until it is in that table, and the table's own test until
+`channelFieldsTpl` has a control for it. One an edit has no say in goes in the
+tests' `NOT_AN_EDITS`.
+
 `admin_test.cjs` imports the DOM-free modules (`format.mjs`, `item-view.mjs`,
 `channel-form.mjs`, `channel-actions.mjs`, `dashboard.mjs`,
 `export-drawer.mjs`) natively. The poll

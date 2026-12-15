@@ -3,8 +3,8 @@
 import * as api from './api.js';
 import { channelFor, fillError } from './items.js';
 import {
-  CHECKBOXES, FormSession, HISTORY_FIELDS, channelBody, drmHints, fieldError, fieldIds, fieldLabel, fieldVisibility,
-  historyConfirm, keyModeDescription, parseKeyLines, restartFields, shownHistory, sourceURLPlaceholder,
+  FIELDS, FormSession, HISTORY_FIELDS, channelBody, drmHints, fieldError, fieldIds, fieldLabel, fieldVisibility,
+  historyConfirm, keyModeDescription, loadedValues, parseKeyLines, restartFields, shownHistory, sourceURLPlaceholder,
 } from './channel-form.mjs';
 import { confirmAction } from './dialog.js';
 import * as fmt from './format.mjs';
@@ -58,16 +58,33 @@ function loadHeaders(containerId, headers) {
  */
 function formValues(form, prefix) {
   const values = Object.fromEntries(new FormData(form).entries());
-  CHECKBOXES.forEach(name => {
+  const ids = fieldIds(prefix);
+  for (const { name, kind, rows } of FIELDS) {
     const el = form.elements[name];
-    if (el && !el.disabled) values[name] = el.checked;
-    else delete values[name];
-  });
-  const keys = form.elements['content_keys'];
-  if (keys) values.content_keys = keys.value;
-  values.fetch_headers = collectHeaders(`${prefix}FetchHeaders`);
-  values.license_headers = collectHeaders(`${prefix}LicenseHeaders`);
+    if (kind === 'headers') values[name] = collectHeaders(ids[rows]);
+    else if (kind === 'keys') values[name] = el ? el.value : '';
+    else if (kind === 'checkbox') {
+      // FormData leaves out an unticked box as it does a disabled one.
+      if (el && !el.disabled) values[name] = el.checked;
+      else delete values[name];
+    }
+  }
   return values;
+}
+
+/**
+ * Writes values, keyed and typed as formValues gives them, to the controls of
+ * the form with this prefix. Fields values does not name keep what they show.
+ */
+function fillForm(prefix, values) {
+  const { elements } = document.getElementById(`${prefix}Form`);
+  const ids = fieldIds(prefix);
+  for (const { name, kind, rows } of FIELDS) {
+    if (!(name in values)) continue;
+    if (kind === 'headers') loadHeaders(ids[rows], values[name]);
+    else if (kind === 'checkbox') elements[name].checked = values[name];
+    else elements[name].value = values[name];
+  }
 }
 
 // ── shared fields ───────────────────────────────────────────────────────────
@@ -129,6 +146,9 @@ function applyVisibility(prefix) {
   const drm = document.getElementById(`${prefix}DrmSection`);
   drm.hidden = !show['drm-section'];
   drm.querySelectorAll('input, select, textarea').forEach(el => { el.disabled = drm.hidden; });
+  // A header row has no name, so nothing is submitted from here by itself:
+  // what is in the hidden rows is left out by channelBody.
+  document.getElementById(`${prefix}LicenseHeadersSection`).hidden = !show['license-headers-section'];
   const keysField = document.getElementById(`${prefix}KeysField`);
   if (keysField) keysField.hidden = !show['keys-field'];
   // Limits that do not apply are disabled too, so the form does not submit them.
@@ -264,7 +284,7 @@ function initAddForm() {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     if (addSession.busy) return;
-    const body = channelBody(formValues(form, 'add'), { keepEmptyHeaders: false });
+    const body = channelBody(formValues(form, 'add'));
     const r = await addSession.submit(() => {
       clearFormError(form);
       setSubmitting(form, true);
@@ -316,9 +336,7 @@ const fallbackOption = {};
  */
 function showHistory(prefix, cfg) {
   syncFallback(prefix);
-  const el = document.getElementById(`${prefix}Form`).elements;
-  const shown = shownHistory(cfg, historyDef);
-  HISTORY_FIELDS.forEach(k => { el[k].value = shown[k]; });
+  fillForm(prefix, shownHistory(cfg, historyDef));
   historyTouched[prefix] = false;
 }
 
@@ -347,7 +365,8 @@ function historyOf(src) {
 
 /** A field's value in a form: a checkbox's state, any other control's value. */
 function formValue(form, name) {
-  return CHECKBOXES.includes(name) ? form.elements[name].checked : form.elements[name].value;
+  const { kind } = FIELDS.find(f => f.name === name) || {};
+  return kind === 'checkbox' ? form.elements[name].checked : form.elements[name].value;
 }
 
 function refreshRestartNote() {
@@ -383,17 +402,8 @@ export function openEdit(id) {
 
   document.getElementById('editTitle').textContent = cfg.title || id;
   const f = document.getElementById('editForm');
-  ['title', 'source_url', 'playready_license_url', 'widevine_license_url'].forEach(k => {
-    if (f.elements[k]) f.elements[k].value = cfg[k] || '';
-  });
-  f.elements['source_type'].value = cfg.source_type;
-  f.elements['key_mode'].value = cfg.key_mode;
-  showHistory('edit', cfg);
-  f.elements['enable_playready'].checked = cfg.enable_playready;
-  f.elements['enable_widevine'].checked = cfg.enable_widevine;
-  f.elements['forward_client_ip'].checked = !!cfg.forward_client_ip;
-  loadHeaders('editFetchHeaders', cfg.fetch_headers);
-  loadHeaders('editLicenseHeaders', cfg.license_headers);
+  fillForm('edit', loadedValues(cfg, historyDef));
+  historyTouched.edit = false;
 
   applyVisibility('edit');
   refreshRestartNote();
@@ -425,7 +435,7 @@ function initEditModal() {
     if (!editingID || editSession.busy) return;
     const id = editingID;
     const values = formValues(form, 'edit');
-    const body = channelBody(values, { keepEmptyHeaders: true, stored: editingCfg });
+    const body = channelBody(values, editingCfg);
     // A save that deletes more than the channel's history does today asks
     // first; declining leaves the form as it is and sends nothing.
     const { config = {} } = channelFor(id) || {};
