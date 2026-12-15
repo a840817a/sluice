@@ -115,11 +115,16 @@ func TestTrickModeTrackIsNoAlternativeToAQuality(t *testing.T) {
 	}{
 		{"the qualities end before it", map[string][2]int{"v0": {1, 10}, "v1": {1, 10}}, nil, []string{
 			`video Representations "v0", "v1" end 20s before period "p0" does: with this track a player can stop there`}},
+		{"trick-mode audio outlasts the audio of its set", map[string][2]int{"a0": {1, 10}}, nil, []string{
+			`audio Representation "a0" ends 20s before period "p0" does: with this track a player can stop there`}},
 		{"it ends before the qualities", map[string][2]int{"t0": {1, 5}}, nil, nil},
 		{"one quality ends before the other", map[string][2]int{"v1": {1, 10}}, []string{"v1"}, []string{
 			`video Representation "v1" ends 20s before period "p0" does: left out of the VOD`}},
 	} {
-		ch, snap := trickVOD(t, nil, tc.stored)
+		ch, snap := trickVOD(t, func(s string) string {
+			const a0 = `<Representation id="a0" bandwidth="128000" codecs="mp4a.40.2"/>`
+			return strings.Replace(s, a0, a0+`<Representation id="a1" bandwidth="8000" codecs="mp4a.40.2"><EssentialProperty schemeIdUri="http://dashif.org/guidelines/trickmode" value="2"/></Representation>`, 1)
+		}, tc.stored)
 		var got []string
 		for ref := range shortAlternatives(ch, snap) {
 			got = append(got, ref.RepID)
