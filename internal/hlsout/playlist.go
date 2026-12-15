@@ -179,6 +179,22 @@ func Master(variants []hlsdesc.Variant, o MasterOptions) []byte {
 	})
 }
 
+// defaultFirst is renditions with those marked Default ahead of the others,
+// each in the order given. HLS gives the order no meaning, but Shaka Player
+// 5.3.7, the player page's too, starts on the first audio listed and not on
+// the one with DEFAULT=YES.
+func defaultFirst(renditions []hlsdesc.Rendition) []hlsdesc.Rendition {
+	var first, rest []hlsdesc.Rendition
+	for _, r := range renditions {
+		if r.Default {
+			first = append(first, r)
+		} else {
+			rest = append(rest, r)
+		}
+	}
+	return append(first, rest...)
+}
+
 func master(variants []hlsdesc.Variant, o MasterOptions, mediaURI func(string) string) []byte {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
@@ -188,7 +204,7 @@ func master(variants []hlsdesc.Variant, o MasterOptions, mediaURI func(string) s
 	}
 
 	// Demuxed audio tracks, each pointing at its gateway media playlist.
-	for _, r := range o.Renditions {
+	for _, r := range defaultFirst(o.Renditions) {
 		attrs := []string{
 			"TYPE=AUDIO",
 			fmt.Sprintf("GROUP-ID=%q", r.GroupID),

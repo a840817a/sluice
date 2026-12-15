@@ -471,6 +471,41 @@ func TestMasterWithDemuxedAudio(t *testing.T) {
 	}
 }
 
+// Shaka starts on the first audio listed, not on the DEFAULT one, so the
+// default is listed first. The others keep the source's order, and the
+// caller's renditions are left as they were.
+func TestMasterListsTheDefaultAudioFirst(t *testing.T) {
+	r := func(id, group string, def bool) hlsdesc.Rendition {
+		return hlsdesc.Rendition{RepID: id, GroupID: group, Name: id, Default: def}
+	}
+	for _, tc := range []struct {
+		name  string
+		audio []hlsdesc.Rendition
+		want  string
+	}{
+		{"the default in the middle", []hlsdesc.Rendition{r("a0", "lo", false), r("a1", "lo", true), r("a2", "lo", false)}, "a1 a0 a2"},
+		{"in each of two groups", []hlsdesc.Rendition{r("a0", "lo", false), r("a1", "lo", true), r("a2", "hi", false), r("a3", "hi", true)}, "a1 a3 a0 a2"},
+		{"already first", []hlsdesc.Rendition{r("a0", "lo", true), r("a1", "lo", false)}, "a0 a1"},
+		{"no default", []hlsdesc.Rendition{r("a0", "lo", false), r("a1", "lo", false)}, "a0 a1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			given := slices.Clone(tc.audio)
+			var got []string
+			for _, l := range strings.Split(string(Master([]hlsdesc.Variant{{RepID: "v0", Bandwidth: 1, AudioGroup: "lo"}}, MasterOptions{Renditions: tc.audio})), "\n") {
+				if _, name, ok := strings.Cut(l, `NAME="`); ok {
+					got = append(got, name[:2])
+				}
+			}
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("audio listed as %q, want %q", got, tc.want)
+			}
+			if !slices.Equal(tc.audio, given) {
+				t.Errorf("the caller's renditions were reordered: %v", tc.audio)
+			}
+		})
+	}
+}
+
 func TestMasterWithoutRenditionsUnchanged(t *testing.T) {
 	// A muxed channel (no renditions) must not emit EXT-X-MEDIA or an AUDIO attr.
 	out := string(Master([]hlsdesc.Variant{{RepID: "v0", Bandwidth: 800000}}, MasterOptions{
