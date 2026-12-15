@@ -15,6 +15,9 @@ import (
 // first segment presented two tracks apart by whatever their first segments
 // differed by: Shaka 5.3.7 played a channel whose video lacked its first
 // seven segments 14 s out of step (measured 2026-12-14).
+//
+// A manifest that lists as live starts the audio and the video together
+// (startTogether), so there the anchor is where the later of the two starts.
 
 // t0 is where the fixture streams start, in seconds.
 const t0 = 1000
@@ -57,17 +60,18 @@ func TestServedOffsetsShareOneAnchorInAPeriod(t *testing.T) {
 		// The cut starts both at one time and leaves the anchor at segment 1.
 		{"a hole in one track alone", ModeLive, keepsAll, nos(1, 60), nos(1, 1, 3, 60), 3, 3, 0},
 
-		// The video then starts 14 s into the Period, beside the audio of
-		// that time.
-		{"video's first seven segments were never stored", ModeLive, keepsAll, nos(8, 60), nos(1, 60), 8, 1, 0},
-		// What a gateway served on 2026-12-14, with the video's offset at 14 s
+		// Live starts the audio where the video does, and the Period there.
+		{"video's first seven segments were never stored", ModeLive, keepsAll, nos(8, 60), nos(1, 60), 8, 8, 14},
+		// A gateway served this on 2026-12-14 with the video's offset at 14 s
 		// and the audio's at 0.
-		{"the same, and a hole in the audio", ModeLive, keepsAll, nos(8, 60), nos(1, 1, 3, 60), 8, 3, 0},
-		{"audio's first segment was never stored", ModeLive, keepsAll, nos(1, 60), nos(2, 60), 1, 2, 0},
+		{"the same, and a hole in the audio", ModeLive, keepsAll, nos(8, 60), nos(1, 1, 3, 60), 8, 8, 14},
+		{"audio's first segment was never stored", ModeLive, keepsAll, nos(1, 60), nos(2, 60), 2, 2, 2},
 		// History limited: a trim cuts each track where its own segments end
-		// by the cut time, so the track whose segment straddles it keeps one
-		// more (ADR-0017).
-		{"a trim left the audio one segment more", ModeLive, keepsAll, nos(28, 100), nos(27, 100), 28, 27, 52},
+		// by the cut time, so one track can keep a segment more (ADR-0017).
+		// A whole segment before the other track's first is not listed.
+		{"a trim left the audio one segment more", ModeLive, keepsAll, nos(28, 100), nos(27, 100), 28, 28, 54},
+		// A VOD lists what is stored: the video then starts 14 s into the
+		// Period, beside the audio of that time.
 		{"vod: video's first seven segments were never stored", ModeVOD, 0, nos(8, 60), nos(1, 60), 8, 1, 0},
 		{"static ingesting: video's first segment is not stored yet", ModeStaticIngesting, 0, nos(2, 60), nos(1, 60), 2, 1, 0},
 

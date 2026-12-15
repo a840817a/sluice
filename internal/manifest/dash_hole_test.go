@@ -538,16 +538,23 @@ func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
 		// listed while v0 lists nothing either, left out beside a listed v0.
 		video1 listing
 	}{
+		// While only the audio or only the video holds a segment, and no more
+		// than the wait, the period lists nothing (startTogether).
 		{"start: audio 1 and 3 before any video",
-			[]indextest.Seg{a(1), a(3)}, announced, lists(1), announced},
+			[]indextest.Seg{a(1), a(3)}, announced, announced, announced},
+		// Past the wait it lists what the safe edge shows of it.
+		{"start: audio alone past the wait, 7 missing",
+			append(audioFrom(1, 6), a(8)), announced, lists(nums(1, 5)...), announced},
 		{"start: the hole fills",
-			[]indextest.Seg{a(1), a(3), a(2)}, announced, lists(1, 2, 3), announced},
+			append(audioFrom(1, 6), a(8), a(7)), announced, lists(nums(1, 5)...), announced},
 		{"start: video short of the cut",
 			[]indextest.Seg{a(1), a(3), v(1), v(2)}, lists(1, 2), lists(1), leftOut},
 		{"start: video at the cut",
 			[]indextest.Seg{a(1), a(3), v(1), v(2), v(3)}, lists(3), lists(3), leftOut},
 		{"start: video 1 and 3 before any audio",
-			[]indextest.Seg{v(1), v(3)}, lists(1), announced, leftOut},
+			[]indextest.Seg{v(1), v(3)}, announced, announced, announced},
+		{"start: video alone past the wait, 7 missing",
+			[]indextest.Seg{v(1), v(2), v(3), v(4), v(5), v(6), v(8)}, lists(nums(1, 5)...), announced, leftOut},
 		{"start: one Representation short of the cut is not waited for",
 			[]indextest.Seg{v(1), a(1), v1(1), v(3), a(3)}, lists(3), lists(3), leftOut},
 		{"running: a hole at the live edge is behind the safe edge",

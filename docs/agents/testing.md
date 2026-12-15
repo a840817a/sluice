@@ -286,6 +286,14 @@ with the one on `main` after a change that registers or passes a new type.
   never index a live manifest's sets from one read: `waitServedSets` waits
   for the number the test needs. `liveAudioVideoOrigin`'s `held` forces the
   order (`TestDASHLiveManifestWaitsForATrackBehindAHole`).
+- A manifest that lists as live (a live channel, and a live source that
+  ended, until its VOD) lists nothing of a period while only its audio or
+  only its video holds a segment, for the first 10 s stored, and then lists
+  both from where the later starts (`startTogether`). A fixture that stores
+  one track alone gets an empty manifest: store more than 10 s of it, or
+  both tracks (`TestServedAudioAndVideoStartTogether`). A track that starts
+  later is not listed until the other holds a segment there too, or it
+  holds more than 10 s itself.
 - A change to what a manifest names needs a player run with two
   Representations in one AdaptationSet, one of them never stored. The unit
   tests of the empty SegmentTimeline used one Representation per set, and a
