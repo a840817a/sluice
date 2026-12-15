@@ -402,6 +402,7 @@ func TestLicenseURLLeavesWhatIsNoPlayReadyPSSH(t *testing.T) {
 		"an unknown version":     changed(func(b []byte) []byte { b[8] = 2; return b }),
 		"a wrong box length":     changed(func(b []byte) []byte { b[3]++; return b }),
 		"a wrong data length":    changed(func(b []byte) []byte { b[31]++; return b }),
+		"bytes after the data":   changed(func(b []byte) []byte { b[31]--; return b }),
 		"more KIDs than bytes":   changed(func(b []byte) []byte { b[8] = 1; return b }),
 		"a box that ends early":  {0, 0, 0, 12, 'p', 's', 's', 'h', 0, 0, 0, 0},
 		"a box without KIDs":     append([]byte{0, 0, 0, 28, 'p', 's', 's', 'h', 1, 0, 0, 0}, playReadySystem...),
@@ -411,6 +412,19 @@ func TestLicenseURLLeavesWhatIsNoPlayReadyPSSH(t *testing.T) {
 		content := "<cenc:pssh>" + base64.StdEncoding.EncodeToString(in) + "</cenc:pssh>"
 		if got := rewrittenIn(t, content, "https://gw.example.com/l"); got != content {
 			t.Errorf("%s: got %s\nwant %s", name, got, content)
+		}
+	}
+	wv := base64.StdEncoding.EncodeToString(psshBox(widevineSystem, nil, []byte("widevine")))
+	tooLong := strings.Repeat("u", 0x8000)
+	for content, url := range map[string]string{
+		"<cenc:pssh>" + wv[:8] + "\n  " + wv[8:] + "</cenc:pssh>":                "https://gw.example.com/l",
+		"<cenc:pssh>not base64!</cenc:pssh>":                                     "https://gw.example.com/l",
+		"<mspr:pro>not base64!</mspr:pro>":                                       "https://gw.example.com/l",
+		"<cenc:pssh>" + base64.StdEncoding.EncodeToString(good) + "</cenc:pssh>": tooLong,
+		"<mspr:pro>" + proBlob(wrmHeader) + "</mspr:pro>":                        tooLong,
+	} {
+		if got := rewrittenIn(t, content, url); got != content {
+			t.Errorf("got %s\nwant it unchanged: %s", got, content)
 		}
 	}
 	other := `<pssh xmlns="urn:other">` + base64.StdEncoding.EncodeToString(good) + `</pssh>`

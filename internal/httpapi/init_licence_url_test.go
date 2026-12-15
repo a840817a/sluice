@@ -112,9 +112,9 @@ func TestInitSegmentNamesTheLicenceProxyTheManifestNames(t *testing.T) {
 
 	// The gateway moves to another base URL: the cached init is out of date.
 	f.mgr.StopAll()
-	f = newFixture(t, withDataDir(f.DataDir), withConfig(func(c *config.Config) { c.Server.BaseURL = "http://other.test" }))
+	f = newFixture(t, withDataDir(f.DataDir), withConfig(func(c *config.Config) { c.Server.BaseURL = "http://gx.test" }))
 	f.waitMode("c", ch.ModeVOD.String())
-	moved := withPSSH(t, o.fixture(t, "cenc", audio, "init.mp4"), playReadyPSSH(t, "http://other.test/v1/channels/c/license/playready"))
+	moved := withPSSH(t, o.fixture(t, "cenc", audio, "init.mp4"), playReadyPSSH(t, "http://gx.test/v1/channels/c/license/playready"))
 	if res := get("If-None-Match", etag); res.Code != http.StatusOK || !bytes.Equal(res.Body.Bytes(), moved) {
 		t.Errorf("after a change of base URL: %d with %d bytes, want 200 with the new licence URL", res.Code, res.Body.Len())
 	}
