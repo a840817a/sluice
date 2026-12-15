@@ -1,6 +1,8 @@
 package index
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 	"time"
 )
@@ -10,9 +12,11 @@ import (
 // lock; publication and expiry can proceed in other representations during the
 // traversal, so this is not a channel-wide single instant.
 //
-// It contains published segments only, sorted ascending by SegNo. A committed
-// segment has not passed the A/V barrier and must not be advertised. The snapshot
-// owns its segment slices and IV bytes; nothing aliases live state.
+// Its segments are the published ones, sorted ascending by SegNo. A committed
+// segment has not passed the index's publish policy and must not be
+// advertised: the snapshot keeps those apart (Withheld), for a caller that
+// says what is stored and not served. The snapshot owns its segment slices
+// and IV bytes; nothing aliases live state.
 type Snapshot struct {
 	reps map[repKey]snapRep
 	// keys is sorted, so iteration order is stable across snapshots of the same
@@ -33,6 +37,7 @@ type repKey struct {
 type snapRep struct {
 	ref       RepRef
 	published []SegmentState
+	withheld  []SegmentState
 }
 
 // Snapshot copies every representation's published segments in one walk.
@@ -46,8 +51,8 @@ func (ci *ChannelIndex) Snapshot() Snapshot {
 
 	ci.ForEachRep(func(ref RepRef, rep *RepresentationState) {
 		k := repKey{periodID: ref.PeriodID, asID: ref.ASID, repID: ref.RepID}
-		published := rep.read().published
-		s.reps[k] = snapRep{ref: ref, published: published}
+		read := rep.read()
+		s.reps[k] = snapRep{ref: ref, published: read.published, withheld: read.withheld}
 		s.keys = append(s.keys, k)
 		periods[ref.PeriodID] = struct{}{}
 	})
@@ -83,6 +88,34 @@ func (s Snapshot) Published(periodID, asID, repID string) []SegmentState {
 		return nil
 	}
 	return r.published
+}
+
+// Withheld returns the representation's segments that are committed and not
+// published, sorted ascending by SegNo: stored, and not served. It is nil
+// when there is none, or no such representation.
+//
+// The returned slice belongs to the snapshot. Do not reorder or write to it.
+func (s Snapshot) Withheld(periodID, asID, repID string) []SegmentState {
+	return s.reps[repKey{periodID: periodID, asID: asID, repID: repID}].withheld
+}
+
+// Without returns a copy of s in which nothing is published of the
+// representations leaveOut names: what s published of them is withheld.
+func (s Snapshot) Without(leaveOut map[RepRef]bool) Snapshot {
+	if len(leaveOut) == 0 {
+		return s
+	}
+	reps := make(map[repKey]snapRep, len(s.reps))
+	for k, r := range s.reps {
+		if leaveOut[r.ref] {
+			r.withheld = slices.Concat(r.withheld, r.published)
+			slices.SortFunc(r.withheld, func(a, b SegmentState) int { return cmp.Compare(a.SegNo, b.SegNo) })
+			r.published = nil
+		}
+		reps[k] = r
+	}
+	s.reps = reps
+	return s
 }
 
 // HasRep reports whether the snapshot contains this representation at all,

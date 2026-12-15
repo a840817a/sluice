@@ -25,4 +25,19 @@ const (
 	// from disk, drop the segments at a track's end that its peer never
 	// matched.
 	PublishImmediately
+	// PublishFinished is for the index of a finished recording: the VOD
+	// index of a channel that gates on the A/V barrier while it is live.
+	// Nothing more will be stored, so no segment waits for another, and each
+	// period runs from where its audio and its video have both started to
+	// where the first of the two ends, each taken as its longest track
+	// (PeriodState.publishFinished). The barrier in one pass published only
+	// the video segments every audio AdaptationSet matched, which cut a
+	// recording where its shortest audio ended and at each hole in one,
+	// though the live index had published all of it.
+	//
+	// What the audio or the video holds alone, before and after that, stays
+	// committed. A player does not start a period that begins with one of
+	// them alone (manifest.startTogether), and stalls for good where one of
+	// them ends and the other does not.
+	PublishFinished
 )

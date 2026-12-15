@@ -150,12 +150,27 @@ func channelGatewayConfig(gwCfg gocfg.Config, cfg Config) gocfg.Config {
 // HLS tracks are independent media playlists the player aligns itself, so an
 // HLS channel publishes each segment directly; a DASH MPD must present
 // time-aligned tracks, so a DASH channel gates on the A/V barrier. Every index
-// built for the channel uses it, so a rebuild shows what the live index did.
+// the channel builds while it ingests uses it, the one rebuilt at a restart
+// too, so that rebuild shows what the live index did.
 func publishPolicy(cfg Config) index.PublishPolicy {
 	if cfg.IsHLS() {
 		return index.PublishImmediately
 	}
 	return index.PublishAVBarrier
+}
+
+// vodPublishPolicy is how the channel's VOD index publishes what is stored.
+// Nothing more will come, so a DASH channel's VOD no longer has a track to
+// wait for: it runs where both the audio and the video play, each as long as
+// its longest track (index.PublishFinished). The barrier in one pass cut the
+// VOD where its shortest audio ended, short of what the live index had
+// published. An HLS channel's VOD publishes everything, as its live index
+// did.
+func vodPublishPolicy(cfg Config) index.PublishPolicy {
+	if cfg.IsHLS() {
+		return index.PublishImmediately
+	}
+	return index.PublishFinished
 }
 
 // rebuildVODIndex rebuilds channel id's VOD index from disk. Its rings are
@@ -165,7 +180,7 @@ func publishPolicy(cfg Config) index.PublishPolicy {
 // every format reconstructs fully. On error the index holds what the rebuild
 // read before it failed.
 func rebuildVODIndex(dataDir, id string, cfg Config) (*index.ChannelIndex, error) {
-	ci := index.NewChannelIndex(publishPolicy(cfg), index.Retention{})
+	ci := index.NewChannelIndex(vodPublishPolicy(cfg), index.Retention{})
 	return ci, index.RebuildFromDisk(ci, dataDir, id)
 }
 

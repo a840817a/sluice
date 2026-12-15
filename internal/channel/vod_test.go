@@ -2,6 +2,8 @@ package channel
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,5 +217,44 @@ func TestRestoredVODReportsPeriodsLeftOut(t *testing.T) {
 	}
 	if got := buildStatus(rt).VODWarnings; !hasWarning(got, "period q left out of the DASH manifests") {
 		t.Errorf("vod_warnings = %q, want period q named", got)
+	}
+}
+
+// A DASH channel's index gates on the A/V barrier while it ingests, also when
+// it is rebuilt at a restart, and its VOD index publishes as a finished
+// recording: a second audio that stops after two segments cuts the rebuilt
+// live index there, and the VOD runs on to where the video ends. An HLS
+// channel publishes everything stored in both, the fifth audio segment
+// included, which has no video beside it.
+func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
+	gw := configForTest(t)
+	seedClearPeriod(t, gw.Store.DataDir, "ch", "p")
+	second := fixtureRep{repID: "b", mediaType: "audio", asID: "2", dir: clearReps[1].dir, segments: 2}
+	loc := exportLoc(gw.Store.DataDir, "ch", "p", second)
+	if err := os.MkdirAll(loc.Dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, filepath.Join(clearFixtures, second.dir, "init.mp4"), loc.InitPath())
+	for n := 1; n <= second.segments; n++ {
+		copyFile(t, filepath.Join(clearFixtures, second.dir, fmt.Sprintf("seg-%d.m4s", n)), loc.SegmentPath(uint64(n), store.ExtFMP4))
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		want map[string]int
+	}{
+		{"DASH, ingesting", Config{}, map[string]int{"v": 2, "a": 2, "b": 2}},
+		{"DASH, VOD", Config{IsVOD: true}, map[string]int{"v": 4, "a": 4, "b": 2}},
+		{"HLS, ingesting", Config{SourceType: SourceHLS}, map[string]int{"v": 4, "a": 5, "b": 2}},
+		{"HLS, VOD", Config{SourceType: SourceHLS, IsVOD: true}, map[string]int{"v": 4, "a": 5, "b": 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := map[string]int{}
+			restoreIndex(channelGatewayConfig(gw, tc.cfg), "ch", tc.cfg).Snapshot().ForEachRep(
+				func(ref index.RepRef, published []index.SegmentState) { got[ref.RepID] = len(published) })
+			if !maps.Equal(got, tc.want) {
+				t.Errorf("the restored index serves %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

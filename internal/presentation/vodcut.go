@@ -28,14 +28,14 @@ func (g *Generator) VODCuts(ch Channel, snap index.Snapshot) []string {
 	var lines []string
 
 	if p, cfg, err := g.dashInput(ch, snap); err == nil && p != nil {
-		if cut, ok := manifest.ServedVODCut(p, snap, cfg); ok {
+		if cut, ok := manifest.ServedVODCut(p, offered(ch, snap), cfg); ok {
 			lines = append(lines, cutLine("DASH manifest", "ends", cut.PeriodID, cut.End))
 		}
 	}
 
 	if ch.Tracks.ServesHLS && ch.Tracks.Ready {
 		var repIDs []string
-		for _, v := range ch.Tracks.Variants {
+		for _, v := range offeredVariants(ch, snap, ch.Tracks.Variants) {
 			repIDs = append(repIDs, v.RepID)
 		}
 		for _, r := range ch.Tracks.Renditions {

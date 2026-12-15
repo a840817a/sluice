@@ -8,8 +8,8 @@ import (
 )
 
 // RebuildFromDisk scans the data directory and populates ci with COMMITTED
-// SegmentState entries for every segment stored there, then runs the A/V
-// barrier so that only properly time-aligned segments are published. Each
+// SegmentState entries for every segment stored there, then publishes them
+// under ci's policy. Each
 // representation's ring has ci's capacity: an index that keeps everything
 // (the VOD index, or a channel keeping all segments) loads the whole recorded
 // history, regardless of the stream length. The rebuild expires nothing and
@@ -39,7 +39,8 @@ import (
 // Segments are committed in segment order, so a bounded ring keeps the
 // newest, and then published under the index's policy per period:
 // time-aligned segments under the A/V barrier, all of them under
-// PublishImmediately.
+// PublishImmediately, and all of them where the audio and the video both play
+// under PublishFinished.
 func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string) error {
 	periods, err := store.ScanChannel(dataDir, channelID)
 	if err != nil {
@@ -94,9 +95,10 @@ func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string) error {
 		}
 
 		// After all AdaptationSets for this period are committed, publish
-		// under the index's policy — the channel's, so the rebuilt index
-		// shows what the live one did.
-		ci.publishCommitted(ps)
+		// under the index's policy: the channel's at a restart, so the
+		// rebuilt index shows what the live one did, and a finished
+		// recording's for a VOD.
+		ci.PublishCommitted(ps.ID)
 	}
 	if len(surplus) > 0 {
 		ci.retainMu.Lock()

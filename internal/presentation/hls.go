@@ -13,14 +13,17 @@ import (
 // audio and subtitle track, because one with nothing stored yet may be
 // stored later, and of its variants those liveVariants keeps. A VOD stores
 // nothing more, so its master lists only the tracks with a stored segment
-// (storedTracks): the media playlist of another is empty for good.
+// (storedTracks): the media playlist of another is empty for good. It does
+// not list a variant too short to offer either (offeredVariants).
 func (g *Generator) Master(ch Channel) ([]byte, error) {
 	if err := servesMaster(ch); err != nil {
 		return nil, err
 	}
 	variants, renditions, subtitles := ch.Tracks.Variants, ch.Tracks.Renditions, ch.Tracks.Subtitles
 	if ch.VOD {
-		variants, renditions, subtitles = storedTracks(ch.Tracks, ch.Index.Snapshot())
+		snap := ch.Index.Snapshot()
+		variants, renditions, subtitles = storedTracks(ch.Tracks, snap)
+		variants = offeredVariants(ch, snap, variants)
 		if len(variants) == 0 {
 			return nil, notServed("channel has no stored video to serve as HLS")
 		}

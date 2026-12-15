@@ -111,9 +111,12 @@ type surplusFile struct {
 
 // NewChannelIndex returns an empty index that publishes under policy and
 // keeps what retention says. The policy follows the channel's source
-// protocol, and every index built for a channel — live, rebuilt at a restart,
-// rebuilt for VOD — must use the same one, or segments a player has already
-// seen can vanish when the index is rebuilt.
+// protocol. The index a channel ingests into and the one rebuilt at a restart
+// must use the same one, or segments a player has already seen can vanish
+// when the index is rebuilt. A VOD index rebuilt for a channel that gated on
+// the A/V barrier publishes as a finished recording instead (PublishFinished):
+// what is stored, apart from what the audio or the video holds alone before
+// the other starts or after it ends.
 func NewChannelIndex(policy PublishPolicy, retention Retention) *ChannelIndex {
 	ci := &ChannelIndex{periods: make(map[string]*PeriodState), policy: policy, retention: retention}
 	if retention.Bounded {
@@ -141,7 +144,8 @@ type CommitResult struct {
 // Commit records a newly written segment in ref's representation, creating
 // the period, AdaptationSet and representation as needed and recording
 // ref.MediaType, then publishes whatever the index's policy now allows and
-// applies the index's retention.
+// applies the index's retention. Under PublishFinished it publishes nothing:
+// where a period ends is known once all of it is committed (PublishCommitted).
 func (ci *ChannelIndex) Commit(ref RepRef, seg SegmentState) CommitResult {
 	ps := ci.Period(ref.PeriodID)
 	as := ps.AS(ref.ASID)
@@ -151,16 +155,19 @@ func (ci *ChannelIndex) Commit(ref RepRef, seg SegmentState) CommitResult {
 	rep := as.rep(ref.RepID)
 	isNew, evicted := rep.commit(seg)
 	res := CommitResult{New: isNew}
-	res.Published = ci.publish(ps, map[*RepresentationState]map[uint64]struct{}{rep: {seg.SegNo: {}}})
+	if ci.policy != PublishFinished {
+		res.Published = ci.publish(ps, map[*RepresentationState]map[uint64]struct{}{rep: {seg.SegNo: {}}})
+	}
 	res.Removed = ci.retain(ps, evicted)
 	return res
 }
 
-// publishCommitted publishes what the policy allows of everything committed
-// in ps. The rebuild commits a whole period first and publishes once, rather
-// than running the barrier per segment, which would be quadratic in the
-// period's length.
-func (ci *ChannelIndex) publishCommitted(ps *PeriodState) {
+// PublishCommitted publishes what the policy allows of everything committed
+// in the period. The rebuild commits a whole period first and publishes once,
+// rather than running the barrier per segment, which would be quadratic in
+// the period's length.
+func (ci *ChannelIndex) PublishCommitted(periodID string) {
+	ps := ci.Period(periodID)
 	fresh := make(map[*RepresentationState]map[uint64]struct{})
 	ps.ForEachRep(func(_, _ string, rep *RepresentationState) {
 		for _, s := range rep.Committed() {
@@ -176,14 +183,18 @@ func (ci *ChannelIndex) publishCommitted(ps *PeriodState) {
 // publish applies the index's policy to ps after fresh, the segments just
 // committed there, and returns how many segments became visible.
 // PublishImmediately publishes fresh itself; the A/V barrier ignores it and
-// publishes whatever in the period it can now match.
+// publishes whatever in the period it can now match, and PublishFinished
+// whatever in the period lies where its audio and its video both play.
 func (ci *ChannelIndex) publish(ps *PeriodState, fresh map[*RepresentationState]map[uint64]struct{}) int {
-	if ci.policy == PublishImmediately {
+	switch ci.policy {
+	case PublishImmediately:
 		n := 0
 		for rep, segNos := range fresh {
 			n += rep.markPublished(segNos)
 		}
 		return n
+	case PublishFinished:
+		return ps.publishFinished()
 	}
 	return ps.barrier.checkAndPublish()
 }
