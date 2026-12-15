@@ -9,15 +9,15 @@ import (
 
 // VODPlaybackWarnings is what an operator should know about what a VOD
 // channel plays of its source: where a hole ends playback short of what is
-// stored (VODCuts), then the Representations it does not offer because
-// nothing of them is stored (vodUnstored). It is empty for a channel that is
-// not VOD.
+// stored (VODCuts), then where its tracks do not cover the same time
+// (vodUneven), then the Representations it does not offer because nothing of
+// them is stored (vodUnstored). It is empty for a channel that is not VOD.
 func (g *Generator) VODPlaybackWarnings(ch Channel, snap index.Snapshot) []string {
-	return append(g.VODCuts(ch, snap), vodUnstored(ch, snap)...)
+	return append(append(g.VODCuts(ch, snap), vodUneven(ch, snap)...), vodUnstored(ch, snap)...)
 }
 
 // vodUnstored names, one line each, the Representations the source of a VOD
-// channel declared of which snap has no published segment in any period: a
+// channel declared of which snap has no stored segment in any period: a
 // DASH source's from the MPD the channel serves from, which already leaves
 // out what a decrypt channel refused, and an HLS source's variants, audio
 // renditions and subtitles. The VOD's DASH manifest and HLS master playlist
@@ -31,6 +31,12 @@ func vodUnstored(ch Channel, snap index.Snapshot) []string {
 		return nil
 	}
 	stored := storedRepIDs(snap)
+	snap.ForEachRep(func(ref index.RepRef, _ []index.SegmentState) {
+		// Stored and not served is vodUneven's to say.
+		if len(snap.Withheld(ref.PeriodID, ref.ASID, ref.RepID)) > 0 {
+			stored[ref.RepID] = true
+		}
+	})
 	var lines []string
 	name := func(mediaType, repID, detail string) {
 		if stored[repID] {

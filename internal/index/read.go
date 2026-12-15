@@ -4,6 +4,7 @@ import "slices"
 
 type representationRead struct {
 	published                    []SegmentState
+	withheld                     []SegmentState // committed, not published
 	first, last                  uint64
 	seen                         bool
 	discontinuities              []uint64
@@ -29,6 +30,8 @@ func (rs *RepresentationState) read() representationRead {
 			if seg.InitPath != "" {
 				r.committedInit = seg.InitPath
 			}
+			seg.IV = slices.Clone(seg.IV)
+			r.withheld = append(r.withheld, seg)
 		}
 	}
 	for n := range rs.discontinuities {
@@ -38,6 +41,7 @@ func (rs *RepresentationState) read() representationRead {
 	// Sorting touches only the detached copy, so publication need not wait.
 	slices.Sort(r.discontinuities)
 	slices.SortFunc(r.published, compareSegments)
+	slices.SortFunc(r.withheld, compareSegments)
 	return r
 }
 

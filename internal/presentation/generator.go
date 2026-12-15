@@ -83,7 +83,7 @@ func (g *Generator) DASH(ch Channel, snap index.Snapshot) ([]byte, error) {
 	if p == nil {
 		return nil, notReady("manifest not yet available")
 	}
-	return manifest.Generate(p, snap, cfg)
+	return manifest.Generate(p, offered(ch, snap), cfg)
 }
 
 // dashInput is the description and configuration DASH generates ch's manifest
@@ -138,7 +138,7 @@ func (g *Generator) DRM(ch Channel) (playReady, widevine bool) {
 	if err != nil || p == nil {
 		return false, false
 	}
-	return manifest.SignalledDRM(p, snap, cfg)
+	return manifest.SignalledDRM(p, offered(ch, snap), cfg)
 }
 
 // describeHLSTracks lays out the tracks of an fMP4 HLS channel, or nil
