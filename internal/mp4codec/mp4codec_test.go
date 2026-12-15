@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,10 @@ func TestFromInit(t *testing.T) {
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("FromInit = %q, want %q", got, tc.want)
+			}
+			audio := slices.ContainsFunc(tc.want, func(c string) bool { return !strings.HasPrefix(c, "avc1") && !strings.HasPrefix(c, "hev1") })
+			if got := HasAudio(data); got != audio {
+				t.Errorf("HasAudio = %v, want %v", got, audio)
 			}
 		})
 	}
@@ -107,6 +112,9 @@ func TestFromInitRefusesWhatIsNotAnInit(t *testing.T) {
 	} {
 		if _, err := FromInit(data); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: err = %v, want ErrMalformed", name, err)
+		}
+		if HasAudio(data) {
+			t.Errorf("%s: HasAudio is true", name)
 		}
 	}
 }

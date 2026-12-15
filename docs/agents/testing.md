@@ -286,11 +286,12 @@ with the one on `main` after a change that registers or passes a new type.
   never index a live manifest's sets from one read: `waitServedSets` waits
   for the number the test needs. `liveAudioVideoOrigin`'s `held` forces the
   order (`TestDASHLiveManifestWaitsForATrackBehindAHole`).
-- A DASH channel's VOD index publishes as a finished recording
+- A channel's VOD index publishes as a finished recording
   (`index.PublishFinished`): each period from where its audio and its video
   have both started to where the first of them ends, each as long as its
-  longest track. The index it ingests into, also when rebuilt at a restart,
-  gates on the A/V barrier, which in one pass cuts the video where the
+  longest track; MPEG-TS is published whole (`placed`). The index a DASH
+  channel ingests into, also when rebuilt at a restart, gates on the A/V
+  barrier, which in one pass cuts the video where the
   shortest audio ends (`TestIndexPublishesByTheChannelsSourceAndMode` in
   `internal/channel`). `Commit` publishes nothing under `PublishFinished`:
   call `PublishCommitted` for each period once everything is committed, as
@@ -298,8 +299,9 @@ with the one on `main` after a change that registers or passes a new type.
 - What ends a VOD for a player is its shortest selected track: Shaka 5.3.7
   stalls for good at the end of one that stops more than its buffering goal
   (10 s by default, 30 s on the player page) before the others, and picks a
-  video quality by itself. So a VOD does not offer a quality that misses more
-  than 10 s of a period (`shortVideo` in `internal/presentation`). Player-test
+  video quality, and an audio of one AdaptationSet, by itself. So a VOD does
+  not offer one of those that misses more than 10 s of a period
+  (`shortAlternatives` in `internal/presentation`). Player-test
   a change there with two audio tracks and two qualities of unequal length.
 - A manifest that lists as live (a live channel, and a live source that
   ended, until its VOD) lists nothing of a period while only its audio or

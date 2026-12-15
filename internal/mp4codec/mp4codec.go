@@ -54,6 +54,43 @@ func FromInit(init []byte) ([]string, error) {
 	return out, nil
 }
 
+// HasAudio reports whether init, an initialization segment, has an audio
+// track: one whose handler is "soun", whatever its codec. It is false for
+// data that cannot be read as one.
+func HasAudio(init []byte) bool {
+	top, err := mp4box.Parse(init, 0, len(init))
+	if err != nil {
+		return false
+	}
+	moov, ok := mp4box.Child(top, "moov")
+	if !ok {
+		return false
+	}
+	traks, err := mp4box.Children(init, moov, 0)
+	if err != nil {
+		return false
+	}
+	for _, b := range traks {
+		if b.Type != "trak" {
+			continue
+		}
+		for _, typ := range []string{"mdia", "hdlr"} {
+			kids, err := mp4box.Children(init, b, 0)
+			if err != nil {
+				return false
+			}
+			if b, ok = mp4box.Child(kids, typ); !ok {
+				return false
+			}
+		}
+		// hdlr: version and flags, pre_defined, then the handler type.
+		if b.End-b.Body >= 12 && string(init[b.Body+8:b.Body+12]) == "soun" {
+			return true
+		}
+	}
+	return false
+}
+
 // sampleEntry returns the first sample entry of trak's stsd.
 func sampleEntry(data []byte, trak mp4box.Box) (mp4box.Box, error) {
 	b := trak

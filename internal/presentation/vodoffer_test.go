@@ -8,13 +8,16 @@ import (
 	"testing"
 
 	"github.com/a840817a/sluice/internal/hlsdesc"
+	"github.com/a840817a/sluice/internal/hlsingest"
 	"github.com/a840817a/sluice/internal/index"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
 // A player picks a video quality by itself, so a VOD does not offer one that
 // misses more than 10 s at the start or the end of a period, unless no other
-// covers the period. A shorter audio is offered.
+// covers the period. It picks among the audio of one AdaptationSet too, so the
+// DASH manifest does not list a short one there; one with an AdaptationSet of
+// its own is offered.
 func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 	q := func(period, rep string, first, last int) unevenTrack {
 		return unevenTrack{period: period, as: "0", mediaType: index.MediaVideo, rep: rep, first: first, last: last}
@@ -22,6 +25,7 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 	a := func(period, rep string, first, last int) unevenTrack {
 		return unevenTrack{period: period, as: "1", mediaType: index.MediaAudio, rep: rep, first: first, last: last}
 	}
+	own := func(tr unevenTrack) unevenTrack { tr.as = "2"; return tr }
 	untimed := func(tr unevenTrack) unevenTrack { tr.untimed = true; return tr }
 	for _, tc := range []struct {
 		name     string
@@ -40,8 +44,14 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 			[]unevenTrack{q("p0", "v0", 1, 12), q("p0", "v1", 9, 20), a("p0", "a0", 1, 20)}, nil, []string{"v0", "v1"}},
 		{"one without timing: nothing to judge the other by",
 			[]unevenTrack{untimed(q("p0", "v0", 1, 20)), q("p0", "v1", 1, 5), q("p0", "v2", 1, 20), a("p0", "a0", 1, 20)}, nil, []string{"v0", "v1"}},
-		{"a short audio is offered",
-			[]unevenTrack{q("p0", "v0", 1, 20), q("p0", "v1", 1, 20), a("p0", "a0", 1, 20), a("p0", "a1", 1, 5)}, nil, []string{"v0", "v1"}},
+		{"a short audio with an AdaptationSet of its own is offered",
+			[]unevenTrack{q("p0", "v0", 1, 20), q("p0", "v1", 1, 20), a("p0", "a0", 1, 20), own(a("p0", "a1", 1, 5))}, nil, []string{"v0", "v1"}},
+		{"one that shares it with a whole one is not listed, and takes no variant with it",
+			[]unevenTrack{q("p0", "v0", 1, 20), q("p0", "v1", 1, 20), a("p0", "v1", 1, 5), a("p0", "a0", 1, 20)}, []string{"p0/v1"}, []string{"v0", "v1"}},
+		{"unless it misses no more than 10 s",
+			[]unevenTrack{q("p0", "v0", 1, 20), q("p0", "v1", 1, 20), a("p0", "a0", 1, 20), a("p0", "a1", 1, 15)}, nil, []string{"v0", "v1"}},
+		{"an audio without timing does not stop a short quality from being left out",
+			[]unevenTrack{q("p0", "v0", 1, 20), q("p0", "v1", 1, 5), untimed(a("p0", "a0", 1, 20))}, []string{"p0/v1"}, []string{"v0"}},
 		{"short in one period: left out there, and out of the whole HLS master",
 			[]unevenTrack{
 				q("p0", "v0", 1, 20), q("p0", "v1", 1, 5), a("p0", "a0", 1, 20),
@@ -89,13 +99,18 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 				t.Errorf("the channel's own variants were changed: %v", variants)
 			}
 
-			live, hls := ch, ch
-			live.VOD, hls.IsHLSSource = false, true
+			live, hls, ts := ch, ch, ch
+			live.VOD = false
+			hls.IsHLSSource, hls.Tracks.ServesDASH = true, true
+			ts.IsHLSSource = true
 			if got := leftOut(live); got != nil {
 				t.Errorf("a channel that is not VOD leaves out %v", got)
 			}
-			if got := leftOut(hls); got != nil {
-				t.Errorf("an HLS source's VOD leaves out %v", got)
+			if got := leftOut(hls); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("an fMP4 HLS source's VOD leaves out %v, want %v", got, tc.want)
+			}
+			if got := leftOut(ts); got != nil {
+				t.Errorf("an MPEG-TS HLS source's VOD leaves out %v", got)
 			}
 		})
 	}
@@ -186,5 +201,44 @@ func TestVODDRMIgnoresAQualityLeftOut(t *testing.T) {
 		if _, got := (&Generator{}).DRM(ch); got != want {
 			t.Errorf("v1 to segment %d of 20: Widevine signalled = %v, want %v", last, got, want)
 		}
+	}
+}
+
+// The audio renditions of an fMP4 HLS source share one AdaptationSet, so a
+// DASH player picks among them by itself: its manifest leaves a short one
+// out. The HLS master names it, and the warning says what is true of each.
+func TestVODOfAnHLSSourceListsAShortRenditionOnlyInItsMaster(t *testing.T) {
+	ch, snap := unevenVOD(t,
+		unevenTrack{period: "0", as: hlsingest.VideoASID, mediaType: index.MediaVideo, rep: "v0", first: 1, last: 20},
+		unevenTrack{period: "0", as: hlsingest.AudioASID, mediaType: index.MediaAudio, rep: "a0", first: 1, last: 20},
+		unevenTrack{period: "0", as: hlsingest.AudioASID, mediaType: index.MediaAudio, rep: "a1", first: 1, last: 5})
+	ch.IsHLSSource = true
+	ch.Tracks = Tracks{Ready: true, ServesHLS: true, ServesDASH: true,
+		Variants:   []hlsdesc.Variant{{RepID: "v0", Bandwidth: 1, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "aud"}},
+		Renditions: []hlsdesc.Rendition{{RepID: "a0", GroupID: "aud", Name: "en"}, {RepID: "a1", GroupID: "aud", Name: "es"}}}
+	g := &Generator{}
+	dash, err := g.DASH(ch, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(dash); strings.Contains(s, `"a1"`) || !strings.Contains(s, `"a0"`) {
+		t.Errorf("DASH manifest: want a0 alone:\n%s", s)
+	}
+	master, err := g.Master(ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(master); !strings.Contains(s, "a0.m3u8") || !strings.Contains(s, "a1.m3u8") {
+		t.Errorf("HLS master: want a0 and a1:\n%s", s)
+	}
+	want := []string{`audio Representation "a1" ends 30s before period "0" does: left out of the DASH manifest, and with this track an HLS player can stop there`}
+	if got := g.VODPlaybackWarnings(ch, snap); !slices.Equal(got, want) {
+		t.Errorf("warnings:\n got %q\nwant %q", got, want)
+	}
+	// A channel that serves no HLS has nowhere else to offer it.
+	ch.IsHLSSource, ch.Tracks.ServesHLS = false, false
+	want = []string{`audio Representation "a1" ends 30s before period "0" does: left out of the VOD`}
+	if got := vodUneven(ch, snap); !slices.Equal(got, want) {
+		t.Errorf("without HLS output:\n got %q\nwant %q", got, want)
 	}
 }

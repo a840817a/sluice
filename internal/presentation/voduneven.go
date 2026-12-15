@@ -19,7 +19,7 @@ import (
 //     does, by more than half the length of their first segment: a last
 //     segment is often a short one, and tracks that end that close together
 //     are not worth a line. Each says whether the VOD leaves it out
-//     (shortVideo) or offers it and what a player on it then meets.
+//     (shortAlternatives) or offers it and what a player on it then meets.
 //
 // Representations of one media type with the same line but for their id share
 // it. It says nothing of text, of a Representation whose segments carry no
@@ -48,7 +48,7 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 		periods[ref.PeriodID] = append(periods[ref.PeriodID], tr)
 	})
 
-	leftOut := shortVideo(ch, snap)
+	leftOut := shortAlternatives(ch, snap)
 	other := map[string]string{index.MediaAudio: index.MediaVideo, index.MediaVideo: index.MediaAudio}
 	var lines []string
 	for _, id := range snap.PeriodIDs(ch.PeriodDocOrder()) {
@@ -110,8 +110,14 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 		}
 		var order []off
 		reps := make(map[off][]string)
-		note := func(tr track, verb, where, meets string) {
-			if leftOut[tr.ref] {
+		note := func(tr track, verb, where, does string) {
+			meets := "with this track a player can " + does
+			switch {
+			case leftOut[tr.ref] && tr.ref.MediaType == index.MediaAudio && ch.Tracks.ServesHLS:
+				// The HLS master names every audio track, so there it is
+				// still only for who chooses it.
+				meets = "left out of the DASH manifest, and with this track an HLS player can " + does
+			case leftOut[tr.ref]:
 				meets = "left out of the VOD"
 			}
 			o := off{tr.ref.MediaType, verb, where + ": " + meets}
@@ -125,7 +131,7 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 				continue
 			}
 			if by := tr.served[0].StartSec() - start; 2*by > tr.served[0].EndSec()-tr.served[0].StartSec() {
-				note(tr, "start", fmt.Sprintf("%s after period %q does", seconds(by), id), "with this track a player can skip to there")
+				note(tr, "start", fmt.Sprintf("%s after period %q does", seconds(by), id), "skip to there")
 			}
 		}
 		for _, tr := range periods[id] {
@@ -133,7 +139,7 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 				continue
 			}
 			if by := end - tr.served[len(tr.served)-1].EndSec(); 2*by > tr.served[0].EndSec()-tr.served[0].StartSec() {
-				note(tr, "end", fmt.Sprintf("%s before period %q does", seconds(by), id), "with this track a player can stop there")
+				note(tr, "end", fmt.Sprintf("%s before period %q does", seconds(by), id), "stop there")
 			}
 		}
 		for _, tr := range periods[id] {
