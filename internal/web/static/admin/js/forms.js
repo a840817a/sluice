@@ -1,7 +1,7 @@
 // The add form, the edit modal, and the header key/value editor.
 
 import * as api from './api.js';
-import { configFor, fillError, historyFor, isStopped, modeFor, restartFieldsFor } from './items.js';
+import { channelFor, fillError } from './items.js';
 import {
   CHECKBOXES, FormSession, HISTORY_FIELDS, channelBody, drmHints, fieldError, fieldIds, fieldLabel, fieldVisibility,
   historyConfirm, keyModeDescription, parseKeyLines, restartFields, shownHistory, sourceURLPlaceholder,
@@ -353,7 +353,7 @@ function formValue(form, name) {
 function refreshRestartNote() {
   if (!editingCfg) return;
   const f = document.getElementById('editForm');
-  const fields = restartFieldsFor(editingID);
+  const { restart_fields: fields = [] } = channelFor(editingID) || {};
   // The history fields are compared resolved and parsed, as the server does,
   // so they are read whether or not the server listed them.
   const read = [...new Set([...fields, ...HISTORY_FIELDS])];
@@ -371,11 +371,12 @@ function refreshRestartNote() {
  * both an escaping hazard and pointless work on every tick.
  */
 export function openEdit(id) {
-  const cfg = configFor(id);
-  if (!cfg) {
+  const channel = channelFor(id);
+  if (!channel) {
     showMsg('找不到這個頻道的設定，請重新載入頁面。', 'err');
     return;
   }
+  const cfg = channel.config;
   editSession.open();
   editingID = id;
   editingCfg = cfg;
@@ -427,8 +428,9 @@ function initEditModal() {
     const body = channelBody(values, { keepEmptyHeaders: true, stored: editingCfg });
     // A save that deletes more than the channel's history does today asks
     // first; declining leaves the form as it is and sends nothing.
+    const { config = {} } = channelFor(id) || {};
     const ask = historyConfirm(historyOf(editingCfg), historyOf(values), historyDef, gwCleanup, {
-      name: channelName(id), vod: modeFor(id) === 'vod',
+      name: config.title || id, vod: !!config.is_vod,
     });
     if (ask && !(await confirmAction(ask))) return;
     if (editingID !== id || editSession.busy) return;
@@ -440,13 +442,14 @@ function initEditModal() {
     setSubmitting(form, false);
     if (r.status === 'ok') {
       const d = r.value;
+      const { stopped } = (channelFor(id) || {}).status || {};
       // Report what the server actually did: most edits no longer interrupt the
       // channel, and claiming a restart that did not happen is misleading.
       const fields = ((d && d.restart_fields) || []).map(fieldLabel);
       // A channel the operator stopped stays stopped: the edit is only stored.
       showMsg(d && d.restarted
         ? (fields.length ? `已儲存並重啟（${fields.join('、')} 已變更）` : '已儲存並重啟')
-        : isStopped(id) ? '已儲存（頻道仍然停止，按「啟動」才會開始執行）' : '已儲存（即時套用，未中斷）', 'ok');
+        : stopped ? '已儲存（頻道仍然停止，按「啟動」才會開始執行）' : '已儲存（即時套用，未中斷）', 'ok');
       if (r.current) closeEdit();
       onChanged();
     } else if (r.current) {
@@ -487,9 +490,9 @@ export function setHistoryDefault(def, cleanup = '') {
 let deletingID = null;
 
 export function deleteChannel(id) {
-  const cfg = configFor(id);
+  const channel = channelFor(id);
   deletingID = id;
-  document.getElementById('deleteTitle').textContent = (cfg && cfg.title) || id;
+  document.getElementById('deleteTitle').textContent = (channel && channel.config.title) || id;
   document.getElementById('deletePurge').checked = false;
   refreshPurgeWarning();
   showDeleteGone(false);
@@ -553,109 +556,6 @@ function initDeleteModal() {
 function toastFailure(lead, err) {
   const failure = fmt.failureText(lead, err);
   showMsg(failure.text, 'err', { detail: failure.detail });
-}
-
-/** A channel as the operator knows it: its title, or its ID when it has none. */
-function channelName(id) {
-  const cfg = configFor(id);
-  return (cfg && cfg.title) || id;
-}
-
-export async function restartChannel(id) {
-  // The restart action is also how a channel that is not running starts; the
-  // status has no mode for one, and nothing is interrupted by starting it.
-  const starting = !modeFor(id);
-  const ok = await confirmAction(starting
-    ? {
-      title: `啟動「${channelName(id)}」？`,
-      body: ['頻道會開始擷取來源，之後 gateway 重新啟動時也會自動啟動它。'],
-      confirmLabel: '啟動',
-    }
-    : {
-      title: `重啟「${channelName(id)}」？`,
-      body: ['播放會短暫中斷，頻道會重新連上來源。'],
-      confirmLabel: '重啟',
-    });
-  if (!ok) return;
-  try {
-    await api.restartChannel(id);
-    showMsg(starting ? '已啟動' : '已重啟', 'ok');
-    onChanged();
-  } catch (err) {
-    toastFailure(starting ? '啟動失敗' : '重啟失敗', err);
-  }
-}
-
-export async function stopChannel(id) {
-  const ok = await confirmAction({
-    title: `停止「${channelName(id)}」？`,
-    body: ['停止後觀眾無法播放這個頻道。頻道的設定和已錄下的資料都會保留，之後可以按「啟動」重新開始。'],
-    confirmLabel: '停止',
-  });
-  if (!ok) return;
-  try {
-    await api.stopChannel(id);
-    showMsg('已停止', 'ok');
-    onChanged();
-  } catch (err) {
-    toastFailure('停止失敗', err);
-  }
-}
-
-export async function transitionToVOD(id) {
-  // A failed transition is retried from the item, so the dialog says it is a
-  // second try; the first one says what the conversion does.
-  const ok = await confirmAction(modeFor(id) === 'vod_failed'
-    ? {
-      title: `再試一次把「${channelName(id)}」轉成 VOD？`,
-      body: ['會用已錄下的片段再試一次。之後可以從「更多」還原成直播。'],
-      confirmLabel: '重試',
-    }
-    : {
-      title: `把「${channelName(id)}」轉成 VOD？`,
-      body: ['頻道會停止擷取直播，把已錄下的片段轉成 VOD。之後可以從「更多」還原成直播。'],
-      confirmLabel: '轉成 VOD',
-    });
-  if (!ok) return;
-  try {
-    await api.transitionToVOD(id);
-    showMsg('已開始轉成 VOD', 'ok');
-    onChanged();
-  } catch (err) {
-    toastFailure('轉成 VOD 失敗', err);
-  }
-}
-
-export async function restoreToLive(id) {
-  // The channel comes back under the history its status reports: a channel
-  // that keeps everything resumes with all of it; a limited one is trimmed to
-  // its limits by its first pass, about a minute after it starts; a window
-  // deletes what falls out of it, when the channel stores its next segment,
-  // only under store.cleanup on_expire (channel.Manager.RestoreToLive). A
-  // cleanup the page has not heard of is asked about as on_expire, the safe
-  // side.
-  const mode = (historyFor(id) || {}).mode;
-  const limited = mode === 'limited';
-  const trims = mode === 'window' && gwCleanup !== 'disabled';
-  const ok = await confirmAction({
-    title: `把「${channelName(id)}」還原成直播？`,
-    body: [limited || trims
-      ? '頻道會重新開始擷取直播。'
-      : '頻道會重新開始擷取直播，已錄下的片段不會刪除。'],
-    warning: limited
-      ? '這個頻道設定為「有上限」：還原後約一分鐘內，超過上限的舊片段就會被刪除，無法復原。'
-      : trims ? '還原後，頻道一存入新片段，直播視窗以外的舊片段就會被刪除，無法復原。' : '',
-    confirmLabel: '還原成直播',
-    destructive: limited || trims,
-  });
-  if (!ok) return;
-  try {
-    await api.restoreToLive(id);
-    showMsg('已還原成直播', 'ok');
-    onChanged();
-  } catch (err) {
-    toastFailure('還原成直播失敗', err);
-  }
 }
 
 /**

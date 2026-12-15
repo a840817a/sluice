@@ -18,7 +18,6 @@
 import { exportFileURL } from './api.js';
 import { DEFAULT_SORT, ariaSort, itemView, groupChannels, nextSort, sortGroups, trackRowView } from './item-view.mjs';
 import { exportRowView, groupExports } from './export-drawer.mjs';
-import * as fmt from './format.mjs';
 
 /** id → { root, refs, trackRows } for every channel currently in the DOM. */
 const items = new Map();
@@ -46,46 +45,13 @@ let drawn = { container: null, groups: [], data: {} };
 let shownGroups = [];
 let shownMembers = '';
 
-/** id → config, as of the last poll. The edit modal reads from here rather than
- *  from a serialised copy stashed in the DOM. */
-const configs = new Map();
-
-/** id → the fields an edit would restart the channel to apply, as of the last
- *  poll (the server's restart_fields; none while the channel is stopped). */
-const restartFields = new Map();
-
-/** id → the channel's resolved history (status.history) as of the last poll. */
-const histories = new Map();
-
-/** id → the channel's mode (status.mode) as of the last poll. */
-const modes = new Map();
-
-/** Returns the last-seen config for a channel, or null. */
-export function configFor(id) {
-  return configs.get(id) || null;
-}
-
-/** Returns the fields an edit of a channel would restart it to apply. */
-export function restartFieldsFor(id) {
-  return restartFields.get(id) || [];
-}
-
-/** Returns the history a channel runs under, as of the last poll, or null. */
-export function historyFor(id) {
-  return histories.get(id) || null;
-}
-
-/** ids of the channels the operator stopped (status.stopped), as of the last poll. */
-const stoppedIDs = new Set();
-
-/** Whether the operator stopped the channel, as of the last poll. */
-export function isStopped(id) {
-  return stoppedIDs.has(id);
-}
-
-/** Returns the mode a channel is in (live, vod, ...) as of the last poll, or ''. */
-export function modeFor(id) {
-  return modes.get(id) || '';
+/**
+ * Returns what the last poll said of a channel, its ChannelInfo, or null for
+ * one that is not in the list. The forms and the actions read from here rather
+ * than from a copy stashed in the DOM.
+ */
+export function channelFor(id) {
+  return drawn.data[id] || null;
 }
 
 // ── patch helpers ───────────────────────────────────────────────────────────
@@ -446,19 +412,6 @@ export function placeInOrder(container, nodes) {
 export function renderItems(container, data, exports) {
   const groups = groupChannels(data);
   const ids = groups.flatMap(g => g.ids);
-
-  configs.clear();
-  restartFields.clear();
-  histories.clear();
-  modes.clear();
-  stoppedIDs.clear();
-  ids.forEach(id => {
-    configs.set(id, data[id].config || {});
-    restartFields.set(id, data[id].restart_fields || []);
-    histories.set(id, (data[id].status && data[id].status.history) || null);
-    modes.set(id, (data[id].status && data[id].status.mode) || '');
-    if (data[id].status && data[id].status.stopped) stoppedIDs.add(id);
-  });
 
   if (!ids.length) {
     items.forEach(item => item.root.remove());

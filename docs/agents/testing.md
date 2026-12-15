@@ -59,7 +59,8 @@ and wait about three seconds for the next poll. Check states through the DOM
 rather than screenshots, and find forms by id (`addForm`, `editForm`).
 
 `admin_test.cjs` imports the DOM-free modules (`format.mjs`, `item-view.mjs`,
-`channel-form.mjs`, `dashboard.mjs`, `export-drawer.mjs`) natively. The poll
+`channel-form.mjs`, `channel-actions.mjs`, `dashboard.mjs`,
+`export-drawer.mjs`) natively. The poll
 loop runs on a fake clock and a fetch the test controls, and the Export
 drawer on a `readSelection` the test edits. Code that touches the DOM runs
 through `domHarness(file, {document, imports})` (the harness and `fakeEl` live in
