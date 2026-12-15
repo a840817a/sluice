@@ -16,7 +16,8 @@ import (
 // consecutive numbers, as the HLS playlists do (index.ContiguousRun): the
 // oldest run for a VOD and for the static modes, whose history is meant to be
 // complete, and the newest for live, which follows the live edge past a
-// segment that is lost for good. A gap in time between consecutive numbers is
+// segment that is lost for good. A live source that has ended lists as live
+// until its VOD is published (GeneratorConfig.listsAsLive). A gap in time between consecutive numbers is
 // no hole: the timeline starts a new entry there and the numbering still holds.
 //
 // The audio and video of a presentation are one stream, so the run is cut at
@@ -30,7 +31,7 @@ import (
 // the numbers alone, so a period without one lists what the index holds, even
 // where its time goes back.
 //
-// A live cut waits for the tracks. Audio and video are not stored in step, so
+// A cut of the newest run waits for the tracks. Audio and video are not stored in step, so
 // one can be listed past a hole before the other has a segment there, and the
 // cut would then leave that AdaptationSet out: a player that loads such a
 // manifest does not take the track up when it is listed again. While the cut
@@ -88,7 +89,7 @@ type servedRun struct {
 
 // serveRun decides which segments of snap the manifest of orig lists.
 func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) servedRun {
-	fromOldest := cfg.Mode != ModeLive
+	fromOldest := !cfg.listsAsLive()
 	run := servedRun{
 		snap:    snap,
 		lists:   make(map[repKey]servedList),
@@ -121,7 +122,7 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 	}
 
 	holed, cutAt, runs := locateCut(members, run.lists, fromOldest)
-	for cfg.Mode == ModeLive && holed >= 0 && waitForTracks(orig, members, holed, run.lists, runs, cutAt) {
+	for !fromOldest && holed >= 0 && waitForTracks(orig, members, holed, run.lists, runs, cutAt) {
 		holed, cutAt, runs = locateCut(members, run.lists, fromOldest)
 	}
 

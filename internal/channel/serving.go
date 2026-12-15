@@ -79,6 +79,7 @@ func (rt *channelRuntime) servingAs(mode ChannelMode, ci *index.ChannelIndex) Se
 			ConfigIsHLS:       cfg.IsHLS(),
 			VOD:               mode == ModeVOD,
 			StaticIngesting:   mode == ModeStaticIngesting,
+			EndedLive:         mode == ModeStaticIngesting && rt.Source.WasLive(),
 			KeepAll:           rt.history.History != gocfg.HistoryWindow,
 			PlayReady:         cfg.PlayReadyEnabled(),
 			Widevine:          cfg.WidevineEnabled(),

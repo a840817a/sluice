@@ -35,3 +35,33 @@ func TestResumedStaticPlaylistReportsVOD(t *testing.T) {
 		t.Errorf("vodVariantTotals[v0] = %d, want 3", got)
 	}
 }
+
+// An origin was live when a playlist the watcher polls did not carry
+// EXT-X-ENDLIST on its first poll, and was not when every one did. Before
+// discovery has named the playlists nothing is known, and it was not.
+func TestOriginWasLiveIsAPlaylistWithoutEndListOnItsFirstPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		pollTargets int
+		endedFirst  []string // the playlists that carried EXT-X-ENDLIST on their first poll
+		want        bool
+	}{
+		{"before discovery", 0, nil, false},
+		{"no playlist had ended", 2, nil, true},
+		{"one of two had ended", 2, []string{"v0"}, true},
+		{"a finished asset", 2, []string{"v0", "a0"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &Watcher{pollTargets: tc.pollTargets, vodVariantTotals: map[string]int{}}
+			for _, id := range tc.endedFirst {
+				w.vodVariantTotals[id] = 3
+			}
+			if got := w.OriginWasLive(); got != tc.want {
+				t.Errorf("OriginWasLive() = %v, want %v", got, tc.want)
+			}
+			if tc.pollTargets > 0 && w.OriginIsVOD() == tc.want {
+				t.Errorf("OriginIsVOD() = %v, want the opposite of OriginWasLive", w.OriginIsVOD())
+			}
+		})
+	}
+}

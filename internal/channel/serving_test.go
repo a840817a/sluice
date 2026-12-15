@@ -110,6 +110,31 @@ func TestServingCapabilities(t *testing.T) {
 	})
 }
 
+// A channel has ended live while it is static ingesting from a source that
+// was a live stream: its manifest then goes on as the live one did. A
+// finished asset still downloading has not, and neither has any other mode.
+func TestServingSaysALiveSourceEnded(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wasLive bool
+		mode    ChannelMode
+		want    bool
+	}{
+		{"a live source that ended, still downloading", true, ModeStaticIngesting, true},
+		{"a finished asset, still downloading", false, ModeStaticIngesting, false},
+		{"live", true, ModeLive, false},
+		{"VOD", true, ModeVOD, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := completeRuntime(t, "c", Config{}, withSource(&fakeSource{wasLive: tc.wasLive}))
+			driveMode(t, rt, tc.mode)
+			if got := rt.Serving().EndedLive; got != tc.want {
+				t.Errorf("Serving().EndedLive = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Serving is a value: reading it must not leave the caller holding something
 // that changes when the channel does.
 func TestServingIsASnapshot(t *testing.T) {

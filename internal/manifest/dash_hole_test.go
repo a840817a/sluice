@@ -231,18 +231,24 @@ func TestServedManifestListsOneRunOfSegments(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, m := range []struct {
-				name string
-				mode Mode
-				want []uint64
+				name      string
+				mode      Mode
+				endedLive bool
+				want      []uint64
 			}{
-				{"vod", ModeVOD, tc.oldest},
-				{"static", ModeStatic, tc.oldest},
-				{"static ingesting", ModeStaticIngesting, tc.oldest},
-				{"live", ModeLive, tc.newest},
+				{"vod", ModeVOD, false, tc.oldest},
+				{"static", ModeStatic, false, tc.oldest},
+				{"static ingesting", ModeStaticIngesting, false, tc.oldest},
+				{"static ingesting, of a live source that ended", ModeStaticIngesting, true, tc.newest},
+				{"live", ModeLive, false, tc.newest},
+				// Only a source still downloading can have ended live.
+				{"vod, of a live source that ended", ModeVOD, true, tc.oldest},
 			} {
 				t.Run(m.name, func(t *testing.T) {
 					snap := publish(t, index.PublishImmediately, at(t0, goldenTracks("p0", tc.spans)...)...)
-					got := serve(t, origin, snap, holeConfig(m.mode))
+					cfg := holeConfig(m.mode)
+					cfg.EndedLive = m.endedLive
+					got := serve(t, origin, snap, cfg)
 					for _, rep := range []string{"p0/v0", "p0/a0", "p0/t0"} {
 						got.lists(t, rep, m.want...)
 					}
@@ -598,6 +604,45 @@ func TestServedLiveCutDoesNotWaitOnceALaterPeriodLists(t *testing.T) {
 	got.lists(t, "p0/a0", 3)
 	got.lists(t, "p1/v0", 1)
 	got.lists(t, "p1/a0", 1)
+}
+
+// A live source that has ended is still downloading its last segments, and
+// its channel is static ingesting until the VOD is published. Its manifest
+// goes on as the live one did: it lists the newest run, and its cut waits for
+// the tracks. Listing the oldest run there, as for an asset that was finished
+// from its first read, took a live manifest back from the segments after a
+// hole to those before it: a player at the live edge stalled, and one that
+// reloaded was put at the end of the older run.
+func TestServedEndedLiveSourceListsAsLive(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	ended := holeConfig(ModeStaticIngesting)
+	ended.EndedLive = true
+
+	t.Run("the newest run", func(t *testing.T) {
+		tracks := []track{video("p0", "v0", nos(8, 28, 30, 45)), audio("p0", "a0", nos(1, 28, 30, 44))}
+		snap := publish(t, index.PublishImmediately, at(0, tracks...)...)
+		got := serve(t, origin, snap, ended)
+		got.lists(t, "p0/v0", nums(30, 45)...)
+		got.lists(t, "p0/a0", nums(30, 44)...)
+
+		finished := serve(t, origin, snap, holeConfig(ModeStaticIngesting))
+		finished.lists(t, "p0/v0", nums(8, 28)...)
+	})
+	t.Run("the cut waits for the track that is behind", func(t *testing.T) {
+		one := func(tr track, n uint64) indextest.Seg {
+			tr.spans = nos(n, n)
+			return at(1000, tr)[0].segs()[0]
+		}
+		ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+		for _, s := range []indextest.Seg{
+			one(audio("p0", "a0", nil), 1), one(audio("p0", "a0", nil), 3), one(video("p0", "v0", nil), 1), one(video("p0", "v0", nil), 2),
+		} {
+			ci.Commit(s.Ref, s.State)
+		}
+		got := serve(t, origin, ci.Snapshot(), ended)
+		got.lists(t, "p0/v0", 1, 2)
+		got.lists(t, "p0/a0", 1)
+	})
 }
 
 // A static source still being downloaded lists the run that has grown from its

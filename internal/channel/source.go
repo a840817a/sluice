@@ -33,6 +33,12 @@ type Source interface {
 	// FinishedAsset reports whether the origin has said it is a completed
 	// asset rather than a live stream. It can be true well before Run returns.
 	FinishedAsset() bool
+	// WasLive reports whether the origin was a live stream at some point of
+	// this run of the gateway, and not an asset finished from its first
+	// read. It is what tells the two apart once the origin has ended and the
+	// channel is Static ingesting: a live source that ended goes on being
+	// listed as it was live until its VOD is published.
+	WasLive() bool
 	// Status reports what the source knows about the origin ending, or nil
 	// when it knows nothing yet.
 	Status() *SourceStatus
@@ -56,6 +62,9 @@ func (s dashSource) Run(ctx context.Context) error { return s.w.Run(ctx) }
 func (s dashSource) FinishedAsset() bool {
 	return s.w.OriginType() == string(imdp.PresentationStatic)
 }
+
+// WasLive is whether a manifest the watcher read was dynamic.
+func (s dashSource) WasLive() bool { return s.w.Description().WasLive() }
 
 // Status is nil before the first MPD fetch.
 func (s dashSource) Status() *SourceStatus {
@@ -83,6 +92,10 @@ func (s hlsSource) Run(ctx context.Context) error { return s.w.Run(ctx) }
 // FinishedAsset is every polled playlist carrying EXT-X-ENDLIST on its first
 // poll.
 func (s hlsSource) FinishedAsset() bool { return s.w.OriginIsVOD() }
+
+// WasLive is a polled playlist that did not carry EXT-X-ENDLIST on its first
+// poll.
+func (s hlsSource) WasLive() bool { return s.w.OriginWasLive() }
 
 // Status is nil before discovery has named the playlists to poll.
 func (s hlsSource) Status() *SourceStatus {
