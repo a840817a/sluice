@@ -223,10 +223,16 @@ func dirDataBytes(t *testing.T, dataDir string) int64 {
 	t.Helper()
 	var sum int64
 	err := filepath.WalkDir(store.ChannelDir(dataDir, "c"), func(path string, d fs.DirEntry, err error) error {
+		if os.IsNotExist(err) {
+			return nil
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
 		info, err := d.Info()
+		if os.IsNotExist(err) { // a temporary file, renamed since it was listed
+			return nil
+		}
 		if err == nil {
 			sum += info.Size()
 		}

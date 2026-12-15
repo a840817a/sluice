@@ -322,11 +322,10 @@ func TestHLSSourceSaysWhetherItsOriginWasLive(t *testing.T) {
 			if !ok {
 				t.Fatalf("the channel's source is a %T, want an hlsSource", rt.Source)
 			}
-			// Either answer is only known once the playlist has been polled.
-			deadline := time.Now().Add(15 * time.Second)
-			for !src.WasLive() && !src.FinishedAsset() && time.Now().Before(deadline) {
-				time.Sleep(20 * time.Millisecond)
-			}
+			// Either answer is only known once the playlist has been polled,
+			// and until then WasLive can say true of a finished asset too. A
+			// stored segment says it has been.
+			eventuallyUsage(t, "a stored segment", func() bool { return rt.Progress.Snapshot().SegmentsStored > 0 })
 			if got := src.WasLive(); got != tc.wasLive {
 				t.Errorf("WasLive = %v, want %v", got, tc.wasLive)
 			}
