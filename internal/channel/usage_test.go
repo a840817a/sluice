@@ -35,6 +35,9 @@ func dirBytes(t *testing.T, dir string) (data, exports int64) {
 			return nil
 		}
 		info, err := d.Info()
+		if os.IsNotExist(err) { // a temporary file, renamed since it was listed
+			return nil
+		}
 		if err != nil {
 			return err
 		}
