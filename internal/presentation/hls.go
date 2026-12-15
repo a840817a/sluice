@@ -12,18 +12,14 @@ import (
 // Master renders ch's HLS multivariant playlist. A live channel's lists every
 // audio and subtitle track, because one with nothing stored yet may be
 // stored later, and of its variants those liveVariants keeps. A VOD stores
-// nothing more, so its master lists only the tracks with a stored segment
-// (storedTracks): the media playlist of another is empty for good. It does
-// not list a variant too short to offer either (offeredVariants).
+// nothing more, so its master lists only some of them (vodHLSTracks).
 func (g *Generator) Master(ch Channel) ([]byte, error) {
 	if err := servesMaster(ch); err != nil {
 		return nil, err
 	}
 	variants, renditions, subtitles := ch.Tracks.Variants, ch.Tracks.Renditions, ch.Tracks.Subtitles
 	if ch.VOD {
-		snap := ch.Index.Snapshot()
-		variants, renditions, subtitles = storedTracks(ch.Tracks, snap)
-		variants = offeredVariants(ch, snap, variants)
+		variants, renditions, subtitles = vodHLSTracks(ch, ch.Index.Snapshot())
 		if len(variants) == 0 {
 			return nil, notServed("channel has no stored video to serve as HLS")
 		}
@@ -57,6 +53,16 @@ func liveVariants(variants []hlsdesc.Variant, snap index.Snapshot) []hlsdesc.Var
 		return variants
 	}
 	return stored
+}
+
+// vodHLSTracks is the tracks the master of a VOD lists: those with a stored
+// segment (storedTracks), as the media playlist of another is empty for good,
+// without the variants too short to offer (offeredVariants). The order counts:
+// offeredVariants keeps every variant when all are short, and one with nothing
+// stored, which is never short, would stand in for them.
+func vodHLSTracks(ch Channel, snap index.Snapshot) ([]hlsdesc.Variant, []hlsdesc.Rendition, []hlsdesc.Subtitle) {
+	variants, renditions, subtitles := storedTracks(ch.Tracks, snap)
+	return offeredVariants(ch, snap, variants), renditions, subtitles
 }
 
 // storedTracks is the tracks of tr that have a published segment in snap,

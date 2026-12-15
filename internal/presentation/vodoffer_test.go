@@ -281,3 +281,38 @@ func TestVODOfAnHLSSourceOffersAShortLanguageButNotAShortQuality(t *testing.T) {
 		})
 	}
 }
+
+// With every stored variant too short somewhere the master lists them all, and
+// the cuts are those of the playlists it lists: a variant with nothing stored
+// does not stand in for them.
+func TestVODCutsAreOfThePlaylistsTheMasterLists(t *testing.T) {
+	tr := func(period, as, mediaType, rep string, first, last int) unevenTrack {
+		return unevenTrack{period: period, as: as, mediaType: mediaType, rep: rep, first: first, last: last}
+	}
+	video := func(period, rep string, first, last int) unevenTrack {
+		return tr(period, hlsingest.VideoASID, index.MediaVideo, rep, first, last)
+	}
+	ch, snap := unevenVOD(t,
+		video("0", "v0", 1, 4), video("0", "v0", 6, 20), video("1", "v0", 1, 10), // a hole at 5, and short in "1"
+		video("0", "v1", 1, 10), video("1", "v1", 1, 20), // short in "0"
+		tr("0", hlsingest.AudioASID, index.MediaAudio, "a0", 1, 20), tr("1", hlsingest.AudioASID, index.MediaAudio, "a0", 1, 20))
+	ch.IsHLSSource = true
+	ch.Tracks = Tracks{Ready: true, ServesHLS: true, ServesDASH: true,
+		Variants:   []hlsdesc.Variant{{RepID: "v0", AudioGroup: "aud"}, {RepID: "v1", AudioGroup: "aud"}, {RepID: "v2", AudioGroup: "aud"}},
+		Renditions: []hlsdesc.Rendition{{RepID: "a0", GroupID: "aud", Name: "en"}}}
+	g := &Generator{}
+
+	master, err := g.Master(ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rep, want := range map[string]bool{"v0": true, "v1": true, "v2": false} {
+		if got := strings.Contains(string(master), "/"+rep+".m3u8"); got != want {
+			t.Errorf("the master lists %s: %v, want %v:\n%s", rep, got, want, master)
+		}
+	}
+	want := `HLS playlist of v0 ends 8s into the VOD, in period "0": segments stored after a hole in the segment numbers are not served`
+	if got := g.VODCuts(ch, snap); !slices.Contains(got, want) {
+		t.Errorf("cuts %q, want among them %q", got, want)
+	}
+}
