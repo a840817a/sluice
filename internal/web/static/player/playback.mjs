@@ -4,6 +4,7 @@
 import { createQuality } from './quality.mjs';
 import { menuModel, trackNames, matchText, matchTier, wantOf, audioKeys, parsePreference, serialisePreference } from './tracks.mjs';
 import { atLiveEdge } from './timeline.mjs';
+import { createStandstill } from './standstill.mjs';
 
 const LIVE_STREAMING_CFG = {
   bufferingGoal: 90, rebufferingGoal: 2, bufferBehind: 90,
@@ -16,8 +17,6 @@ const LIVE_STREAMING_CFG = {
 const VOD_STREAMING_CFG = {
   bufferingGoal: 30, rebufferingGoal: 10, liveSync: { enabled: false },
 };
-// How long playback waits before something is done about it.
-const STALL_AFTER_MS = 8000;
 // An audio that stops further than this before the next of it, or before the
 // end of the VOD, has run out there. It is how much a VOD waits to have ahead,
 // so a shorter rest does not hold it.
@@ -97,6 +96,7 @@ export function createPlayback({ player, video, source, onEvent,
   let disposed = false;
   let starting = false;
   let reconnecting = false;
+  let reloads = 0; // how many were begun: the last one begun is in charge
   let live = false;
   let ready = false;
   let failed = false;
@@ -110,11 +110,19 @@ export function createPlayback({ player, video, source, onEvent,
   let resyncNudgeTimer = null;
   let resyncPending = false;
   let initialResyncCleanup = null;
-  let waitingSince = null;
+  // What the video and Shaka report, for the spinner. Whether playback is
+  // stuck is standstill's to say.
+  let waiting = false;
   let mediaWaiting = false;
   let buffering = false;
   let lastPlaybackTime = 0;
-  let stallRecovering = false;
+  // toEdge: recovery took a stuck live session to the live edge. Nothing came
+  // there, so it is reloaded next, still at the edge, however far behind the
+  // playhead has fallen since.
+  let toEdge = false;
+  // ranOut: where the playhead stood when the live stream listed nothing
+  // more, and where that list ended.
+  let ranOut = null;
   // loaded is false from the start of an unload to the end of the next load:
   // Shaka answers isLive() with false then, which says nothing of the channel.
   let loaded = false;
@@ -130,9 +138,9 @@ export function createPlayback({ player, video, source, onEvent,
   // force for a VOD.
   let audioOver = false;
   let waitsFor = VOD_STREAMING_CFG.rebufferingGoal;
-  // Where the playhead of either stopped, and since when.
-  let stillAt = null;
-  let stillSince = 0;
+  const standstill = createStandstill({
+    video, held: () => context.dragging(), now: () => clock.now(), onPlaysOn: () => { toEdge = false; },
+  });
   const timeouts = new Set();
   const intervals = new Set();
   const sleeps = new Map();
@@ -172,7 +180,7 @@ export function createPlayback({ player, video, source, onEvent,
     return {
       live, ready, liveEnded,
       audioOver: !disposed && audioOver && !video.paused,
-      busy: !disposed && !failed && !!(mediaWaiting || buffering || waitingSince !== null)
+      busy: !disposed && !failed && !!(mediaWaiting || buffering || waiting)
         && !video.paused && !video.ended && !context.dragging(),
       // loading: nothing can play yet, because the first load or a reload is
       // under way. retrying: a load attempt failed and another one follows.
@@ -403,7 +411,7 @@ export function createPlayback({ player, video, source, onEvent,
   }
   function resetRecovery() { clearRecovery(); recoveryAttempts = 0; }
   function clearWaiting() {
-    waitingSince = null;
+    waiting = false;
     mediaWaiting = false;
     publishState();
   }
@@ -413,13 +421,11 @@ export function createPlayback({ player, video, source, onEvent,
     buffering = false;
     clearWaiting();
     resetRecovery();
-    stallRecovering = false;
     emit('error', { message, detail, retry });
   }
   function markWaiting() {
-    if (!video.paused && !context.dragging() && !reconnecting && !stallRecovering) {
-      if (waitingSince === null) waitingSince = clock.now();
-    }
+    standstill.look();
+    if (!video.paused && !context.dragging() && !reconnecting) waiting = true;
     publishState();
   }
   function playbackReady() { clearBusy(); scheduleResyncNudge(); }
@@ -432,11 +438,11 @@ export function createPlayback({ player, video, source, onEvent,
     if (!loaded) return;
     const nowLive = playerIsLive();
     if (nowLive === live) return;
-    if (live) { turnedVOD = true; stillAt = null; }
+    if (live) { turnedVOD = true; standstill.reset(); }
     live = nowLive;
     applyMode();
   }
-  // The session the channel turned VOD under has nothing more to play.
+  // The live stream has nothing more to play.
   function finishLive() {
     if (liveEnded || disposed) return;
     liveEnded = true;
@@ -444,26 +450,20 @@ export function createPlayback({ player, video, source, onEvent,
     if (!video.paused) video.pause();
     clearBusy();
   }
+  // Whether playback that stopped is at the end of a live stream, which is
+  // then said: that session is never reloaded.
+  function endsLive() {
+    syncMode();
+    if (turnedVOD) finishLive();
+    return liveEnded;
+  }
   // The viewer went back, or played on: the end is not shown until it is
   // reached again.
   function leaveLiveEnd() {
     if (!liveEnded) return;
     liveEnded = false;
-    stillAt = null;
+    standstill.reset();
     publishState();
-  }
-  // Whether playback stands still where nothing more will come. The playhead
-  // is watched rather than the waiting events: at the end of what there is,
-  // 'playing' can come while Shaka still holds the playback rate at 0. A seek
-  // counts as standing still too: one to where there is nothing never ends.
-  function stoodStill(forMs = STALL_AFTER_MS) {
-    if (video.paused || context.dragging()) { stillAt = null; return false; }
-    if (stillAt !== video.currentTime) {
-      stillAt = video.currentTime;
-      stillSince = clock.now();
-      return false;
-    }
-    return clock.now() - stillSince >= forMs;
   }
   // Where the playing audio of a VOD runs out, or null: where what is buffered
   // of it ends, when its next segment is far off or there is none. The end
@@ -497,7 +497,7 @@ export function createPlayback({ player, video, source, onEvent,
       waitsFor = goal;
       player.configure({ streaming: { rebufferingGoal: goal } });
     }
-    const over = end !== null && video.currentTime >= end - 1 && stoodStill(AUDIO_OVER_AFTER_MS);
+    const over = end !== null && video.currentTime >= end - 1 && standstill.look() >= AUDIO_OVER_AFTER_MS;
     if (over !== audioOver) { audioOver = over; publishState(); }
   }
   function leaveAudioEnd() {
@@ -524,6 +524,8 @@ export function createPlayback({ player, video, source, onEvent,
   function seek(target) {
     if (disposed) return;
     clearWaiting();
+    standstill.reset();
+    toEdge = false;
     leaveAudioEnd();
     if (target < video.currentTime) leaveLiveEnd();
     if (live) video.currentTime = liveSeekTarget(target);
@@ -555,7 +557,7 @@ export function createPlayback({ player, video, source, onEvent,
     try {
       const sr = player.seekRange();
       const behind = sr.end - video.currentTime;
-      if (video.currentTime >= sr.start && video.currentTime <= sr.end && !atLiveEdge(behind)) {
+      if (!toEdge && video.currentTime >= sr.start && video.currentTime <= sr.end && !atLiveEdge(behind)) {
         return { ...base, preserveTime: video.currentTime };
       }
     } catch (_) {}
@@ -582,7 +584,7 @@ export function createPlayback({ player, video, source, onEvent,
     publishState();
   }
   function nudgeForResync() {
-    if (!live || video.paused || video.seeking || context.dragging() || reconnecting || stallRecovering || waitingSince !== null) return false;
+    if (!live || video.paused || video.seeking || context.dragging() || reconnecting || waiting) return false;
     // HAVE_FUTURE_DATA, without requiring a browser global in the media seam.
     if (video.readyState < 3) return false;
     try {
@@ -656,6 +658,7 @@ export function createPlayback({ player, video, source, onEvent,
     const { preserveTime = null, seekToLiveEdge = false, showAutoplayHint = false, resumePlayback = true } = opts;
     const wasLive = live;
     reconnecting = true;
+    const mine = ++reloads;
     loaded = false;
     textReady = false;
     audioReady = false;
@@ -681,8 +684,10 @@ export function createPlayback({ player, video, source, onEvent,
       publishQuality();
       textLoaded();
       emit('loaded', { initial: false });
+      standstill.restart();
       if (wasLive && !live) {
-        turnedVOD = true;
+        // What is loaded is the VOD: if the viewer plays it, it is one like
+        // any other.
         finishLive();
         emit('pause');
         return true;
@@ -703,8 +708,15 @@ export function createPlayback({ player, video, source, onEvent,
       if (live) scheduleInitialResync();
       clearWaiting();
       if (resumePlayback) {
-        const autoplay = await play(showAutoplayHint);
+        // Where there is nothing to play yet, play() is only settled once
+        // there is, or by the next reload.
+        reconnecting = false;
+        publishState();
+        const starts = play(showAutoplayHint);
+        markWaiting();
+        const autoplay = await starts;
         checkAlive();
+        if (mine !== reloads) return true;
         if (!autoplay.ok && !autoplay.blocked) return false;
       } else emit('pause');
       resetRecovery();
@@ -713,14 +725,12 @@ export function createPlayback({ player, video, source, onEvent,
       if (!disposed) console.error('[reconnect failed]', err);
       return false;
     } finally {
-      reconnecting = false;
+      if (mine === reloads) reconnecting = false;
       publishState();
     }
   }
   function scheduleRecovery(opts = recoveryOptions(), message = STALL_RECOVERY_MSG, immediate = false) {
-    if (disposed || reconnecting || recoveryTimer !== null) return;
-    syncMode();
-    if (turnedVOD) { finishLive(); return; }
+    if (disposed || reconnecting || recoveryTimer !== null || endsLive()) return;
     const attempt = recoveryAttempts + 1;
     if (attempt > 6) { fail('播放中斷，重試後仍然無法恢復。請檢查網路，或稍後再試。'); return; }
     recoveryAttempts = attempt;
@@ -732,8 +742,7 @@ export function createPlayback({ player, video, source, onEvent,
     recoveryTimer = after(async () => {
       recoveryTimer = null;
       // The channel can have turned VOD during the delay.
-      syncMode();
-      if (turnedVOD) { finishLive(); return; }
+      if (endsLive()) return;
       // The first unload pauses the element itself. Read user intent before
       // that unload, then retain it for every retry of this recovery attempt.
       if (attempt === 1) opts = { ...opts, resumePlayback: !video.paused && !video.ended };
@@ -748,27 +757,59 @@ export function createPlayback({ player, video, source, onEvent,
     console.error('[shaka critical]', detail);
     scheduleRecovery(recoveryOptions(), '播放發生錯誤，正在重試…');
   }
-  function recoverStall() {
-    if (stallRecovering || reconnecting || disposed) return;
-    stallRecovering = true;
+  // Where the end of what a live stream lists is, when all of it is buffered
+  // at the playhead or lies before it; null when there is more, and for a VOD.
+  function listedOut() {
+    if (!live) return null;
     try {
-      syncMode();
-      if (turnedVOD) { finishLive(); return; }
-      const opts = recoveryOptions();
-      if (live && opts.seekToLiveEdge) {
-        let target;
-        try { target = liveSeekTarget(player.seekRange().end); }
-        catch (_) { scheduleRecovery(opts, STALL_RECOVERY_MSG, true); return; }
-        if (Math.abs(video.currentTime - target) > 0.25) {
-          video.currentTime = target;
-          syncLiveRate();
-          waitingSince = clock.now();
-        } else scheduleRecovery(opts, STALL_RECOVERY_MSG, true);
-      } else {
-        if (live) clearWaiting();
-        scheduleRecovery(opts, STALL_RECOVERY_MSG, true);
+      const { id } = player.getVariantTracks().find(t => t.active);
+      const variant = player.getManifest().variants.find(v => v.id === id);
+      const buffered = player.getBufferedInfo();
+      for (const type of ['video', 'audio']) {
+        if (!variant[type]) continue;
+        let end = null;
+        for (const segment of variant[type].segmentIndex) end = segment.getEndTime();
+        const has = buffered[type].findLast(r => r.start <= video.currentTime)?.end ?? 0;
+        if (end !== null && end <= Math.max(has, video.currentTime) + 0.5) return end;
       }
-    } finally { stallRecovering = false; }
+    } catch (_) {}
+    return null;
+  }
+  // Whether playback that stands still has only to wait: the source of a live
+  // stream has stopped. A reload would play the last seconds again and stop
+  // at the same place, and Shaka plays on by itself once there is more. Not
+  // so when more came and playback still stands where it was: it is beyond
+  // what the source makes.
+  function waitsForSource() {
+    const end = listedOut(), at = video.currentTime;
+    if (end === null || (ranOut?.at === at && ranOut.end < end)) return false;
+    ranOut = { at, end };
+    standstill.restart();
+    markWaiting();
+    return true;
+  }
+  function recoverStall() {
+    // At its very end a VOD has nothing more to bring.
+    if (!live && video.duration - video.currentTime < 0.5) return;
+    const opts = recoveryOptions();
+    if (opts.seekToLiveEdge && !toEdge) {
+      toEdge = true;
+      if (jumpToLiveEdge()) return;
+    }
+    standstill.reloading();
+    resetRecovery(); // the last load succeeded
+    scheduleRecovery(opts, STALL_RECOVERY_MSG, true);
+  }
+  // Whether there was an edge to go to.
+  function jumpToLiveEdge() {
+    try {
+      const target = liveSeekTarget(player.seekRange().end);
+      if (Math.abs(video.currentTime - target) <= 0.25) return false;
+      video.currentTime = target;
+    } catch (_) { return false; }
+    syncLiveRate();
+    markWaiting();
+    return true;
   }
   function installListeners() {
     player.getNetworkingEngine().registerResponseFilter(readPlaylist);
@@ -777,7 +818,7 @@ export function createPlayback({ player, video, source, onEvent,
     listen(player, 'buffering', e => {
       buffering = !!(e.buffering ?? e.detail?.buffering);
       if (buffering) markWaiting();
-      else { if (!mediaWaiting) waitingSince = null; publishState(); }
+      else { if (!mediaWaiting) waiting = false; publishState(); }
     });
     listen(player, 'trackschanged', () => { applyAudio(); quality.tracksChanged(); publishQuality(); applyText(); publishTracks(); });
     listen(player, 'textchanged', publishTracks);
@@ -789,7 +830,7 @@ export function createPlayback({ player, video, source, onEvent,
     for (const type of ['playing', 'canplay', 'seeked']) listen(video, type, playbackReady);
     listen(video, 'play', () => { leaveLiveEnd(); publishState(); emit('play'); });
     listen(video, 'pause', () => { clearBusy(); emit('pause'); });
-    listen(video, 'ended', () => { clearBusy(); syncMode(); if (turnedVOD) finishLive(); });
+    listen(video, 'ended', () => { clearBusy(); endsLive(); });
     listen(video, 'timeupdate', () => {
       if (!video.paused && !video.seeking && video.currentTime > lastPlaybackTime + 0.05) clearBusy();
       lastPlaybackTime = video.currentTime;
@@ -820,12 +861,14 @@ export function createPlayback({ player, video, source, onEvent,
       if (live) scheduleInitialResync();
       every(syncMode, 5000);
       every(() => {
-        if (turnedVOD && !liveEnded && stoodStill()) { finishLive(); return; }
         watchAudioEnd();
-        if (audioOver) return; // a reload would change nothing
-        if (waitingSince === null || reconnecting || stallRecovering) return;
-        if (video.paused || video.seeking || context.dragging()) return;
-        if (clock.now() - waitingSince >= STALL_AFTER_MS) recoverStall();
+        // A reload brings no more of an audio that is over, and there is
+        // nothing to judge while one is under way, due, or given up on.
+        if (audioOver || !loaded || recoveryTimer !== null) return;
+        // While it waits, each look counts from here: what is listed next is
+        // given its time to arrive.
+        const stuck = standstill.isStuck(), waits = ranOut?.at === video.currentTime;
+        if ((stuck || waits) && !waitsForSource() && stuck) recoverStall();
       }, 2000);
       const autoplay = await play(true);
       checkAlive();
@@ -856,6 +899,7 @@ export function createPlayback({ player, video, source, onEvent,
     if (disposed || reconnecting) return;
     turnedVOD = false;
     liveEnded = false;
+    standstill.reset();
     const opts = { showAutoplayHint: true };
     // This load is the first attempt: a retry keeps opts, and with them that
     // the viewer asked to play.
