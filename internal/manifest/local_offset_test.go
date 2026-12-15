@@ -67,7 +67,7 @@ func offsetsOrigin(videoAttrs, audioAttrs string) string {
 // offsets say which media times of two tracks belong together. The Period
 // starts where the earliest media lies, but no earlier than every offset
 // staying at or above zero allows, as the served manifest's anchor does
-// (anchorPeriod): a stream that starts at media time 0 with media before one
+// (period_anchor.go): a stream that starts at media time 0 with media before one
 // track's own offset would otherwise need a negative offset for another, and
 // the channel got no local.mpd at all ("negative presentation offset").
 func TestLocalMPDWithOriginOffsetsThatDiffer(t *testing.T) {

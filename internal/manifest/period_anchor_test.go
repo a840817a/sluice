@@ -1,0 +1,149 @@
+package manifest
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/a840817a/sluice/internal/index"
+	imdp "github.com/a840817a/sluice/internal/mpd"
+)
+
+// seconds reads a duration that has seconds only, as PT16S and PT16.000000S.
+func seconds(t *testing.T, d string) float64 {
+	t.Helper()
+	sec, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimPrefix(d, "PT"), "S"), 64)
+	if err != nil {
+		t.Fatalf("duration %q: %v", d, err)
+	}
+	return sec
+}
+
+// The Representations of a Period share one Period anchor, and the manifest a
+// VOD serves and its local.mpd take it, and how long the Period lasts from it,
+// from the same place: they describe one asset. Each once had its own copy of
+// the rule: early text moved only local.mpd, and a VOD's length was counted
+// from before its anchor where the origin's offsets hold the anchor back.
+func TestVODAndLocalMPDShareThePeriodAnchor(t *testing.T) {
+	plain := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	for _, tc := range []struct {
+		name   string
+		origin string
+		tracks []track
+		want   map[string]uint64 // presentationTimeOffset, in ticks
+		length float64
+	}{
+		{"all start together", plain, at(t0, goldenTracks("p0", nos(1, 9))...),
+			map[string]uint64{"v0": t0 * 90000, "a0": t0 * 48000, "t0": t0 * 1000}, 18},
+		{"text starts one segment earlier", plain,
+			at(t0, video("p0", "v0", nos(2, 9)), audio("p0", "a0", nos(2, 9)), text("p0", "t0", nos(1, 9))),
+			map[string]uint64{"v0": (t0 + 2) * 90000, "a0": (t0 + 2) * 48000, "t0": (t0 + 2) * 1000}, 16},
+		{"text starts earlier and ends later", plain,
+			at(t0, video("p0", "v0", nos(3, 9)), audio("p0", "a0", nos(3, 9)), text("p0", "t0", nos(1, 12))),
+			map[string]uint64{"v0": (t0 + 4) * 90000, "a0": (t0 + 4) * 48000, "t0": (t0 + 4) * 1000}, 20},
+		{"text alone", plain, at(t0, text("p0", "t0", nos(3, 9))),
+			map[string]uint64{"t0": (t0 + 4) * 1000}, 14},
+		{"audio starts later than the video", plain,
+			at(t0, video("p0", "v0", nos(1, 9)), audio("p0", "a0", nos(2, 9))),
+			map[string]uint64{"v0": t0 * 90000, "a0": t0 * 48000}, 18},
+		// v1's offset of 0.1 s puts its media 0.1 s before v0's.
+		{"the origin's offsets differ, far into the stream", plain,
+			at(t0, video("p0", "v0", nos(1, 9)), video("p0", "v1", nos(1, 9))),
+			map[string]uint64{"v0": t0*90000 - 9000, "v1": t0 * 90000}, 18.1},
+		// v0 has no media 0.1 s before its first: the Period starts with it,
+		// and what v1 holds before that is not presented.
+		{"the origin's offsets differ, at media time 0", plain,
+			[]track{video("p0", "v0", nos(1, 9)), video("p0", "v1", nos(1, 9))},
+			map[string]uint64{"v0": 0, "v1": 9000}, 18},
+		{"both offsets hold the anchor back", offsetsOrigin(` presentationTimeOffset="9000"`, ` presentationTimeOffset="96000"`),
+			at(1, video("p0", "v0", nos(1, 9)), audio("p0", "a0", nos(1, 9))),
+			map[string]uint64{"v0": 0, "a0": 91200}, 19},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := publish(t, index.PublishImmediately, tc.tracks...)
+			served := serve(t, tc.origin, snap, holeConfig(ModeVOD))
+			p, err := imdp.Parse([]byte(tc.origin))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := GenerateLocalMPD(p, snap, "/data/ch1", LocalDRM{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := readLocalPeriod(t, data)
+
+			for id, want := range tc.want {
+				if got := served.reps["p0/"+id].pto; got != want {
+					t.Errorf("%s: served presentationTimeOffset = %d, want %d", id, got, want)
+				}
+				if got := local.offsets[id]; got != want {
+					t.Errorf("%s: local.mpd presentationTimeOffset = %d, want %d", id, got, want)
+				}
+			}
+			if got := seconds(t, served.duration); got != tc.length {
+				t.Errorf("served mediaPresentationDuration = %v s, want %v", got, tc.length)
+			}
+			if got := seconds(t, local.duration); got != tc.length {
+				t.Errorf("local.mpd Period duration = %v s, want %v", got, tc.length)
+			}
+		})
+	}
+}
+
+// Media time that goes back inside a Period (an HLS discontinuity keeps the
+// Period) is the one case in which the two differ. The served manifest keeps
+// its anchor at the first segment it lists, which a live window must not move;
+// the VOD's length and local.mpd count from the earliest.
+func TestPeriodAnchorWhenTimeGoesBack(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	spans := func(ts int64) []span { return []span{{1, 3, 0}, {4, 6, -100 * ts}} }
+	snap := publish(t, index.PublishImmediately,
+		at(t0, video("p0", "v0", spans(90000)), audio("p0", "a0", spans(48000)))...)
+
+	served := serve(t, origin, snap, holeConfig(ModeVOD))
+	if got := served.reps["p0/v0"].pto; got != t0*90000 {
+		t.Errorf("served presentationTimeOffset = %d, want the first segment's start, %d", got, t0*90000)
+	}
+	if served.duration != "PT100S" {
+		t.Errorf("served mediaPresentationDuration = %q, want PT100S, from the earliest", served.duration)
+	}
+	p, err := imdp.Parse([]byte(origin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := GenerateLocalMPD(p, snap, "/data/ch1", LocalDRM{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Segment 4 starts 6 s after t0 less 100 s.
+	local := readLocalPeriod(t, data)
+	if got := local.offsets["v0"]; got != (t0-94)*90000 {
+		t.Errorf("local.mpd presentationTimeOffset = %d, want the earliest start, %d", got, (t0-94)*90000)
+	}
+	if got := seconds(t, local.duration); got != 100 {
+		t.Errorf("local.mpd Period duration = %v s, want 100", got)
+	}
+}
+
+// A Representation that says nothing of time beside one that does leaves the
+// VOD's length to the other.
+func TestVODLengthIgnoresARepresentationWithNoTiming(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	untimed := audio("p0", "a0", nos(1, 9))
+	untimed.timescale, untimed.dur = 0, 0
+	snap := publish(t, index.PublishImmediately, at(t0, video("p0", "v0", nos(1, 9)), untimed)...)
+	if got := serve(t, origin, snap, holeConfig(ModeVOD)); got.duration != "PT18S" {
+		t.Errorf("mediaPresentationDuration = %q, want PT18S:\n%s", got.duration, got.raw)
+	}
+}
+
+// Text the origin's description no longer names still counts as text: it can
+// end the VOD, and what it has before the audio and video does not lengthen it.
+func TestVODLengthWithTextTheOriginNoLongerNames(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	snap := publish(t, index.PublishImmediately, at(t0,
+		video("p0", "v0", nos(3, 9)), audio("p0", "a0", nos(3, 9)), text("p0", "gone", nos(1, 9)))...)
+	if got := serve(t, origin, snap, holeConfig(ModeVOD)); got.duration != "PT14S" {
+		t.Errorf("mediaPresentationDuration = %q, want PT14S:\n%s", got.duration, got.raw)
+	}
+}

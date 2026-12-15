@@ -6,7 +6,7 @@ import (
 	"github.com/a840817a/sluice/internal/index"
 )
 
-// The Representations of a Period are on one timeline (anchorPeriod), so how
+// The Representations of a Period are on one timeline (period_anchor.go), so how
 // long the Period lasts is measured on it: from its earliest audio or video
 // to the latest end of anything it lists. Measured per timescale instead, a
 // track that both started and ended later than the others was cut short: the

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
-	"math"
 	"strings"
 	"time"
 
@@ -926,13 +925,7 @@ func vodPeriodLayout(orig *imdp.ParsedMPD, run servedRun) (map[string]time.Durat
 // periodSpan is how long the segments the run lists of period periodID last,
 // measured as vodDuration measures a whole channel.
 func periodSpan(run servedRun, periodID string) time.Duration {
-	return segmentSpan(func(fn func(index.RepRef, servedList)) {
-		run.forEachRep(func(ref index.RepRef, list servedList) {
-			if ref.PeriodID == periodID {
-				fn(ref, list)
-			}
-		})
-	})
+	return run.length(func(ref index.RepRef) bool { return ref.PeriodID == periodID })
 }
 
 // vodEnd is where a VOD manifest's presentation ends, which is its
@@ -977,70 +970,25 @@ func ServedVODCut(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig
 	return VODCut{}, false
 }
 
-// vodDuration is how long the segments the run lists last (segmentSpan), or
-// the origin's own duration when none has timing.
+// vodDuration is how long the segments the run lists last, or the origin's own
+// duration when none has timing.
 func vodDuration(orig *imdp.ParsedMPD, run servedRun) time.Duration {
-	if d := segmentSpan(run.forEachRep); d > 0 {
+	if d := run.length(func(index.RepRef) bool { return true }); d > 0 {
 		return d
 	}
 	return orig.MediaPresentationDuration
 }
 
-// segmentSpan is how long the segments forEach visits last, or 0 if none has
-// timing: from the earliest start of their audio and video to the latest end
-// of any of them, text included. Text that starts before the audio and video
-// does not make it longer, as it does not move the Period's anchor
-// (anchorPeriod); text sets the start only where nothing else has timing.
-//
-// It is a span and not the latest end alone, because the timestamps of a live
-// stream are large: its latest end alone would be decades. It is measured on
-// one timeline, the one the origin's offsets put every Representation on,
-// because the Representations are presented on one: measured per timescale,
-// a track that both started and ended later than the others was cut short.
-// The span is counted in the ticks of the Representation that ends it, so
-// that tracks that start together give what that track's own segments span.
-func segmentSpan(forEach func(func(index.RepRef, servedList))) time.Duration {
-	// track is the Representations that share a timescale and an offset:
-	// the ticks of one count for all.
-	type track struct {
-		timescale uint32
-		offset    float64
-	}
-	ends := make(map[track]int64) // the latest end, in ticks
-	var start [2]float64          // the earliest start in seconds: of audio and video, of text
-	var found [2]bool
-
-	forEach(func(_ index.RepRef, list servedList) {
-		kind := 0
-		if list.text {
-			kind = 1
-		}
-		for _, seg := range list.segs {
-			if seg.Timescale == 0 || seg.EndPTS == 0 {
-				continue
-			}
-			if at := seg.StartSec() - list.offset; !found[kind] || at < start[kind] {
-				start[kind], found[kind] = at, true
-			}
-			tr := track{seg.Timescale, list.offset}
-			if end, ok := ends[tr]; !ok || seg.EndPTS > end {
-				ends[tr] = seg.EndPTS
-			}
+// length is how long what the run lists of the Representations of picks lasts
+// (lengthOf), or 0 if none of it has timing.
+func (r servedRun) length(of func(index.RepRef) bool) time.Duration {
+	var lists []servedList
+	r.forEachRep(func(ref index.RepRef, list servedList) {
+		if of(ref) {
+			lists = append(lists, list)
 		}
 	})
-
-	begin := start[0]
-	if !found[0] {
-		begin = start[1]
-	}
-	var longest float64
-	for tr, end := range ends {
-		from := int64(math.Round((begin + tr.offset) * float64(tr.timescale)))
-		if d := float64(end-from) / float64(tr.timescale); d > longest {
-			longest = d
-		}
-	}
-	return time.Duration(longest * float64(time.Second))
+	return time.Duration(lengthOf(lists) * float64(time.Second))
 }
 
 // xsdDurationPtr converts a time.Duration to a *xsd.Duration for writing.
