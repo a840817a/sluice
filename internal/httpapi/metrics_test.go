@@ -61,7 +61,7 @@ var runtimeFamilies = []string{
 // stateOf is the state series at 1 of channel id, and how many are.
 func stateOf(series map[string]float64, id string) (string, int) {
 	state, n := "", 0
-	for _, s := range metrics.ChannelStates {
+	for _, s := range ch.States() {
 		if series[metricstest.Key("sluice_channel_state", "channel="+id, "state="+s)] == 1 {
 			state, n = s, n+1
 		}
