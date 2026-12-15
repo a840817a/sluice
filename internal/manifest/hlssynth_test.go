@@ -1,6 +1,8 @@
 package manifest
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -314,4 +316,103 @@ func TestDescribeHLSTracksNamesCodecsFromTheInitWithoutCODECS(t *testing.T) {
 			t.Errorf("codecs = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestHLSAudioSets(t *testing.T) {
+	r := func(id, group, name, lang string) hlsdesc.Rendition {
+		return hlsdesc.Rendition{RepID: id, GroupID: group, Name: name, Language: lang, Channels: "2"}
+	}
+	def := func(a hlsdesc.Rendition) hlsdesc.Rendition { a.Default = true; return a }
+	surround := func(a hlsdesc.Rendition) hlsdesc.Rendition { a.Channels = "6"; return a }
+	plays := func(group, codecs string) hlsdesc.Variant {
+		return hlsdesc.Variant{RepID: "v-" + group, AudioGroup: group, Codecs: codecs}
+	}
+	aac := []hlsdesc.Variant{plays("lo", "avc1.64001f,mp4a.40.2"), plays("hi", "avc1.64001f,mp4a.40.2"), plays("dd", "avc1.64001f,ac-3")}
+	for _, tc := range []struct {
+		name  string
+		audio []hlsdesc.Rendition
+		want  string
+	}{
+		{"no audio", nil, ""},
+		{"a set per language, the default first",
+			[]hlsdesc.Rendition{r("a0", "lo", "Español", "es"), def(r("a1", "lo", "English", "en")), r("a2", "lo", "Français", "fr")}, "a1 | a0 | a2"},
+		{"no default: as the source lists them",
+			[]hlsdesc.Rendition{r("a0", "lo", "Español", "es"), r("a1", "lo", "English", "en")}, "a0 | a1"},
+		{"two names in one language",
+			[]hlsdesc.Rendition{r("a0", "lo", "English", "en"), r("a1", "lo", "Commentary", "en")}, "a0 | a1"},
+		{"one name in two languages",
+			[]hlsdesc.Rendition{r("a0", "lo", "Main", "en"), r("a1", "lo", "Main", "es")}, "a0 | a1"},
+		{"the same audio in two groups is one set's qualities",
+			[]hlsdesc.Rendition{r("a0", "lo", "Español", "es"), def(r("a1", "lo", "English", "en")), r("a2", "hi", "Español", "es"), def(r("a3", "hi", "English", "en"))}, "a1 a3 | a0 a2"},
+		{"the default of one group alone puts the set first",
+			[]hlsdesc.Rendition{r("a0", "lo", "Español", "es"), r("a1", "lo", "English", "en"), def(r("a2", "hi", "English", "en"))}, "a1 a2 | a0"},
+		{"another name in the other group is not",
+			[]hlsdesc.Rendition{r("a0", "lo", "English", "en"), r("a1", "hi", "Commentary", "en")}, "a0 | a1"},
+		{"nor one name in another language",
+			[]hlsdesc.Rendition{r("a0", "lo", "Main", "en"), r("a1", "hi", "Main", "es")}, "a0 | a1"},
+		{"nor in another codec",
+			[]hlsdesc.Rendition{r("a0", "lo", "English", "en"), r("a1", "dd", "English", "en")}, "a0 | a1"},
+		{"nor with other channels",
+			[]hlsdesc.Rendition{r("a0", "lo", "English", "en"), surround(r("a1", "hi", "English", "en"))}, "a0 | a1"},
+		{"two of one group that nothing tells apart",
+			[]hlsdesc.Rendition{{RepID: "a0"}, {RepID: "a1"}}, "a0 | a1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sets []string
+			for _, set := range HLSAudioSets(aac, tc.audio) {
+				var ids []string
+				for _, a := range set {
+					ids = append(ids, a.RepID)
+				}
+				sets = append(sets, strings.Join(ids, " "))
+			}
+			if got := strings.Join(sets, " | "); got != tc.want {
+				t.Errorf("sets = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A DASH player lets a viewer choose between AdaptationSets and picks inside
+// one by itself, so each language is a set that says what it is, and each
+// rendition names the codec of the variants that play its own group.
+func TestHLSSourceManifestNamesItsAudioLanguages(t *testing.T) {
+	ci := cmafIndex(t, "0", []string{"v0", "v1"}, 2)
+	for _, id := range []string{"a0", "a1", "a3"} {
+		commitAudioAS(t, ci, "0", id, 2)
+	}
+	o := synthOpts()
+	o.AudioASID = "1"
+	o.Audio = []hlsdesc.Rendition{
+		{RepID: "a0", GroupID: "aac", Name: "Español", Language: "es"},
+		{RepID: "a1", GroupID: "aac", Name: "English", Language: "en", Default: true},
+		{RepID: "a2", GroupID: "aac", Name: "Français", Language: "fr"}, // nothing stored
+		{RepID: "a3", GroupID: "dd", Name: "Español", Language: "es"},
+	}
+	p := DescribeHLSTracks([]hlsdesc.Variant{
+		{RepID: "v0", Bandwidth: 1, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "aac"},
+		{RepID: "v1", Bandwidth: 2, Codecs: "avc1.64001f,ac-3", AudioGroup: "dd"},
+	}, ci.Snapshot(), o)
+	if n := len(p.Periods[0].AdaptationSets); n != 4 {
+		t.Errorf("AdaptationSets = %d, want 4: the video and three audio, none for the one with nothing stored", n)
+	}
+	for _, mode := range []Mode{ModeLive, ModeVOD} {
+		out, err := Generate(p, ci.Snapshot(), GeneratorConfig{ChannelID: "ch1", Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(out)
+		var got []string
+		for _, m := range regexp.MustCompile(`<AdaptationSet [^>]*contentType="audio"([^>]*)>|<Label>([^<]*)|<Role [^>]*value="([^"]*)"|<Representation id="(a\d)"[^>]*codecs="([^"]*)"|/(a\d)/\$`).FindAllStringSubmatch(s, -1) {
+			got = append(got, strings.TrimSpace(strings.Join(m[1:], " ")))
+		}
+		want := []string{
+			`lang="en"`, "English", "main", "a1 mp4a.40.2", "a1",
+			`lang="es"`, "Español", "a0 mp4a.40.2", "a0",
+			`lang="es"`, "Español", "a3 ac-3", "a3",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("mode %v:\n got %q\nwant %q\n%s", mode, got, want, s)
+		}
+	}
 }

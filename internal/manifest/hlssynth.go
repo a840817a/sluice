@@ -1,8 +1,11 @@
 package manifest
 
 import (
+	"slices"
 	"strings"
 	"time"
+
+	gompeg "github.com/unki2aut/go-mpd"
 
 	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
@@ -17,8 +20,9 @@ type HLSTrackOptions struct {
 	MediaType imdp.MediaType
 	// MimeType is the AdaptationSet mime type, e.g. "video/mp4".
 	MimeType string
-	// Audio, when non-empty, adds a separate audio AdaptationSet (demuxed
-	// source). AudioASID must match how the ingest side keyed the audio index.
+	// Audio, when non-empty, adds separate audio AdaptationSets, those of
+	// HLSAudioSets (demuxed source). AudioASID must match how the ingest side
+	// keyed the audio index.
 	Audio     []hlsdesc.Rendition
 	AudioASID string
 	// AvailabilityStartTime anchors a dynamic presentation. It must be stable
@@ -56,8 +60,9 @@ func DescribeHLSTracks(variants []hlsdesc.Variant, snap index.Snapshot, o HLSTra
 
 	// When audio is demuxed, a variant's CODECS lists both the video and audio
 	// codecs; the video AdaptationSet should advertise only the video part, and
-	// the audio AdaptationSet the audio part.
+	// the audio AdaptationSets the audio part.
 	demuxed := len(o.Audio) > 0
+	audioSets := HLSAudioSets(variants, o.Audio)
 
 	for _, periodID := range snap.PeriodIDs(nil) {
 		var sets []*imdp.ParsedAdaptationSet
@@ -92,33 +97,45 @@ func DescribeHLSTracks(variants []hlsdesc.Variant, snap index.Snapshot, o HLSTra
 		}
 
 		if demuxed {
-			aas := &imdp.ParsedAdaptationSet{
-				ID:        o.AudioASID,
-				MediaType: imdp.MediaAudio,
-				MimeType:  "audio/mp4",
-			}
-			for _, a := range o.Audio {
-				if !hasTimedSegments(snap, periodID, o.AudioASID, a.RepID) {
-					continue
+			for _, set := range audioSets {
+				// The sets share the ID the index keys them by: a segment is
+				// looked up by it and its Representation's ID together.
+				aas := &imdp.ParsedAdaptationSet{
+					ID:        o.AudioASID,
+					MediaType: imdp.MediaAudio,
+					MimeType:  "audio/mp4",
+					Lang:      set[0].Language,
 				}
-				// HLS names a demuxed audio track's codec only in the
-				// variants' CODECS, so it is taken from there, or else from
-				// the rendition's own init.
-				codecs := audioCodecsFrom(variants)
-				if codecs == "" {
-					codecs = filterCodecs(o.initCodecs(snap, periodID, o.AudioASID, a.RepID), false)
+				if name := set[0].Name; name != "" {
+					aas.Labels = []imdp.Label{{Text: name}}
 				}
-				if codecs == "" {
-					codecs = "mp4a.40.2" // sensible default: AAC-LC
+				if slices.ContainsFunc(set, isDefault) {
+					scheme, value := roleScheme, "main"
+					aas.Roles = []*gompeg.Descriptor{{SchemeIDURI: &scheme, Value: &value}}
 				}
-				aas.Representations = append(aas.Representations, &imdp.ParsedRepresentation{
-					ID:       a.RepID,
-					Codecs:   codecs,
-					MimeType: "audio/mp4",
-				})
-			}
-			if len(aas.Representations) > 0 {
-				sets = append(sets, aas)
+				for _, a := range set {
+					if !hasTimedSegments(snap, periodID, o.AudioASID, a.RepID) {
+						continue
+					}
+					// HLS names a demuxed audio track's codec only in the
+					// CODECS of the variants that play its group, so it is
+					// taken from there, or else from the rendition's own init.
+					codecs := audioCodecsFrom(variants, a.GroupID)
+					if codecs == "" {
+						codecs = filterCodecs(o.initCodecs(snap, periodID, o.AudioASID, a.RepID), false)
+					}
+					if codecs == "" {
+						codecs = "mp4a.40.2" // sensible default: AAC-LC
+					}
+					aas.Representations = append(aas.Representations, &imdp.ParsedRepresentation{
+						ID:       a.RepID,
+						Codecs:   codecs,
+						MimeType: "audio/mp4",
+					})
+				}
+				if len(aas.Representations) > 0 {
+					sets = append(sets, aas)
+				}
 			}
 		}
 
@@ -168,11 +185,69 @@ func videoCodecs(codecs string) string {
 	return filterCodecs(codecs, true)
 }
 
-// audioCodecsFrom returns the audio codec found in the variants' CODECS, for an
-// audio rendition whose EXT-X-MEDIA carried no codec of its own, or "" when
-// no variant names one.
-func audioCodecsFrom(variants []hlsdesc.Variant) string {
+// roleScheme is the DASH role scheme, whose "main" marks the audio a player
+// starts with.
+const roleScheme = "urn:mpeg:dash:role:2011"
+
+// HLSAudioSets groups the audio renditions of an HLS source into the
+// AdaptationSets its DASH manifest lists them in, the order included. A player
+// picks among the Representations of one set by itself and lets a viewer
+// choose between sets, so a set holds one content: the renditions that
+// different audio groups offer under the same name, language and channels in
+// the same codec, which are its qualities. Two renditions of one group are
+// never one content, whatever they are called.
+//
+// The sets the source marks DEFAULT come first. Shaka Player 5.3.7 starts on
+// the first one listed, whatever its role.
+func HLSAudioSets(variants []hlsdesc.Variant, audio []hlsdesc.Rendition) [][]hlsdesc.Rendition {
+	type content struct {
+		name, language, channels, codecs string
+		// nth tells apart the renditions of one group that are alike in all that.
+		nth int
+	}
+	type member struct {
+		content
+		group string
+	}
+	var sets [][]hlsdesc.Rendition
+	at := make(map[content]int)
+	met := make(map[member]int)
+	for _, a := range audio {
+		c := content{name: a.Name, language: a.Language, channels: a.Channels, codecs: audioCodecsFrom(variants, a.GroupID)}
+		m := member{c, a.GroupID}
+		c.nth = met[m]
+		met[m]++
+		i, ok := at[c]
+		if !ok {
+			i = len(sets)
+			at[c] = i
+			sets = append(sets, nil)
+		}
+		sets[i] = append(sets[i], a)
+	}
+	slices.SortStableFunc(sets, func(a, b []hlsdesc.Rendition) int {
+		first, second := slices.ContainsFunc(a, isDefault), slices.ContainsFunc(b, isDefault)
+		switch {
+		case first == second:
+			return 0
+		case first:
+			return -1
+		}
+		return 1
+	})
+	return sets
+}
+
+func isDefault(r hlsdesc.Rendition) bool { return r.Default }
+
+// audioCodecsFrom returns the audio codec in the CODECS of the variants that
+// play audio group group, whose renditions' EXT-X-MEDIA names none, or "" when
+// none of them says.
+func audioCodecsFrom(variants []hlsdesc.Variant, group string) string {
 	for _, v := range variants {
+		if v.AudioGroup != group {
+			continue
+		}
 		if a := filterCodecs(v.Codecs, false); a != "" {
 			return a
 		}

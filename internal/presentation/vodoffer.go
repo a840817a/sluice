@@ -5,6 +5,7 @@ import (
 
 	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
+	"github.com/a840817a/sluice/internal/manifest"
 )
 
 // shortQuality is how many seconds of a period a video Representation may
@@ -21,9 +22,10 @@ const shortQuality = 10.0
 // starts late makes it skip there. The DASH manifest leaves them out.
 //
 // The alternatives of a video Representation are all the video of its period,
-// those of an audio one the others of its AdaptationSet. The audio renditions
-// of an HLS source share one AdaptationSet, languages and all, so its DASH
-// manifest leaves a short one out, which the HLS master offers by name.
+// those of an audio one the others of its AdaptationSet. For an HLS source
+// that is the set its DASH manifest lists it in (manifest.HLSAudioSets), the
+// same audio in other qualities: the index keeps all its audio under one ID.
+// The HLS master still offers an audio rendition left out of DASH.
 //
 // None is left out where no alternative covers all of it, or where one
 // carries no timing and so does not say what it covers. An audio track that
@@ -35,7 +37,18 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 	if !ch.VOD || ch.IsHLSSource && servesDASH(ch) != nil {
 		return nil
 	}
-	type group struct{ period, asID string } // asID is empty for the video
+	type group struct {
+		period, asID string // asID is empty for the video
+		hlsSet       int    // of the sets of an HLS source's audio
+	}
+	hlsSets := make(map[string]int) // by Representation
+	if ch.IsHLSSource {
+		for i, set := range manifest.HLSAudioSets(ch.Tracks.Variants, ch.Tracks.Renditions) {
+			for _, r := range set {
+				hlsSets[r.RepID] = i
+			}
+		}
+	}
 	type cover struct {
 		ref        index.RepRef
 		start, end float64
@@ -47,7 +60,7 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 		switch ref.MediaType {
 		case index.MediaVideo:
 		case index.MediaAudio:
-			g.asID = ref.ASID
+			g.asID, g.hlsSet = ref.ASID, hlsSets[ref.RepID]
 		default:
 			return
 		}
