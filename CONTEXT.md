@@ -44,6 +44,10 @@ _Avoid_: Subtitle setting, caption preference, default track
 A continuous stretch of a channel's timeline. A new one starts when the origin restarts its numbering, including a restart that happened while the gateway was down; a restart of the gateway itself does not start one.
 _Avoid_: Epoch, discontinuity
 
+**Period anchor**:
+The moment at which a Period starts to be presented, one for all its Representations. Its earliest audio or video sets it; subtitles set it only where the Period has nothing else, and what they say before it is not shown.
+_Avoid_: Timeline, offset, start time
+
 **Representation**:
 One encoded track of a stream at one quality: a DASH Representation, an HLS variant, or an HLS audio or subtitle rendition.
 _Avoid_: Rep (outside code), variant, rendition, track

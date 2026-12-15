@@ -141,36 +141,30 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 	var maxEndSec float64
 	for _, origPeriod := range orig.Periods {
 		// Rebase all tracks together, never each representation separately: doing
-		// so would erase intentional A/V or subtitle offsets. Source PTO may
-		// use a different clock from the persisted media timescale.
-		begin, end := math.Inf(1), math.Inf(-1)
-		// earliest is the earliest the Period can start with no offset below
-		// zero: where the Representation with the smallest origin offset has
-		// its media time 0.
-		earliest := math.Inf(-1)
+		// so would erase intentional A/V or subtitle offsets. The Period is
+		// anchored by the served manifest's rules (period_anchor.go).
+		var lists []servedList
 		for _, as := range origPeriod.AdaptationSets {
 			for _, rep := range as.Representations {
-				offset := orig.Addressing("", origPeriod, as, rep).Timing().OffsetSeconds()
-				for _, seg := range snap.Published(origPeriod.ID, as.ID, rep.ID) {
+				segs := snap.Published(origPeriod.ID, as.ID, rep.ID)
+				for _, seg := range segs {
 					if seg.Timescale == 0 || seg.StartPTS < 0 || seg.EndPTS <= seg.StartPTS {
 						return nil, fmt.Errorf("local manifest: invalid segment timing")
 					}
-					begin = math.Min(begin, seg.StartSec()-offset)
-					end = math.Max(end, seg.EndSec()-offset)
-					earliest = math.Max(earliest, -offset)
 				}
+				lists = append(lists, servedList{
+					segs:   segs,
+					text:   as.MediaType == imdp.MediaText,
+					offset: orig.Addressing("", origPeriod, as, rep).Timing().OffsetSeconds(),
+				})
 			}
 		}
-		if math.IsInf(begin, 1) {
+		setFloor(lists)
+		begin, ok := earliestStart(lists)
+		if !ok {
 			continue
 		}
-		// Media that lies before its own Representation's origin offset is
-		// before the origin's Period. Where that puts the earliest media
-		// further back than another Representation's media time 0, the Period
-		// starts there instead and that media stays before it, as the served
-		// manifest's anchor does (anchorPeriod).
-		begin = math.Max(begin, earliest)
-		span := end - begin
+		span := latestEnd(lists) - begin
 		lp := localPeriod{ID: origPeriod.ID, Start: fmt.Sprintf("PT%.6fS", maxEndSec), Duration: fmt.Sprintf("PT%.6fS", span)}
 		// The Period's AudioChannelConfiguration elements are judged over the
 		// Representations this manifest lists, which are only those with
@@ -198,7 +192,7 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 				if err != nil {
 					return nil, err
 				}
-				// Never below zero: begin is at or after -offset (earliest).
+				// Never below zero: begin is at or after the floor.
 				offsetTicks := (orig.Addressing("", origPeriod, origAS, origRep).Timing().OffsetSeconds() + begin) * float64(sl.Timescale)
 				sl.PresentationTimeOffset = uint64(math.Max(0, math.Round(offsetTicks)))
 				repDescriptors := descriptorsOf(origRep.ParsedContentProtections, nil, nil, drmCfg, false)

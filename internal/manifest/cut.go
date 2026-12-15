@@ -1,7 +1,6 @@
 package manifest
 
 import (
-	"math"
 	"slices"
 	"time"
 
@@ -67,6 +66,10 @@ type servedList struct {
 	// the Period's timeline (see member).
 	text   bool
 	offset float64
+	// floor is the earliest moment of the Period's timeline its anchor can
+	// lie at (setFloor), one for all the Representations of the Period. It is
+	// never above zero, so zero suits a Representation with no offset known.
+	floor float64
 }
 
 // servedRun is the segments a manifest lists, for every Representation its
@@ -428,68 +431,25 @@ type member struct {
 	offset float64
 }
 
-// anchorPeriod sets the anchorPTS of every Representation of one Period that
-// lists a timed segment. The Representations of a Period are one stream, so
-// they share one anchor: a moment on the Period's own timeline, where the
-// origin's offsets put each Representation's media, at which the Period the
-// manifest serves starts. It is where the earliest first segment of the
-// audio and video lies, so that a Representation whose first segment is later
-// starts that much into the Period, beside the media of its time. An offset
-// that followed each Representation's own first segment instead presented two
-// tracks apart by whatever their first segments differed by.
-//
-// Text does not move the anchor, as it does not move a cut, unless the Period
-// lists nothing else. An offset cannot be negative, so the anchor is no
-// earlier than the origin's offsets allow.
+// anchorPeriod anchors one Period of the manifest: it sets the floor and the
+// anchorPTS of its Representations. The anchor is where the first segments
+// start (firstStart).
 //
 // With fixed, the Period starts at the media time start instead, which does
 // not move as the live window does: each segment keeps its place on the
 // timeline for as long as it is listed (hlsdesc.LiveStart).
 func anchorPeriod(lists map[repKey]servedList, members []member, start float64, fixed bool) {
-	// Where a Representation's first segment lies on the Period's timeline.
-	first := func(m member) (float64, bool) {
-		segs := lists[m.key].segs
-		if len(segs) == 0 || segs[0].Timescale == 0 {
-			return 0, false
-		}
-		return segs[0].StartSec() - m.offset, true
+	period := make([]servedList, len(members))
+	for i, m := range members {
+		period[i] = lists[m.key]
 	}
-
-	var anchor float64
-	found := false
-	for _, text := range []bool{false, true} {
-		for _, m := range members {
-			if at, ok := first(m); ok && m.text == text && (!found || at < anchor) {
-				anchor, found = at, true
-			}
-		}
-		if found {
-			break
-		}
+	setFloor(period)
+	if !fixed {
+		start, _ = firstStart(period)
 	}
-	if !found {
-		return
-	}
-	if fixed {
-		anchor = start
-	}
-	for _, m := range members {
-		if _, ok := first(m); ok {
-			anchor = max(anchor, -m.offset)
-		}
-	}
-
-	for _, m := range members {
-		at, ok := first(m)
-		if !ok {
-			continue
-		}
-		list := lists[m.key]
-		// Counted back from the first segment, so that a Representation
-		// that starts at the anchor keeps that segment's start to the tick.
-		seg := list.segs[0]
-		list.anchorPTS = seg.StartPTS - int64(math.Round((at-anchor)*float64(seg.Timescale)))
-		lists[m.key] = list
+	for i, m := range members {
+		period[i].anchorPTS = period[i].ptsAt(start)
+		lists[m.key] = period[i]
 	}
 }
 
