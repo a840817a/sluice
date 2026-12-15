@@ -712,8 +712,11 @@ export function createPlayback({ player, video, source, onEvent,
         // there is, or by the next reload.
         reconnecting = false;
         publishState();
-        const autoplay = await play(showAutoplayHint);
+        const starts = play(showAutoplayHint);
+        markWaiting();
+        const autoplay = await starts;
         checkAlive();
+        if (mine !== reloads) return true;
         if (!autoplay.ok && !autoplay.blocked) return false;
       } else emit('pause');
       resetRecovery();
@@ -786,6 +789,8 @@ export function createPlayback({ player, video, source, onEvent,
     return true;
   }
   function recoverStall() {
+    // At its very end a VOD has nothing more to bring.
+    if (!live && video.duration - video.currentTime < 0.5) return;
     const opts = recoveryOptions();
     if (opts.seekToLiveEdge && !toEdge) {
       toEdge = true;
@@ -894,7 +899,6 @@ export function createPlayback({ player, video, source, onEvent,
     if (disposed || reconnecting) return;
     turnedVOD = false;
     liveEnded = false;
-    toEdge = false;
     standstill.reset();
     const opts = { showAutoplayHint: true };
     // This load is the first attempt: a retry keeps opts, and with them that

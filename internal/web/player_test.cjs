@@ -586,6 +586,34 @@ test('a reload that is slow or retried is not joined by one for a standstill', a
   assert.deepEqual([h.player.unloads, h.player.loads.length], [1, 2]);
 });
 
+test('a play() that is given up late does not disturb the reload after it', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35;
+  const aborts = [];
+  h.video.playHandler = () => { h.video.paused = false; return new Promise((_, reject) => { aborts.push(reject); }); };
+  await reloadsWithin(h, 12);
+  assert.equal(h.state().busy, true, 'the spinner shows while there is nothing to play yet');
+  const at = await reloadsWithin(h, 240, s => { if (aborts.length > 1 && s % 5 === 0) aborts.shift()(new Error('interrupted')); });
+  assert.ok(at.length >= 6 && at.slice(2).every((s, i) => s - at[i + 1] >= 30), `${at}`);
+  assert.equal(h.events.filter(e => e.type === 'error').length, 0);
+});
+
+test('a VOD that stands at its very end is left there', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 99.95; h.video.emit('waiting');
+  assert.deepEqual(await reloadsWithin(h, 120), []);
+  h.video.currentTime = 98; // and before it, it is recovered
+  assert.equal((await reloadsWithin(h, 12)).length, 1);
+});
+
+test('a live stream with listed segments still to fetch is recovered, however near their end', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 94.4; lists(h, 98, { buffered: 96 });
+  await h.clock.advance(11000);
+  assert.equal(h.video.currentTime, 99.5);
+});
+
 test('a standstill neither hastens a reload that is due nor starts one after the last was given up', async t => {
   const h = await harness(t);
   await h.playback.start(); h.video.currentTime = 35; h.video.emit('waiting');
