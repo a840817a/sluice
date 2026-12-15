@@ -28,6 +28,41 @@ func (m ChannelMode) String() string {
 	return "live"
 }
 
+// The two states a configured channel can be in without a runtime, next to
+// the modes: stopped is the operator's stop, not_running an enabled channel
+// that failed to start (ADR-0018).
+const (
+	stateStopped    = "stopped"
+	stateNotRunning = "not_running"
+)
+
+// channelModes is every ChannelMode, in the order States lists them.
+var channelModes = []ChannelMode{
+	ModeLive, ModeStaticIngesting, ModeTransitioning, ModeVOD, ModeVODFailed,
+}
+
+// States are the values of the state label of sluice_channel_state: the
+// modes, then stopped and not_running.
+func States() []string {
+	out := make([]string, 0, len(channelModes)+2)
+	for _, m := range channelModes {
+		out = append(out, m.String())
+	}
+	return append(out, stateStopped, stateNotRunning)
+}
+
+// channelState is the state of a channel with configuration cfg and runtime
+// rt, which is nil when it has none: its mode while it runs.
+func channelState(cfg Config, rt *channelRuntime) string {
+	switch {
+	case rt != nil:
+		return rt.Mode().String()
+	case !cfg.Enabled:
+		return stateStopped
+	}
+	return stateNotRunning
+}
+
 // claimTrigger says who is asking to start the VOD transition.
 type claimTrigger int
 

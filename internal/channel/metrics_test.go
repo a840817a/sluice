@@ -2,7 +2,10 @@ package channel
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,18 +70,13 @@ func TestChannelStateAgreesWithTheStatusAPI(t *testing.T) {
 	series := scrape(t, m)
 	for _, c := range cases {
 		info, _ := m.Channel(c.id)
-		fromStatus := info.Status.Mode
-		if !info.Status.Running {
-			fromStatus = "not_running"
-			if info.Status.Stopped {
-				fromStatus = "stopped"
-			}
-		}
-		if fromStatus != c.want {
-			t.Fatalf("%s: the status API says %q, the case says %q", c.id, fromStatus, c.want)
+		if st := info.Status; st.Running != (c.mode != nil) || st.Stopped != !c.enabled || (st.Mode != "") != st.Running ||
+			(st.Running && st.Mode != c.want) {
+			t.Fatalf("%s: the status API says running=%v stopped=%v mode=%q, the case says %q",
+				c.id, st.Running, st.Stopped, st.Mode, c.want)
 		}
 		ones := 0
-		for _, s := range metrics.ChannelStates {
+		for _, s := range States() {
 			v, ok := series[key("sluice_channel_state", "channel="+c.id, "state="+s)]
 			if !ok {
 				t.Errorf("%s: no series for state %s", c.id, s)
@@ -302,4 +300,90 @@ func (r replay) Collect(out chan<- prometheus.Metric) {
 	for m := range r.ch {
 		out <- m
 	}
+}
+
+// Every ChannelMode is one of States: a mode added without its state in the
+// list would have a series for every state at 0.
+func TestStatesListEveryMode(t *testing.T) {
+	states := States()
+	seen := map[string]bool{}
+	for _, s := range states {
+		if seen[s] {
+			t.Errorf("state %q is listed twice", s)
+		}
+		seen[s] = true
+	}
+	for _, s := range []string{stateStopped, stateNotRunning} {
+		if !seen[s] {
+			t.Errorf("state %q is not listed", s)
+		}
+	}
+	// A mode with no String case reads "live", the first mode's name.
+	for n := ChannelMode(0); n < 16; n++ {
+		if s := n.String(); (n == ModeLive || s != "live") && !seen[s] {
+			t.Errorf("mode %d (%s) is not in States %v", n, s, states)
+		}
+	}
+}
+
+// A reader never sees a stop half done. StopChannel writes Enabled false and
+// removes the runtime under the manager's write lock; a status or a scrape
+// that read the store first and the runtimes later could see the old Enabled
+// and the new, empty runtimes: not running and not stopped either, which is a
+// failed start, and the state series not_running. The loop runs the two
+// steps of a stop and of a start as StopChannel and start do, and four
+// readers check every answer.
+func TestAStopIsNeverSeenHalfDone(t *testing.T) {
+	m := newTestManager(t, configForTest(t))
+	cfg := Config{SourceURL: "http://127.0.0.1:1/x.mpd", Enabled: true}
+	rt := completeRuntime(t, "c", cfg)
+	register(t, m, "c", cfg, rt)
+
+	var done atomic.Bool
+	var reads, bad atomic.Int64
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for !done.Load() {
+				reads.Add(1)
+				var running, stopped bool
+				if i%2 == 0 {
+					info, _ := m.Channel("c")
+					running, stopped = info.Status.Running, info.Status.Stopped
+				} else {
+					info := m.Channels()["c"]
+					running, stopped = info.Status.Running, info.Status.Stopped
+				}
+				if !running && !stopped {
+					bad.Add(1)
+				}
+			}
+		}()
+	}
+	set := func(enabled bool) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if _, err := m.store.Update("c", func(c *Config) { c.Enabled = enabled }); err != nil {
+			t.Error(err)
+		}
+		if enabled {
+			m.runtimes["c"] = rt
+		} else {
+			delete(m.runtimes, "c")
+		}
+	}
+	for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end); {
+		set(false)
+		runtime.Gosched()
+		set(true)
+		runtime.Gosched()
+	}
+	done.Store(true)
+	wg.Wait()
+	if bad.Load() > 0 {
+		t.Errorf("%d of %d status reads saw a channel neither running nor stopped", bad.Load(), reads.Load())
+	}
+	t.Logf("%d reads", reads.Load())
 }

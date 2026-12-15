@@ -190,12 +190,6 @@ func ForgetChannel(id string) {
 	KeyWarmErrors.DeletePartialMatch(labels)
 }
 
-// ChannelStates are the values of the state label of sluice_channel_state.
-var ChannelStates = []string{
-	"live", "static_ingesting", "transitioning", "vod", "vod_failed",
-	"stopped", "not_running",
-}
-
 // ExportActiveStates are the values of the state label of
 // sluice_exports_active.
 var ExportActiveStates = []string{"queued", "running"}

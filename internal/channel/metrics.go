@@ -34,31 +34,12 @@ func (channelCollector) Describe(ch chan<- *prometheus.Desc) {
 	}
 }
 
-// channelState is the sluice_channel_state value of a channel with
-// configuration cfg and runtime rt, which is nil when it has none.
-func channelState(cfg Config, rt *channelRuntime) string {
-	switch {
-	case rt != nil:
-		return rt.Mode().String()
-	case !cfg.Enabled:
-		return "stopped"
-	}
-	return "not_running"
-}
-
 func (c channelCollector) Collect(out chan<- prometheus.Metric) { c.collect(out) }
 
 func (m *Manager) collectMetrics(out chan<- prometheus.Metric) {
-	// The same order as Channels: the stored configurations first, then the
-	// runtimes, so a channel being started or deleted is seen in one state
-	// or the other and never in neither.
-	stored := m.store.List()
-	m.mu.RLock()
-	running := make(map[string]*channelRuntime, len(m.runtimes))
-	for id, rt := range m.runtimes {
-		running[id] = rt
-	}
-	m.mu.RUnlock()
+	// The same snapshot as Channels: a channel being started, stopped or
+	// deleted is seen in one state or the other and never in neither.
+	stored, running := m.snapshot()
 
 	gauge := func(d *prometheus.Desc, v float64, labels ...string) {
 		out <- prometheus.MustNewConstMetric(d, prometheus.GaugeValue, v, labels...)
@@ -69,7 +50,7 @@ func (m *Manager) collectMetrics(out chan<- prometheus.Metric) {
 	for id, cfg := range stored {
 		rt := running[id]
 		state := channelState(cfg, rt)
-		for _, s := range metrics.ChannelStates {
+		for _, s := range States() {
 			v := 0.0
 			if s == state {
 				v = 1

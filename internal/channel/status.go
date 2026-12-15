@@ -63,19 +63,35 @@ func (m *Manager) info(id string, cfg Config, rt *channelRuntime) ChannelInfo {
 
 // Channels returns every configured channel, running or not, keyed by ID.
 func (m *Manager) Channels() map[string]ChannelInfo {
-	stored := m.store.List()
-	m.mu.RLock()
-	running := make(map[string]*channelRuntime, len(m.runtimes))
-	for id, rt := range m.runtimes {
-		running[id] = rt
-	}
-	m.mu.RUnlock()
-
+	stored, running := m.snapshot()
 	out := make(map[string]ChannelInfo, len(stored))
 	for id, cfg := range stored {
 		out[id] = m.info(id, cfg, running[id])
 	}
 	return out
+}
+
+// snapshot is the stored configurations and the runtimes as they are at one
+// moment. Both are read under the read lock, which StopChannel holds while it
+// writes Enabled and removes the runtime, so a reader never sees a stop half
+// done: not running, and not stopped either. The lock order is the manager's,
+// then the store's, as StopChannel takes them. A runtime always has a stored
+// configuration (Create stores before it starts, Delete stops before it
+// deletes), so a channel being started or deleted is seen in one state or the
+// other and never in neither.
+func (m *Manager) snapshot() (map[string]Config, map[string]*channelRuntime) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.store.List(), maps.Clone(m.runtimes)
+}
+
+// lookup is snapshot of the one channel id: its stored configuration, false
+// if there is none, and its runtime, nil if it has none.
+func (m *Manager) lookup(id string) (Config, *channelRuntime, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cfg, ok := m.store.Get(id)
+	return cfg, m.runtimes[id], ok
 }
 
 // channelIDs lists the configured channels.
@@ -124,11 +140,11 @@ func (m *Manager) hasChannel(id string) bool {
 // single-channel request does not pay for every other channel's per-track
 // breakdown.
 func (m *Manager) Channel(id string) (ChannelInfo, bool) {
-	cfg, ok := m.store.Get(id)
+	cfg, rt, ok := m.lookup(id)
 	if !ok {
 		return ChannelInfo{}, false
 	}
-	return m.info(id, cfg, m.running(id)), true
+	return m.info(id, cfg, rt), true
 }
 
 // ChannelStatus is a JSON-serialisable snapshot of a channel.
