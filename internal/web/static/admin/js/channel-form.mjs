@@ -5,32 +5,37 @@
 
 import { failureText } from './format.mjs';
 
-// Checkbox fields, which FormData omits entirely when unchecked and so must be
-// read from the elements rather than from the form data.
-export const CHECKBOXES = [
-  'enable_playready',
-  'enable_widevine',
-  'forward_client_ip',
+/**
+ * Every field of the add and edit forms, by its name in the Config. What a
+ * form loads (loadedValues) and what it sends (channelBody) both follow from
+ * this table, so a field missing here is neither shown nor sent; an edit
+ * replaces the whole config, which would clear it.
+ *
+ * kind is how the control holds the value: text (inputs, radio groups and the
+ * select), size (text the server reads without a space), checkbox, headers
+ * (the rows under the data-role rows), or keys (one kid:key per line).
+ * section is the data-role of the block the field is in, for a block that does
+ * not always apply (fieldVisibility). While it does not, an edit sends the
+ * stored value, unless the field is dropped: the server refuses history limits
+ * under another mode, and never takes keys from an edit.
+ */
+export const FIELDS = [
+  { name: 'source_url', kind: 'text' },
+  { name: 'title', kind: 'text' },
+  { name: 'source_type', kind: 'text' },
+  { name: 'key_mode', kind: 'text' },
+  { name: 'content_keys', kind: 'keys', section: 'keys-field', dropped: true },
+  { name: 'enable_playready', kind: 'checkbox', section: 'drm-section' },
+  { name: 'playready_license_url', kind: 'text', section: 'drm-section' },
+  { name: 'enable_widevine', kind: 'checkbox', section: 'drm-section' },
+  { name: 'widevine_license_url', kind: 'text', section: 'drm-section' },
+  { name: 'forward_client_ip', kind: 'checkbox', section: 'drm-section' },
+  { name: 'history', kind: 'text' },
+  { name: 'history_max_age', kind: 'text', section: 'history-limits', dropped: true },
+  { name: 'history_max_bytes', kind: 'size', section: 'history-limits', dropped: true },
+  { name: 'fetch_headers', kind: 'headers', rows: 'fetch-headers' },
+  { name: 'license_headers', kind: 'headers', rows: 'license-headers', section: 'license-headers-section' },
 ];
-
-// The fields of the DRM section: licence servers, which an HLS source has none
-// of. The section's licence headers go to the same servers.
-const DRM_FIELDS = [
-  'enable_playready',
-  'playready_license_url',
-  'enable_widevine',
-  'widevine_license_url',
-  'forward_client_ip',
-];
-
-// The DRM section's settings other than its licence headers, as an edit
-// carries them where the section does not apply: the switches and the box are
-// booleans, the licence servers strings.
-const DRM_SWITCHES = ['enable_playready', 'enable_widevine'];
-const DRM_SERVERS = ['playready_license_url', 'widevine_license_url'];
-
-// The values channelBody takes as lists rather than as form fields.
-const LISTS = ['content_keys', 'fetch_headers', 'license_headers'];
 
 /** Field names as the form labels them, for the band beside the buttons. */
 const FIELD_LABELS = {
@@ -72,6 +77,7 @@ export function fieldIds(prefix) {
     'source-url': `${prefix}SourceURL`,
     'fetch-headers': `${prefix}FetchHeaders`,
     'license-headers': `${prefix}LicenseHeaders`,
+    'license-headers-section': `${prefix}LicenseHeadersSection`,
     'key-mode': `${prefix}KeyMode`,
     'key-mode-hint': `${prefix}KeyModeHint`,
     'key-mode-desc': `${prefix}KeyModeDesc`,
@@ -111,6 +117,22 @@ export function shownHistory(cfg, def) {
   };
 }
 
+/**
+ * What the edit form shows of cfg, the channel's config: a value for every
+ * field, in the form channelBody takes, so that sending them back unchanged
+ * changes nothing. def is the gateway's history default (shownHistory). The
+ * keys have none: the server tells only their KIDs, and an edit cannot change
+ * them.
+ */
+export function loadedValues(cfg, def) {
+  const values = {};
+  for (const { name, kind } of FIELDS) {
+    if (kind === 'keys') continue;
+    values[name] = kind === 'checkbox' ? !!cfg[name] : cfg[name] || (kind === 'headers' ? [] : '');
+  }
+  return { ...values, ...shownHistory(cfg, def) };
+}
+
 /** Splits a textarea of one key per line into a list, dropping blank lines. */
 export function parseKeyLines(text) {
   return String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
@@ -118,12 +140,13 @@ export function parseKeyLines(text) {
 
 /**
  * Which blocks of the form apply to the chosen source and key mode, by their
- * data-role: DRM licence servers are meaningless for HLS, and decryption keys
- * exist only for DASH that decrypts.
+ * data-role: DRM licence servers, and the headers sent to them, are meaningless
+ * for HLS, and decryption keys exist only for DASH that decrypts.
  */
 export function fieldVisibility({ source_type, key_mode, history }) {
   return {
     'drm-section': source_type !== 'hls',
+    'license-headers-section': source_type !== 'hls',
     'keys-field': source_type === 'dash' && key_mode === 'decrypt',
     // The limits belong to history limited alone; under any other choice the
     // server rejects them, so they are neither shown nor sent.
@@ -147,52 +170,43 @@ export function drmHints(values) {
   };
 }
 
-// The fields of the history-limits block.
-const HISTORY_LIMITS = ['history_max_age', 'history_max_bytes'];
+// A field's value as the request carries it, or undefined for one that does
+// not go in: a control the form does not have or has disabled, and on an add
+// (editing false) anything left empty, which takes the server's default. An
+// edit sends empty values too, because they are how a setting is removed.
+function sentValue(kind, value, editing) {
+  if (value === undefined) return undefined;
+  switch (kind) {
+    case 'checkbox': return typeof value === 'boolean' ? value : undefined;
+    case 'keys': { const keys = parseKeyLines(value); return keys.length ? keys : undefined; }
+    case 'headers': return editing || value.length ? value : undefined;
+    case 'size': return editing || value ? sizeForServer(value) : undefined;
+    default: return editing || value ? value : undefined;
+  }
+}
+
+// A stored setting as an edit sends it on, or undefined when there is none.
+const storedValue = value => (value === '' || (Array.isArray(value) && !value.length) ? undefined : value);
 
 /**
  * The request body shared by the add and edit forms.
  *
  * values holds what the form submits, keyed by input name: the fields FormData
- * gives (strings), each enabled checkbox in CHECKBOXES as a boolean,
- * content_keys as the textarea's text, and fetch_headers and license_headers
- * as [{name, value}]. keepEmptyHeaders keeps empty fields and lists, as an edit
- * must: an omitted list would leave the old headers in place, making it
- * impossible to remove the last one. stored is the channel an edit is for, as
- * loaded: where the DRM section does not apply, an edit sends the section's
- * settings as stored (switches, licence servers, licence headers and
- * forward_client_ip), since the request replaces the config and anything left
- * out would be cleared or take the default.
+ * gives (strings), each enabled checkbox as a boolean, content_keys as the
+ * textarea's text, and fetch_headers and license_headers as [{name, value}].
+ * stored is the config an edit was loaded from, null for an add: the request
+ * replaces the config, so the fields of a section that does not apply are sent
+ * as stored (FIELDS says which are not).
  */
-export function channelBody(values, { keepEmptyHeaders, stored = null }) {
+export function channelBody(values, stored = null) {
   const show = fieldVisibility(values);
-  const applies = name => (show['drm-section'] || !DRM_FIELDS.includes(name))
-    && (show['history-limits'] || !HISTORY_LIMITS.includes(name));
-  const body = {};
-  Object.entries(values).forEach(([k, v]) => {
-    if (LISTS.includes(k) || CHECKBOXES.includes(k) || !applies(k)) return;
-    if (keepEmptyHeaders || v) body[k] = k === 'history_max_bytes' ? sizeForServer(v) : v;
-  });
-  body.enabled = true;
-  // The textarea holds one kid:key per line and the API wants a list. Keys only
-  // apply to a DASH source that decrypts, so text left in a hidden box is dropped.
-  const keys = parseKeyLines(values.content_keys);
-  if (keys.length && show['keys-field']) body.content_keys = keys;
-  // A disabled checkbox belongs to a section that does not apply, like any
-  // other disabled field FormData leaves out.
-  CHECKBOXES.forEach(name => {
-    if (typeof values[name] === 'boolean' && applies(name)) body[name] = values[name];
-  });
-  if (stored && !show['drm-section']) {
-    for (const name of [...DRM_SWITCHES, 'forward_client_ip']) if (typeof stored[name] === 'boolean') body[name] = stored[name];
-    for (const name of DRM_SERVERS) if (stored[name]) body[name] = stored[name];
-    if (stored.license_headers && stored.license_headers.length) body.license_headers = stored.license_headers;
+  const body = { enabled: true };
+  for (const { name, kind, section, dropped } of FIELDS) {
+    const value = !section || show[section]
+      ? sentValue(kind, values[name], !!stored)
+      : stored && !dropped ? storedValue(stored[name]) : undefined;
+    if (value !== undefined) body[name] = value;
   }
-  // A source without licence servers sends no licence headers.
-  [['fetch_headers', true], ['license_headers', show['drm-section']]].forEach(([name, send]) => {
-    const list = values[name];
-    if (send && list && (keepEmptyHeaders || list.length)) body[name] = list;
-  });
   return body;
 }
 
@@ -201,7 +215,6 @@ export function channelBody(values, { keepEmptyHeaders, stored = null }) {
 /** The three fields that make up a channel's history setting. */
 export const HISTORY_FIELDS = ['history', 'history_max_age', 'history_max_bytes'];
 
-// The three fields that make up a channel's history setting.
 const DURATION_UNITS = { ns: 1e-9, us: 1e-6, 'µs': 1e-6, 'μs': 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
 const SIZE_UNITS = { B: 1n, KiB: 1n << 10n, MiB: 1n << 20n, GiB: 1n << 30n, TiB: 1n << 40n };
 

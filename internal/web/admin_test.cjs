@@ -174,7 +174,7 @@ before(async () => {
   channelForm = checkedNamespace(await import('./static/admin/js/channel-form.mjs'), {
     // What an add or an edit sends: a Config (an add may also send an id,
     // which the form does not).
-    channelBody: [[], 'Config'], restartFields: [[null, 'PublicConfig']],
+    channelBody: [[null, 'PublicConfig'], 'Config'], loadedValues: [['PublicConfig']], restartFields: [[null, 'PublicConfig']],
   });
   channelActions = checkedNamespace(await import('./static/admin/js/channel-actions.mjs'), {
     actionLabel: [[null, 'ChannelStatus']], actionSpec: [[null, null, 'ChannelInfo']],
@@ -318,7 +318,7 @@ function formsDom({ FormData, config = {}, channel = {}, confirm = async () => t
   // The dialog's safe button is the one that takes focus when it opens.
   nodes.set('deleteCancel', Object.assign(page.overlays.deleteOverlay.safe, { textContent: '取消' }));
   for (const prefix of ['add', 'edit']) {
-    ['SourceType', 'KeyMode', 'SourceURL', 'DrmSection', 'KeyModeDesc', 'FetchHeaders', 'LicenseHeaders']
+    ['SourceType', 'KeyMode', 'SourceURL', 'DrmSection', 'KeyModeDesc', 'FetchHeaders', 'LicenseHeaders', 'LicenseHeadersSection']
       .forEach(name => add(`${prefix}${name}`));
     ['PlayReadyHint', 'WidevineHint'].forEach(name => add(`${prefix}${name}`, { hidden: true }));
     // The history select with the three explicit options the template has
@@ -838,7 +838,7 @@ function licenceBody(prefix, type) {
     playready_license_url: 'https://pr.example', widevine_license_url: 'https://wv.example',
     enable_playready: true, enable_widevine: true, forward_client_ip: true, history: 'limited', history_max_age: '168h', history_max_bytes: '500GiB',
     fetch_headers: [], license_headers: [{ name: 'X-Licence', value: 'secret' }],
-  }, { keepEmptyHeaders: prefix === 'edit' });
+  }, prefix === 'edit' ? {} : null);
 }
 
 test('an HLS source submits no licence fields or headers', () => {
@@ -878,7 +878,7 @@ test('the DRM boxes start unticked, and an unticked box is sent as false', () =>
   for (const prefix of ['add', 'edit']) {
     const body = channelForm.channelBody({ source_type: 'dash', source_url: 'https://origin.example/x',
       enable_playready: false, enable_widevine: false, forward_client_ip: false, fetch_headers: [], license_headers: [] },
-    { keepEmptyHeaders: prefix === 'edit' });
+    prefix === 'edit' ? {} : null);
     assert.deepEqual([body.enable_playready, body.enable_widevine], [false, false], `${prefix}: unticked boxes not sent as false`);
   }
 });
@@ -891,13 +891,13 @@ test('an edit of an HLS channel sends its stored DRM switches; a DASH edit sends
     enable_widevine: true, fetch_headers: [], license_headers: [] });
   const switches = b => [b.enable_playready, b.enable_widevine];
   for (const stored of [{ enable_playready: true, enable_widevine: true }, { enable_playready: false, enable_widevine: false }]) {
-    const hls = channelForm.channelBody(values('hls'), { keepEmptyHeaders: true, stored });
+    const hls = channelForm.channelBody(values('hls'), stored);
     assert.deepEqual(switches(hls), [stored.enable_playready, stored.enable_widevine]);
-    const dash = channelForm.channelBody(values('dash'), { keepEmptyHeaders: true, stored });
+    const dash = channelForm.channelBody(values('dash'), stored);
     assert.deepEqual(switches(dash), [false, true], 'a DASH edit sends what the boxes say');
   }
   // A create has no stored channel: an HLS source sends neither (the default, off).
-  const create = channelForm.channelBody(values('hls'), { keepEmptyHeaders: false });
+  const create = channelForm.channelBody(values('hls'));
   assert.equal('enable_playready' in create || 'enable_widevine' in create, false);
 });
 
@@ -925,21 +925,21 @@ const DRM_REST = ['playready_license_url', 'widevine_license_url', 'license_head
 
 test('an edit of an HLS channel sends its stored licence URLs, headers and forward_client_ip', () => {
   const values = type => ({ source_type: type, source_url: 'https://origin.example/x', fetch_headers: [], license_headers: [] });
-  const hls = channelForm.channelBody(values('hls'), { keepEmptyHeaders: true, stored: STORED_DRM });
+  const hls = channelForm.channelBody(values('hls'), STORED_DRM);
   assert.deepEqual(DRM_REST.map(k => hls[k]), DRM_REST.map(k => STORED_DRM[k]));
   // Nothing stored: nothing sent, and an empty list or URL is nothing.
   for (const stored of [{}, { playready_license_url: '', widevine_license_url: '', license_headers: [] }]) {
-    const none = channelForm.channelBody(values('hls'), { keepEmptyHeaders: true, stored });
+    const none = channelForm.channelBody(values('hls'), stored);
     for (const k of ['playready_license_url', 'widevine_license_url', 'license_headers']) assert.equal(k in none, false, `sent ${k}`);
     assert.equal('forward_client_ip' in none, false);
   }
   // A DASH edit sends what the form says, whatever is stored; an HLS create has no stored channel.
   const dash = channelForm.channelBody({ ...values('dash'), playready_license_url: 'https://new.example', forward_client_ip: false },
-    { keepEmptyHeaders: true, stored: STORED_DRM });
+    STORED_DRM);
   assert.deepEqual([dash.playready_license_url, dash.forward_client_ip, 'widevine_license_url' in dash, 'license_headers' in dash],
     ['https://new.example', false, false, true]);
   assert.deepEqual(dash.license_headers, []);
-  const create = channelForm.channelBody(values('hls'), { keepEmptyHeaders: false });
+  const create = channelForm.channelBody(values('hls'));
   for (const k of DRM_REST) assert.equal(k in create, false, `an HLS create sent ${k}`);
 });
 
@@ -951,6 +951,114 @@ test('saving the edit form of an HLS channel sends the licence settings it was l
   const body = h.calls[0].args[1];
   assert.deepEqual(DRM_REST.map(k => body[k]), DRM_REST.map(k => STORED_DRM[k]));
   h.calls[0].resolve({}); await saved;
+});
+
+// An edit replaces the config, so a field the form does not load, or does not
+// send, is cleared by a save that never touched it. The fields are the Go
+// Config's own, less those an edit has no say in (mergedOperatorConfig): a new
+// one fails here until the form carries it.
+const NOT_AN_EDITS = ['enabled', 'is_vod', 'key_mode', 'content_keys'];
+const operatorFields = () => Object.keys(names.types.Config).filter(k => !NOT_AN_EDITS.includes(k));
+// A value no default has, by the type the names file gives the field.
+const sampleOf = { string: k => `${k} value`, bool: () => true, '[]Header': k => [{ name: `X-${k}`, value: 'v' }] };
+const fullConfig = (over, flip = {}) => ({
+  ...Object.fromEntries(operatorFields().map(k => [k, sampleOf[names.types.Config[k]](k)])),
+  key_mode: 'passthrough', ...flip, ...over,
+});
+
+test('an edit sends every field of the channel back as it was loaded', () => {
+  const histories = [
+    { history: 'limited', history_max_age: '168h', history_max_bytes: '500GiB' },
+    { history: 'all', history_max_age: undefined, history_max_bytes: undefined },
+  ];
+  const off = { enable_playready: false, enable_widevine: false, forward_client_ip: false };
+  for (const source_type of ['dash', 'hls']) {
+    for (const history of histories) {
+      for (const flip of [{}, off]) {
+        const cfg = JSON.parse(JSON.stringify(fullConfig({ source_type, ...history }, flip)));
+        const body = plain(channelForm.channelBody(channelForm.loadedValues(cfg, null), cfg));
+        const label = `${source_type}, history ${cfg.history}`;
+        for (const k of operatorFields()) assert.deepEqual(body[k], cfg[k], `${label}: an unchanged save sends another ${k}`);
+      }
+    }
+  }
+  // Limits the operator just took away are not carried over as stored: the
+  // server refuses them under another mode.
+  const limited = fullConfig({ source_type: 'dash', ...histories[0] });
+  for (const history of ['all', 'window']) {
+    const changed = channelForm.channelBody({ ...channelForm.loadedValues(limited, null), history }, limited);
+    assert.equal(changed.history, history);
+    assert.equal('history_max_age' in changed || 'history_max_bytes' in changed, false, `${history} sent the stored limits`);
+  }
+  // What was empty is sent empty or left out, never as something.
+  const bare = { source_type: 'dash', source_url: 'https://o.example/x', key_mode: 'passthrough', history: 'all' };
+  const body = plain(channelForm.channelBody(channelForm.loadedValues(bare, null), bare));
+  for (const k of operatorFields().filter(k => !(k in bare))) {
+    const empty = { string: '', bool: false, '[]Header': [] }[names.types.Config[k]];
+    if (k in body) assert.deepEqual(body[k], empty, `${k} was empty and is sent as ${JSON.stringify(body[k])}`);
+  }
+});
+
+// The table, the Go Config and the template name the same fields, and each
+// field of a block that can be hidden says so.
+test('the form\'s field table is the Config\'s fields and the template\'s controls', () => {
+  const table = channelForm.FIELDS;
+  const sorted = list => [...list].sort();
+  assert.deepEqual(sorted(table.map(f => f.name)), sorted([...operatorFields(), 'key_mode', 'content_keys']));
+  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  // Each control with the blocks (div with a data-role) it stands in.
+  const controls = new Map(), rows = new Map(), open = [];
+  for (const m of tpl.matchAll(/<(\/?)(div|input|select|textarea)\b([^>]*)>/g)) {
+    const role = (m[3].match(/data-role="([\w-]+)"/) || [])[1];
+    if (m[2] === 'div') {
+      if (m[1]) open.pop(); else { open.push(role); if (role) rows.set(role, open.slice(0, -1)); }
+    } else if (!m[1]) {
+      controls.set(m[3].match(/\bname="(\w+)"/)[1], { type: (m[3].match(/type="(\w+)"/) || [])[1], blocks: [...open] });
+    }
+  }
+  assert.equal(open.length, 0, 'the template\'s divs are not balanced');
+  const sections = Object.keys(channelForm.fieldVisibility({}));
+  const sectionOf = blocks => blocks.find(b => sections.includes(b));
+  for (const f of table) {
+    if (f.kind === 'headers') {
+      assert.ok(rows.has(f.rows), `the template has no rows ${f.rows} for ${f.name}`);
+      assert.equal(sectionOf(rows.get(f.rows)), f.section, `the block of ${f.name}`);
+      continue;
+    }
+    assert.ok(controls.has(f.name), `the template has no control for ${f.name}`);
+    assert.equal(controls.get(f.name).type === 'checkbox', f.kind === 'checkbox', `the kind of ${f.name}`);
+    assert.equal(sectionOf(controls.get(f.name).blocks), f.section, `the block of ${f.name}`);
+  }
+  assert.equal(controls.size, table.filter(f => f.kind !== 'headers').length, 'a control the table does not name');
+});
+
+// The headers for the licence servers go with the DRM section: what is typed
+// there would not be sent for an HLS source.
+test('an HLS source shows no licence headers, and a DASH source shows them', () => {
+  for (const [type, hidden] of [['hls', true], ['dash', false]]) {
+    const h = formsDom({ config: { source_type: type, key_mode: 'passthrough', source_url: 'https://o.example/x' } });
+    h.ctx.openEdit('a');
+    assert.equal(h.node('editLicenseHeadersSection').hidden, hidden, type);
+    assert.equal(h.node('editDrmSection').hidden, hidden, type);
+  }
+});
+
+test('opening the edit form writes every loaded value to its control', () => {
+  const cfg = fullConfig({ source_type: 'dash', history: 'limited', history_max_age: '168h', history_max_bytes: '500GiB' });
+  const h = formsDom({ config: cfg });
+  const controls = h.node('editForm').elements;
+  h.ctx.openEdit('a');
+  const loaded = channelForm.loadedValues(cfg, null);
+  for (const f of channelForm.FIELDS) {
+    if (f.kind === 'keys') continue;
+    if (f.kind === 'headers') {
+      const list = h.node(channelForm.fieldIds('edit')[f.rows]).children;
+      assert.deepEqual(list.map(r => [r.querySelector('.hdr-name').value, r.querySelector('.hdr-value').value]),
+        loaded[f.name].map(x => [x.name, x.value]), f.name);
+    } else {
+      assert.equal(f.kind === 'checkbox' ? controls[f.name].checked : controls[f.name].value, loaded[f.name], f.name);
+    }
+  }
 });
 
 // A licence URL typed while its system's box is unticked is saved all the same,
@@ -1036,8 +1144,7 @@ test('a licence URL with its box unticked is still saved as typed', async () => 
 
 test('create form sends content keys as a list, only for dash decrypt', () => {
   const submit = (type, mode, text) => channelForm.channelBody(
-    { source_type: type, key_mode: mode, content_keys: text, fetch_headers: [], license_headers: [] },
-    { keepEmptyHeaders: false });
+    { source_type: type, key_mode: mode, content_keys: text, fetch_headers: [], license_headers: [] });
   assert.deepEqual(submit('dash', 'decrypt', ' k1:v1 \n\n k2:v2\n').content_keys, ['k1:v1', 'k2:v2']);
   assert.equal('content_keys' in submit('dash', 'decrypt', ''), false);
   assert.equal('content_keys' in submit('dash', 'passthrough', 'k1:v1'), false);
@@ -2764,7 +2871,7 @@ test('the form offers all, limited and window, with the limits under limited alo
 });
 
 test('a size typed with or without a space is sent to the server without one, and an error says it with one', () => {
-  const body = size => channelForm.channelBody({ source_type: 'dash', key_mode: 'passthrough', history: 'limited', history_max_age: '168h', history_max_bytes: size, fetch_headers: [], license_headers: [] }, { keepEmptyHeaders: false });
+  const body = size => channelForm.channelBody({ source_type: 'dash', key_mode: 'passthrough', history: 'limited', history_max_age: '168h', history_max_bytes: size, fetch_headers: [], license_headers: [] });
   for (const [typed, sent] of [['500GiB', '500GiB'], ['500 GiB', '500GiB'], [' 500  GiB ', '500GiB'], ['0 B', '0B'], ['', undefined], ['500 GB', '500 GB'], ['five GiB', 'five GiB']]) {
     assert.equal(body(typed).history_max_bytes, sent, JSON.stringify(typed));
   }
@@ -2783,7 +2890,7 @@ test('the history limits are shown and sent for limited alone', () => {
   const body = (history, prefix = 'add') => plain(channelForm.channelBody({
     source_type: 'dash', source_url: 'https://o.example/x', history,
     history_max_age: '168h', history_max_bytes: '500GiB', fetch_headers: [], license_headers: [],
-  }, { keepEmptyHeaders: prefix === 'edit' }));
+  }, prefix === 'edit' ? {} : null));
   for (const prefix of ['add', 'edit']) {
     for (const history of ['', 'all', 'window']) {
       const b = body(history, prefix);
@@ -3804,7 +3911,7 @@ test('the entry points the tests use hold what they are given to the names file'
   assert.equal(refused(() => itemViewModule.trackRowView({ rep_id: 'v', repId: 'v' })), 'TrackStats has no field repId');
   assert.equal(refused(() => itemViewModule.summarize({ c: { config: {}, status: bogus } })), 'ChannelStatus has no field segments_stored_total');
   assert.equal(refused(() => fmt.reasonText({ code: 'holes', rep: 'v' })), 'Reason has no field rep');
-  assert.equal(refused(() => channelForm.channelBody({ source_type: 'dash', sourceUrl: 'x', fetch_headers: [], license_headers: [] }, { keepEmptyHeaders: false })), 'Config has no field sourceUrl');
+  assert.equal(refused(() => channelForm.loadedValues({ sourceUrl: 'x' }, null)), 'PublicConfig has no field sourceUrl');
   const items = domHarness('items.js', { document: {}, imports: itemsImports });
   assert.equal(refused(() => items.renderItems(fakeEl(), { c: { config: { title: 'T' }, status: { running: true, bogus_field: 1 } } }, null)), 'ChannelStatus has no field bogus_field');
   assert.equal(refused(() => items.renderExportRows(fakeEl(), [{ id: 'e', bogus_field: 1 }], false)), 'Job has no field bogus_field');
@@ -3823,11 +3930,14 @@ test('an answer the fake api gives is held to the call\'s answer type, even wher
   assert.deepEqual(violations.splice(0), ['Preflight has no field bogus_field']);
 });
 
-test('the add form sends a body whose names are the Config\'s', async () => {
-  const bad = formsDom({ FormData: class { entries() { return [['title', 'x'], ['sourceUrl', 'y']]; } } });
-  bad.ctx.openAdd();
-  await assert.rejects(bad.submit('addForm'), /Config has no field sourceUrl/);
-  assert.deepEqual(violations.splice(0), ['Config has no field sourceUrl']);
+test('the add form sends only what its field table names', async () => {
+  const h = formsDom({ FormData: class { entries() { return [['title', 'x'], ['sourceUrl', 'y']]; } } });
+  h.ctx.openAdd();
+  const saved = h.submit('addForm');
+  const body = h.calls[0].args[0];
+  assert.equal(body.title, 'x');
+  assert.equal('sourceUrl' in body, false);
+  h.calls[0].resolve({}); await saved;
 });
 
 // api.js is where the page's requests are spelled and where an error body
