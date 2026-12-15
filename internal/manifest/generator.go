@@ -966,9 +966,18 @@ func segmentSpan(forEach func(func(index.RepRef, servedList))) time.Duration {
 	return time.Duration(longest * float64(time.Second))
 }
 
-// xsdDurationPtr converts a time.Duration to a *xsd.Duration.
+// xsdDurationPtr converts a time.Duration to a *xsd.Duration for writing.
+//
+// go-xsd-types writes Nanoseconds as its digits without the zeros that lead
+// them, so 64 ms came out as ".64" and 42.064 s as PT42.64S. It also writes
+// no more than the nine lowest digits: a one in the tenth place keeps the
+// zeros where they belong and is never written itself. The value is therefore
+// good for encoding only, not for arithmetic.
 func xsdDurationPtr(d time.Duration) *xsd.Duration {
-	secs := int64(d.Seconds())
-	ns := int64(d) - secs*int64(time.Second)
+	secs := int64(d / time.Second)
+	ns := int64(d % time.Second)
+	if ns > 0 {
+		ns += int64(time.Second)
+	}
 	return &xsd.Duration{Seconds: secs, Nanoseconds: ns}
 }
