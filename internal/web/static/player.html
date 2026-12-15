@@ -289,6 +289,20 @@ button { font-family: inherit; }
 }
 #error-box.show { display: flex; }
 
+/* ── A live stream that ended, its channel now a VOD ── */
+#live-ended {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: .9rem;
+  padding: 1.1rem 1.6rem;
+  border-radius: var(--radius-lg);
+  background: var(--scrim);
+  pointer-events: none;
+}
+#wrap.live-ended #live-ended { display: flex; }
+#live-ended-msg { color: var(--text); font-size: var(--fs-lg); }
+
 /* ── Picture-in-picture placeholder ── */
 #pip-placeholder {
   display: none;
@@ -298,11 +312,14 @@ button { font-family: inherit; }
   pointer-events: none;
 }
 #wrap.pip #pip-placeholder { display: flex; }
+/* One message in the middle at a time: nothing plays in the PiP window any
+   more, and the PiP button of the control row still closes it. */
+#wrap.live-ended #pip-placeholder { display: none; }
 /* Chrome draws its own PiP notice inside the element, under the title. */
 #wrap.pip #video { opacity: 0; }
 #pip-placeholder svg { width: 48px; height: 48px; fill: var(--text-muted); }
 #pip-msg { color: var(--text-placeholder); font-size: var(--fs-lg); }
-#btn-pip-return, #btn-retry {
+#btn-pip-return, #btn-retry, #btn-watch-start {
   pointer-events: auto;
   background: var(--ghost-bg);
   border: 1px solid var(--ghost-border);
@@ -312,7 +329,7 @@ button { font-family: inherit; }
   padding: .45rem 1rem;
   cursor: pointer;
 }
-#btn-pip-return:hover, #btn-retry:hover { background: var(--ghost-hover); }
+#btn-pip-return:hover, #btn-retry:hover, #btn-watch-start:hover { background: var(--ghost-hover); }
 #btn-retry[hidden] { display: none; }
 #error-msg { color: var(--error); font-size: var(--fs-md); max-width: 480px; }
 /* The error as the player got it: for whoever the viewer reports it to. */
@@ -690,6 +707,11 @@ button { font-family: inherit; }
         <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
       </div>
       <div id="seek-toast" role="status"></div>
+      <!-- Shown when the live stream ended and the channel became a VOD -->
+      <div id="live-ended">
+        <div id="live-ended-msg" role="status"></div>
+        <button id="btn-watch-start">從頭觀看</button>
+      </div>
       <!-- Shown in place of the video while it plays in the picture-in-picture window -->
       <div id="pip-placeholder">
         <svg viewBox="0 0 24 24"><path d="M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z"/></svg>
