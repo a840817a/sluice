@@ -88,6 +88,12 @@ type GeneratorConfig struct {
 	// ModeStaticIngesting uses it as AvailabilityStartTime so clients have a
 	// stable time anchor.
 	StaticIngestStart time.Time
+	// EndedLive says, of ModeStaticIngesting, that the source was a live
+	// stream that has ended and not an asset finished from its first read.
+	// The manifest then lists as the live one did, from the newest run, so
+	// that a player at the live edge keeps what it was playing until the VOD
+	// is published. Other modes ignore it.
+	EndedLive bool
 	// URLVersion is the version (gwurl.Versioned) of the segment and init
 	// URLs of a period's representation. Nil versions none.
 	URLVersion func(periodID, asID, repID string) uint64
@@ -95,6 +101,15 @@ type GeneratorConfig struct {
 	// time.Now().UTC(), which is what every production caller wants; tests set
 	// it so that generating the same input twice yields identical bytes.
 	Now time.Time
+}
+
+// listsAsLive reports whether the manifest lists the newest run of segments
+// and waits for the tracks before it cuts (cut.go): a live channel's, and
+// that of a live source that has ended, whose last segments are still
+// downloading. A player that was at the live edge is then not taken back to
+// the segments before a hole when the source ends.
+func (cfg GeneratorConfig) listsAsLive() bool {
+	return cfg.Mode == ModeLive || cfg.Mode == ModeStaticIngesting && cfg.EndedLive
 }
 
 // Generate builds a gateway MPD from the original parsed MPD and the current

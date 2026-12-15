@@ -55,6 +55,45 @@ func fmp4HLSChannel(ci *index.ChannelIndex) Channel {
 	}
 }
 
+// A channel that is static ingesting lists the oldest run of its segments, as
+// an asset still downloading is meant to be whole. One whose live source has
+// ended lists the newest, as it did while it was live.
+func TestDASHOfAnEndedLiveSourceListsTheNewestRun(t *testing.T) {
+	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ref := index.RepRef{PeriodID: "0", ASID: hlsingest.VideoASID, RepID: "v0", MediaType: index.MediaVideo}
+	for _, n := range []uint64{0, 1, 2, 4, 5} { // 3 was lost
+		indextest.Publish(t, ci, indextest.Segs(ref, index.SegmentState{
+			SegNo: n, StartPTS: int64(n) * 4000, EndPTS: int64(n+1) * 4000, Timescale: 1000,
+			Path: "/d/v0.m4s", InitPath: "/d/v0/init.mp4",
+		})...)
+	}
+	for _, tc := range []struct {
+		name        string
+		endedLive   bool
+		startNumber string
+		timeline    string // its one entry: the first segment's time, and how many follow it
+	}{
+		{"a finished asset still downloading", false, `startNumber="0"`, `<S t="0" d="4000" r="2"`},
+		{"a live source that ended", true, `startNumber="4"`, `<S t="16000" d="4000" r="1"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := fmp4HLSChannel(ci)
+			ch.StaticIngesting = true
+			ch.EndedLive = tc.endedLive
+			out, err := testGenerator().DASHNow(ch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(out), tc.startNumber) {
+				t.Errorf("manifest does not start at %s:\n%s", tc.startNumber, out)
+			}
+			if !strings.Contains(string(out), tc.timeline) || strings.Count(string(out), "<S ") != 1 {
+				t.Errorf("manifest does not list exactly %s:\n%s", tc.timeline, out)
+			}
+		})
+	}
+}
+
 // playReadyLAURLs returns the LA_URL of every PlayReady header in doc. Each
 // sits base64-encoded, as UTF-16LE, inside an <mspr:pro> element.
 func playReadyLAURLs(doc string) []string {

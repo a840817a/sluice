@@ -43,6 +43,10 @@ type Channel struct {
 	// segments are still downloading. Such a channel is not yet VOD and is
 	// deliberately still served from the live index.
 	StaticIngesting bool
+	// EndedLive reports, of a StaticIngesting channel, that its source was a
+	// live stream that has ended, and not an asset finished from its first
+	// read. Its DASH manifest goes on listing as the live one did.
+	EndedLive bool
 	// KeepAll reports that the channel keeps its full segment history.
 	KeepAll bool
 	// PlayReady and Widevine are the channel's DRM switches: a system switched

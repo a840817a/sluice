@@ -118,6 +118,7 @@ func (g *Generator) dashInput(ch Channel, snap index.Snapshot) (*imdp.ParsedMPD,
 		Mode:                        manifest.OutputMode(origType, ch.VOD, ch.StaticIngesting),
 		FinalDuration:               ch.FinalDuration,
 		StaticIngestStart:           ch.StaticIngestStart,
+		EndedLive:                   ch.EndedLive,
 		URLVersion:                  ch.URLVersion,
 	}, nil
 }

@@ -422,6 +422,17 @@ func (w *Watcher) OriginIsVOD() bool {
 	return w.pollTargets > 0 && len(w.vodVariantTotals) == w.pollTargets
 }
 
+// OriginWasLive reports whether the origin was a live stream: a playlist
+// this watcher polls did not announce itself as a finished asset on its
+// first poll. It is false before discovery has named the playlists, and it
+// says nothing certain until every one of them has been polled once, which
+// they have been when Run returns.
+func (w *Watcher) OriginWasLive() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.pollTargets > 0 && len(w.vodVariantTotals) < w.pollTargets
+}
+
 // EndListProgress reports how many of the playlists this watcher polls have
 // reached EXT-X-ENDLIST, out of how many there are.
 //

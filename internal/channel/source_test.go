@@ -3,6 +3,9 @@ package channel
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -20,6 +23,7 @@ import (
 // fakeSource is a Source whose answers a test sets directly.
 type fakeSource struct {
 	finished    atomic.Bool
+	wasLive     bool
 	status      *SourceStatus
 	persistMeta bool
 	warnings    []string
@@ -29,6 +33,7 @@ type fakeSource struct {
 
 func (f *fakeSource) Run(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 func (f *fakeSource) FinishedAsset() bool           { return f.finished.Load() }
+func (f *fakeSource) WasLive() bool                 { return f.wasLive }
 func (f *fakeSource) Status() *SourceStatus         { return f.status }
 func (f *fakeSource) PersistsSegmentMeta() bool     { return f.persistMeta }
 func (f *fakeSource) Checkpoint(ctx context.Context, _ index.Snapshot) []string {
@@ -36,26 +41,32 @@ func (f *fakeSource) Checkpoint(ctx context.Context, _ index.Snapshot) []string 
 	return f.warnings
 }
 
-// The DASH adapter answers from the last MPD the watcher parsed.
+// The DASH adapter answers from the last MPD the watcher parsed, and says
+// the origin was live once any MPD it parsed was dynamic.
 func TestDASHSourceAnswersFromTheMPD(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		mpdType      imdp.PresentationType
+		mpdTypes     []imdp.PresentationType
 		wantFinished bool
+		wantWasLive  bool
 		wantStatus   *SourceStatus
 	}{
-		{"before the first fetch", "", false, nil},
-		{"live", imdp.PresentationDynamic, false, &SourceStatus{OriginType: "dynamic"}},
-		{"finished asset", imdp.PresentationStatic, true, &SourceStatus{OriginType: "static"}},
+		{"before the first fetch", nil, false, false, nil},
+		{"live", []imdp.PresentationType{imdp.PresentationDynamic}, false, true, &SourceStatus{OriginType: "dynamic"}},
+		{"finished asset", []imdp.PresentationType{imdp.PresentationStatic}, true, false, &SourceStatus{OriginType: "static"}},
+		{"a live stream that ended", []imdp.PresentationType{imdp.PresentationDynamic, imdp.PresentationStatic}, true, true, &SourceStatus{OriginType: "static"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := dashingest.NewWatcher(gocfg.Config{}, "c", nil, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), nil)
-			if tc.mpdType != "" {
-				w.Description().Accept(nil, &imdp.ParsedMPD{Type: tc.mpdType}, nil, time.Now())
+			for _, mpdType := range tc.mpdTypes {
+				w.Description().Accept(nil, &imdp.ParsedMPD{Type: mpdType}, nil, time.Now())
 			}
 			s := dashSource{w}
 			if got := s.FinishedAsset(); got != tc.wantFinished {
 				t.Errorf("FinishedAsset = %v, want %v", got, tc.wantFinished)
+			}
+			if got := s.WasLive(); got != tc.wantWasLive {
+				t.Errorf("WasLive = %v, want %v", got, tc.wantWasLive)
 			}
 			if got := s.Status(); (got == nil) != (tc.wantStatus == nil) || got != nil && *got != *tc.wantStatus {
 				t.Errorf("Status = %+v, want %+v", got, tc.wantStatus)
@@ -74,8 +85,9 @@ func TestDASHSourceAnswersFromTheMPD(t *testing.T) {
 // segments always carry sidecar records.
 func TestHLSSourceBeforeDiscovery(t *testing.T) {
 	s := hlsSource{w: &hlsingest.Watcher{}}
-	if s.FinishedAsset() || s.Status() != nil {
-		t.Errorf("FinishedAsset = %v, Status = %+v before discovery; want false, nil", s.FinishedAsset(), s.Status())
+	if s.FinishedAsset() || s.WasLive() || s.Status() != nil {
+		t.Errorf("FinishedAsset = %v, WasLive = %v, Status = %+v before discovery; want false, false, nil",
+			s.FinishedAsset(), s.WasLive(), s.Status())
 	}
 	if !s.PersistsSegmentMeta() {
 		t.Error("HLS does not report sidecar records; MPEG-TS timing lives there")
@@ -264,5 +276,63 @@ func TestOriginLiveAgainAfterAFinishedReadStaysLive(t *testing.T) {
 	}
 	if got := rt.Mode(); got != ModeLive {
 		t.Errorf("mode = %s once the origin is live again, want %s", got, ModeLive)
+	}
+}
+
+// An HLS source says its origin was live when the playlist it polls did not
+// end on its first poll, and says it was not for a finished asset. A channel
+// that is static ingesting asks, to list as the live manifest did.
+func TestHLSSourceSaysWhetherItsOriginWasLive(t *testing.T) {
+	live := http.NewServeMux()
+	live.HandleFunc("/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:3\n"+
+			"#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.4d401e\"\n"+
+			"media/v0.m3u8\n")
+	})
+	live.HandleFunc("/media/v0.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"+
+			"#EXTINF:4.000,\nseg0.ts\n#EXTINF:4.000,\nseg1.ts\n")
+	})
+	live.HandleFunc("/media/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp2t")
+		w.Write(tsSegmentBytes(0))
+	})
+	liveOrigin := httptest.NewServer(live)
+	t.Cleanup(liveOrigin.Close)
+
+	for _, tc := range []struct {
+		name    string
+		origin  string
+		wasLive bool
+	}{
+		{"a playlist without EXT-X-ENDLIST", liveOrigin.URL, true},
+		{"a finished asset", startEndedHLSOrigin(t, 3).URL, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, store, _ := managerWithStore(t)
+			cfg := Config{SourceURL: tc.origin + "/master.m3u8", SourceType: SourceHLS, Enabled: true}
+			if err := store.Put("ch", cfg); err != nil {
+				t.Fatal(err)
+			}
+			rt, err := m.startForTest(context.Background(), "ch", cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, ok := rt.Source.(hlsSource)
+			if !ok {
+				t.Fatalf("the channel's source is a %T, want an hlsSource", rt.Source)
+			}
+			// Either answer is only known once the playlist has been polled.
+			deadline := time.Now().Add(15 * time.Second)
+			for !src.WasLive() && !src.FinishedAsset() && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if got := src.WasLive(); got != tc.wasLive {
+				t.Errorf("WasLive = %v, want %v", got, tc.wasLive)
+			}
+			if got := src.FinishedAsset(); got == tc.wasLive {
+				t.Errorf("FinishedAsset = %v, want the opposite of WasLive", got)
+			}
+		})
 	}
 }

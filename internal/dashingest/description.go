@@ -34,6 +34,8 @@ type Description struct {
 	generations map[string]int
 	// lastAST is the availabilityStartTime of the last dynamic MPD accepted.
 	lastAST time.Time
+	// wasLive is whether an MPD accepted was dynamic.
+	wasLive bool
 	// saved maps each gateway period whose origin MPD has been saved to the
 	// representations that copy lists (periodContents), so a period's copy is
 	// rewritten only when the origin changes what it carries.
@@ -90,10 +92,23 @@ func (d *Description) Accept(raw []byte, p *imdp.ParsedMPD, held func(repKey str
 	d.mu.Lock()
 	out := d.rename(p, held, now)
 	d.live, d.raw = out, raw
+	if p.Type == imdp.PresentationDynamic {
+		d.wasLive = true
+	}
 	toSave := d.periodsToSave(out)
 	d.mu.Unlock()
 	d.savePeriodMPDs(toSave, raw)
 	return out
+}
+
+// WasLive reports whether the origin was a live stream: an MPD Accept took
+// was dynamic. An origin that ends gives a static MPD from then on, as an
+// asset finished from its first read always does, and Live cannot tell them
+// apart. A restored description has accepted nothing.
+func (d *Description) WasLive() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.wasLive
 }
 
 // Live returns the MPD the last Accept returned, or the restored one; nil
