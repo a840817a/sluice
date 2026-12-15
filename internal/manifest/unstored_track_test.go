@@ -202,3 +202,57 @@ func TestStaticManifestLeavesOutAPeriodWithNothingStored(t *testing.T) {
 		})
 	}
 }
+
+// A dynamic manifest leaves out a Representation with nothing stored when
+// another Representation of its AdaptationSet lists a segment. Named with an
+// empty SegmentTimeline it is a variant a player can pick: Shaka 5.3.7 chose
+// a second video Representation its origin never served, showed no picture
+// and raised no error, on the gateway's player page too. The player has the
+// AdaptationSet without it, and a Representation that is stored later is
+// listed from then on.
+//
+// While nothing of the AdaptationSet is stored, every Representation of it
+// is named with nothing listed: left out whole, the set is not taken up by a
+// player that has already loaded the manifest.
+func TestDynamicManifestLeavesOutAnUnstoredSibling(t *testing.T) {
+	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
+	names := func(raw, repID string) bool {
+		return strings.Contains(raw, `<Representation id="`+repID+`"`)
+	}
+	for _, mode := range []Mode{ModeLive, ModeStaticIngesting} {
+		name := map[Mode]string{ModeLive: "live", ModeStaticIngesting: "a static source still downloading"}[mode]
+		t.Run(name+", the sibling is stored", func(t *testing.T) {
+			snap := publish(t, index.PublishAVBarrier, at(8, video("p0", "v0", nos(1, 3)), audio("p0", "a0", nos(1, 3)))...)
+			got := serve(t, origin, snap, holeConfig(mode))
+			got.lists(t, "p0/v0", 1, 2, 3)
+			got.lists(t, "p0/a0", 1, 2, 3)
+			if names(got.raw, "v1") {
+				t.Errorf("the manifest names v1, which has nothing stored beside v0:\n%s", got.raw)
+			}
+			// The text set has nothing stored at all, so it is still named.
+			if !names(got.raw, "t0") {
+				t.Errorf("the manifest does not name t0, the only Representation of its set:\n%s", got.raw)
+			}
+		})
+		t.Run(name+", nothing of the set is stored", func(t *testing.T) {
+			snap := publish(t, index.PublishAVBarrier, at(8, audio("p0", "a0", nos(1, 3)))...)
+			got := serve(t, origin, snap, holeConfig(mode))
+			got.lists(t, "p0/a0", 1, 2, 3)
+			for _, id := range []string{"v0", "v1"} {
+				if !names(got.raw, id) {
+					t.Errorf("the manifest does not name %s, though nothing of its set is stored:\n%s", id, got.raw)
+				}
+			}
+			if n := strings.Count(got.raw, "<SegmentTimeline/>"); n != 3 {
+				t.Errorf("%d empty SegmentTimelines, want one each for v0, v1 and t0:\n%s", n, got.raw)
+			}
+		})
+		t.Run(name+", both are stored", func(t *testing.T) {
+			snap := publish(t, index.PublishAVBarrier,
+				at(8, video("p0", "v0", nos(1, 3)), video("p0", "v1", nos(1, 3)), audio("p0", "a0", nos(1, 3)))...)
+			got := serve(t, origin, snap, holeConfig(mode))
+			got.lists(t, "p0/v0", 1, 2, 3)
+			got.lists(t, "p0/v1", 1, 2, 3)
+		})
+	}
+}

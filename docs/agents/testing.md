@@ -286,6 +286,12 @@ with the one on `main` after a change that registers or passes a new type.
   never index a live manifest's sets from one read: `waitServedSets` waits
   for the number the test needs. `liveAudioVideoOrigin`'s `held` forces the
   order (`TestDASHLiveManifestWaitsForATrackBehindAHole`).
+- A change to what a manifest names needs a player run with two
+  Representations in one AdaptationSet, one of them never stored. The unit
+  tests of the empty SegmentTimeline used one Representation per set, and a
+  second video Representation named that way was a variant Shaka 5.3.7 chose:
+  no picture, no error. A dynamic manifest now leaves it out beside a listed
+  sibling (`TestDynamicManifestLeavesOutAnUnstoredSibling`).
 - Time passing does not move an origin's window. An HLS source queues a
   missing segment again when it follows a stored one and the origin's
   playlist still lists it, also after a held pool dropped the expired task.
