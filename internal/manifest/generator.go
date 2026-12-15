@@ -826,20 +826,29 @@ func descriptorElement(name, id, schemeIDURI, value string) string {
 	return b.String()
 }
 
-// rewriteProElements rewrites the LA_URL inside every PlayReady pro element
-// in one ContentProtection element, however the source prefixed it. The rest
-// of the element's bytes, whitespace around the blob included, are kept.
-func rewriteProElements(raw, licenseURL string) string {
-	// The wrapper binds mspr the way the output root does, so a pro element
-	// that relies on the root's declaration still resolves to its namespace.
-	const open = `<w xmlns:mspr="` + imdp.NamespaceMSPR + `">`
+// rewriteLicenseURLs rewrites the LA_URL in one ContentProtection element, in
+// every place a player may take it from: the PlayReady pro element and the
+// PlayReady pssh, however the source prefixed them. The rest of the element's
+// bytes, whitespace around the base64 included, are kept.
+func rewriteLicenseURLs(raw, licenseURL string) string {
+	// The wrapper binds cenc and mspr the way the output root does, so an
+	// element that relies on the root's declaration still resolves to its
+	// namespace.
+	const open = `<w xmlns:cenc="` + imdp.NamespaceCENC + `" xmlns:mspr="` + imdp.NamespaceMSPR + `">`
 	doc := open + raw + `</w>`
 
-	type span struct{ start, end int }
+	rewriters := map[xml.Name]func(b64, licenseURL string) (string, error){
+		{Space: imdp.NamespaceMSPR, Local: "pro"}:  RewriteLAURL,
+		{Space: imdp.NamespaceCENC, Local: "pssh"}: rewritePSSH,
+	}
+	type span struct {
+		start, end int
+		rewrite    func(b64, licenseURL string) (string, error)
+	}
 	var blobs []span
 	dec := xml.NewDecoder(strings.NewReader(doc))
 	dec.Strict = false
-	inPro, depth, blobStart := false, 0, 0
+	depth, blob := 0, span{} // depth is 0 outside the elements above
 	for {
 		before := int(dec.InputOffset())
 		tok, err := dec.Token()
@@ -848,16 +857,16 @@ func rewriteProElements(raw, licenseURL string) string {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if inPro {
+			if depth > 0 {
 				depth++
-			} else if t.Name.Local == "pro" && t.Name.Space == imdp.NamespaceMSPR {
-				inPro, depth, blobStart = true, 1, int(dec.InputOffset())
+			} else if rewrite := rewriters[t.Name]; rewrite != nil {
+				depth, blob = 1, span{start: int(dec.InputOffset()), rewrite: rewrite}
 			}
 		case xml.EndElement:
-			if inPro {
+			if depth > 0 {
 				if depth--; depth == 0 {
-					inPro = false
-					blobs = append(blobs, span{blobStart, before})
+					blob.end = before
+					blobs = append(blobs, blob)
 				}
 			}
 		}
@@ -868,7 +877,7 @@ func rewriteProElements(raw, licenseURL string) string {
 	for _, sp := range blobs {
 		text := doc[sp.start:sp.end]
 		b64 := strings.TrimSpace(text)
-		rewritten, err := RewriteLAURL(b64, licenseURL)
+		rewritten, err := sp.rewrite(b64, licenseURL)
 		if err != nil || b64 == "" {
 			continue // keep original on error
 		}

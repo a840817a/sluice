@@ -43,6 +43,51 @@ func proBlob(xml string) string {
 	return base64.StdEncoding.EncodeToString(proObject(utf16LE(xml)))
 }
 
+const (
+	playReadySystem = "\x9a\x04\xf0\x79\x98\x40\x42\x86\xab\x92\xe6\x5b\xe0\x88\x5f\x95"
+	widevineSystem  = "\xed\xef\x8b\xa9\x79\xd6\x4a\xce\xa3\xc8\x27\xdc\xd5\x1d\x21\xed"
+)
+
+// psshBox is a pssh box for one DRM system: version 1 with kids, version 0
+// without.
+func psshBox(system string, kids []string, data []byte) []byte {
+	out := []byte("\x00\x00\x00\x00pssh\x00\x00\x00\x00" + system)
+	if len(kids) > 0 {
+		out[8] = 1
+		out = binary.BigEndian.AppendUint32(out, uint32(len(kids)))
+		out = append(out, strings.Join(kids, "")...)
+	}
+	out = binary.BigEndian.AppendUint32(out, uint32(len(data)))
+	out = append(out, data...)
+	binary.BigEndian.PutUint32(out, uint32(len(out)))
+	return out
+}
+
+// readPSSH reads a pssh box by the lengths it states, as a player does, and
+// returns its DRM system and its data. It fails the test when a length is
+// not the one of the bytes that are there.
+func readPSSH(t *testing.T, b64 string) (system string, data []byte) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+	if err != nil {
+		t.Fatalf("pssh element is not base64: %v", err)
+	}
+	if len(raw) < 32 {
+		t.Fatalf("pssh element holds %d bytes, too few for a pssh box", len(raw))
+	}
+	if says := binary.BigEndian.Uint32(raw); int(says) != len(raw) {
+		t.Errorf("the pssh box says it is %d bytes and is %d", says, len(raw))
+	}
+	at := 28
+	if raw[8] > 0 {
+		at += 4 + 16*int(binary.BigEndian.Uint32(raw[28:]))
+	}
+	if says := binary.BigEndian.Uint32(raw[at:]); int(says) != len(raw)-at-4 {
+		t.Errorf("the pssh box says its data is %d bytes and has %d", says, len(raw)-at-4)
+	}
+	return string(raw[12:28]), raw[at+4:]
+}
+
 // readPro reads a PlayReady Object by the lengths it states, as a player
 // does, and returns its PlayReady Header. It fails the test when a length is
 // not the one of the bytes that are there.
@@ -68,11 +113,22 @@ func readPro(t *testing.T, b64 string) string {
 	return string(utf16.Decode(units))
 }
 
-// laURLsIn reads every pro element in an MPD — in either rendering — and
-// returns the LA_URL each one carries.
+// laURLsIn reads every pro element and every PlayReady pssh in an MPD — in
+// either rendering — and returns the LA_URL each one carries.
 func laURLsIn(t *testing.T, doc string) []string {
 	t.Helper()
 	var out []string
+	add := func(pro string) {
+		if _, rest, ok := strings.Cut(readPro(t, pro), "<LA_URL>"); ok {
+			url, _, _ := strings.Cut(rest, "</LA_URL>")
+			out = append(out, url)
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?s)<(?:cenc:)?pssh[^>]*>(.*?)</`).FindAllStringSubmatch(doc, -1) {
+		if system, data := readPSSH(t, m[1]); system == playReadySystem {
+			add(base64.StdEncoding.EncodeToString(data))
+		}
+	}
 	// <mspr:pro> is the usual origin spelling; <pro ...> covers an origin
 	// that binds the namespace as the default on the element itself.
 	for _, re := range []*regexp.Regexp{
@@ -80,10 +136,7 @@ func laURLsIn(t *testing.T, doc string) []string {
 		regexp.MustCompile(`(?s)<pro[^>]*>(.*?)</pro>`),
 	} {
 		for _, m := range re.FindAllStringSubmatch(doc, -1) {
-			if _, rest, ok := strings.Cut(readPro(t, m[1]), "<LA_URL>"); ok {
-				url, _, _ := strings.Cut(rest, "</LA_URL>")
-				out = append(out, url)
-			}
+			add(m[1])
 		}
 	}
 	return out
@@ -109,8 +162,9 @@ func TestGeneratedManifestNeverPointsAtTheLicenceServer(t *testing.T) {
 	}
 
 	const licenseServer = "https://license-server.example.com/license"
-	if urls := laURLsIn(t, string(data)); len(urls) == 0 {
-		t.Fatal("the fixture carries no LA_URL, so this test proves nothing")
+	// Two AdaptationSets, each with the URL in its pssh and its pro element.
+	if urls := laURLsIn(t, string(data)); len(urls) != 4 {
+		t.Fatalf("the fixture carries %d LA_URLs, want 4 — update this test", len(urls))
 	} else {
 		for _, u := range urls {
 			if u != licenseServer {
@@ -131,8 +185,8 @@ func TestGeneratedManifestNeverPointsAtTheLicenceServer(t *testing.T) {
 	}
 
 	urls := laURLsIn(t, string(out))
-	if len(urls) == 0 {
-		t.Fatal("the generated manifest carries no LA_URL at all; protection signalling was lost")
+	if len(urls) != 4 {
+		t.Fatalf("the generated manifest carries %d LA_URLs, want the source's 4", len(urls))
 	}
 	for _, u := range urls {
 		if u == licenseServer {
@@ -279,5 +333,87 @@ func TestRewriteLAURLLeavesOrRefuses(t *testing.T) {
 	}
 	if _, err := RewriteLAURL("not base64!", "https://gw.example.com/license"); err == nil {
 		t.Error("data that is not base64 gave no error")
+	}
+}
+
+// rewrittenIn rewrites the licence URLs of one ContentProtection element that
+// holds content, and returns the content that comes back.
+func rewrittenIn(t *testing.T, content, url string) string {
+	t.Helper()
+	const open, end = `<ContentProtection xmlns:c="urn:mpeg:cenc:2013" schemeIdUri="urn:x">`, `</ContentProtection>`
+	out := rewriteLicenseURLs(open+content+end, url)
+	if !strings.HasPrefix(out, open) || !strings.HasSuffix(out, end) {
+		t.Fatalf("the ContentProtection element itself changed: %s", out)
+	}
+	return out[len(open) : len(out)-len(end)]
+}
+
+// The URL in a PlayReady pssh box changes the lengths of the box, of its
+// data and of the PlayReady Object in it, and nothing else, whichever prefix
+// the source gave the element.
+func TestLicenseURLInPlayReadyPSSH(t *testing.T) {
+	const origin = "https://upstream.example/license"
+	b64 := base64.StdEncoding.EncodeToString
+	for name, kids := range map[string][]string{
+		"version 0": nil,
+		"version 1": {"0123456789abcdef", "fedcba9876543210"},
+	} {
+		for _, url := range []string{"http://gw/l", "https://gw.example.com/v1/channels/ch1/license/playready", origin} {
+			box := func(u string) string {
+				return b64(psshBox(playReadySystem, kids, proObject(utf16LE(strings.Replace(wrmHeader, origin, u, 1)))))
+			}
+			for _, tag := range []string{"cenc:pssh", "c:pssh"} {
+				in := "<" + tag + ">\n  " + box(origin) + "\n</" + tag + ">"
+				want := "<" + tag + ">\n  " + box(url) + "\n</" + tag + ">"
+				if got := rewrittenIn(t, in, url); got != want {
+					t.Errorf("%s, <%s>, %q: got %s\nwant %s", name, tag, url, got, want)
+				}
+			}
+		}
+	}
+}
+
+// Base64 may be broken over indented lines, and the element's URL is the
+// gateway's all the same.
+func TestLicenseURLInBase64OverSeveralLines(t *testing.T) {
+	const origin, gateway = "https://upstream.example/license", "https://gw.example.com/license/playready"
+	want := proObject(utf16LE(strings.Replace(wrmHeader, origin, gateway, 1)))
+	pro := proBlob(wrmHeader)
+	pssh := base64.StdEncoding.EncodeToString(psshBox(playReadySystem, nil, proObject(utf16LE(wrmHeader))))
+	for in, b64 := range map[string]string{
+		"<mspr:pro>" + pro[:76] + "\n    " + pro[76:] + "</mspr:pro>":     base64.StdEncoding.EncodeToString(want),
+		"<cenc:pssh>" + pssh[:76] + "\n    " + pssh[76:] + "</cenc:pssh>": base64.StdEncoding.EncodeToString(psshBox(playReadySystem, nil, want)),
+	} {
+		if got := rewrittenIn(t, in, gateway); !strings.Contains(got, ">"+b64+"<") {
+			t.Errorf("got %s\nwant the base64 %s", got, b64)
+		}
+	}
+}
+
+// Another system's pssh, one whose lengths do not add up, and an element of
+// another namespace keep the source's bytes.
+func TestLicenseURLLeavesWhatIsNoPlayReadyPSSH(t *testing.T) {
+	good := psshBox(playReadySystem, nil, proObject(utf16LE(wrmHeader)))
+	changed := func(change func(b []byte) []byte) []byte { return change(bytes.Clone(good)) }
+	for name, in := range map[string][]byte{
+		"a Widevine pssh":        psshBox(widevineSystem, nil, proObject(utf16LE(wrmHeader))),
+		"another box":            changed(func(b []byte) []byte { b[4] = 'x'; return b }),
+		"an unknown version":     changed(func(b []byte) []byte { b[8] = 2; return b }),
+		"a wrong box length":     changed(func(b []byte) []byte { b[3]++; return b }),
+		"a wrong data length":    changed(func(b []byte) []byte { b[31]++; return b }),
+		"more KIDs than bytes":   changed(func(b []byte) []byte { b[8] = 1; return b }),
+		"a box that ends early":  {0, 0, 0, 12, 'p', 's', 's', 'h', 0, 0, 0, 0},
+		"a box without KIDs":     append([]byte{0, 0, 0, 28, 'p', 's', 's', 'h', 1, 0, 0, 0}, playReadySystem...),
+		"a box without its data": append([]byte{0, 0, 0, 28, 'p', 's', 's', 'h', 0, 0, 0, 0}, playReadySystem...),
+		"nothing":                {},
+	} {
+		content := "<cenc:pssh>" + base64.StdEncoding.EncodeToString(in) + "</cenc:pssh>"
+		if got := rewrittenIn(t, content, "https://gw.example.com/l"); got != content {
+			t.Errorf("%s: got %s\nwant %s", name, got, content)
+		}
+	}
+	other := `<pssh xmlns="urn:other">` + base64.StdEncoding.EncodeToString(good) + `</pssh>`
+	if got := rewrittenIn(t, other, "https://gw.example.com/l"); got != other {
+		t.Errorf("a pssh element of another namespace changed: %s", got)
 	}
 }
