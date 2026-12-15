@@ -405,9 +405,10 @@ export function createPlayback({ player, video, source, onEvent,
   }
   // Whether a session that turned VOD stands still. Its playhead is watched
   // rather than the waiting events: at the end of what it has, 'playing' can
-  // come while Shaka still holds the playback rate at 0.
+  // come while Shaka still holds the playback rate at 0. A seek counts as
+  // standing still too: one to where there is nothing never ends.
   function stoodStill() {
-    if (video.paused || video.seeking || context.dragging()) { stillAt = null; return false; }
+    if (video.paused || context.dragging()) { stillAt = null; return false; }
     if (stillAt !== video.currentTime) {
       stillAt = video.currentTime;
       stillSince = clock.now();

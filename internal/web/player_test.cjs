@@ -441,7 +441,9 @@ const LIVE_ENDED = { liveEnded: true, paused: true, busy: false, unloads: 0 };
 
 test('a session stuck when its channel turned VOD ends instead of reloading, whatever the video reported', async t => {
   const told = { waiting: h => h.video.emit('waiting'), nothing: () => {},
-    'playing while the rate is 0': h => { h.video.emit('waiting'); h.video.emit('playing'); } };
+    'playing while the rate is 0': h => { h.video.emit('waiting'); h.video.emit('playing'); },
+    // A seek to where the source never got, which nothing will complete.
+    'a seek that never ends': h => { h.video.seeking = true; h.video.emit('seeking'); h.video.emit('waiting'); } };
   for (const [name, report] of Object.entries(told)) {
     const h = await turnedSession(t);
     assert.deepEqual([h.state().live, h.state().liveEnded], [false, false], `${name}: turning alone ends nothing`);
@@ -506,8 +508,9 @@ test('a paused, seeking or dragged session that turned VOD is not stuck', async 
   const h = await turnedSession(t);
   h.video.pause(); await h.clock.advance(20000);
   assert.equal(h.state().liveEnded, false, 'paused');
-  h.video.paused = false; h.video.seeking = true; await h.clock.advance(20000);
-  assert.equal(h.state().liveEnded, false, 'seeking');
+  h.video.paused = false; h.video.seeking = true;
+  for (let at = 60; at < 80; at++) { h.video.currentTime = at; await h.clock.advance(1000); }
+  assert.equal(h.state().liveEnded, false, 'seeking on');
   h.video.seeking = false; h.context.isDragging = true; await h.clock.advance(20000);
   assert.equal(h.state().liveEnded, false, 'dragged');
   h.context.isDragging = false; await h.clock.advance(12000);
