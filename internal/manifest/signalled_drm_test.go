@@ -108,7 +108,7 @@ func TestSignalledDRMIsWhatTheManifestSignals(t *testing.T) {
 		// A Representation the manifest leaves out signals nothing, though a
 		// clear sibling in its AdaptationSet is listed.
 		{"protected unpublished v1 in a cut period", onV1(cpWidevine), tracks(holed, nil), &drmPair{}, &drmPair{}},
-		{"protected unpublished v1 in an uncut period", onV1(cpWidevine), tracks(whole, nil), &drmPair{false, true}, &drmPair{}},
+		{"protected unpublished v1 in an uncut period", onV1(cpWidevine), tracks(whole, nil), &drmPair{}, &drmPair{}},
 	}
 	for _, c := range cases {
 		p, err := imdp.Parse([]byte(c.origin))

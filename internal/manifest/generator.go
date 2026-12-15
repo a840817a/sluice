@@ -292,7 +292,9 @@ type outlineSet struct {
 }
 
 // servedOutline is what of orig a manifest over run lists: every
-// Representation repServed keeps, every AdaptationSet left with one, and
+// Representation repServed keeps, but not one with nothing listed beside
+// another of its AdaptationSet that lists a segment (setLists), every
+// AdaptationSet left with one, and
 // every period run does not drop that is left with one. Generate writes
 // exactly this, and SignalledDRM reads its ContentProtection from it.
 func servedOutline(orig *imdp.ParsedMPD, run servedRun) []outlinePeriod {
@@ -304,7 +306,11 @@ func servedOutline(orig *imdp.ParsedMPD, run servedRun) []outlinePeriod {
 		sp := outlinePeriod{period: period}
 		for _, as := range period.AdaptationSets {
 			set := outlineSet{as: as}
+			lists := setLists(as, period, run)
 			for _, rep := range as.Representations {
+				if lists && len(run.lists[repKey{period.ID, as.ID, rep.ID}].segs) == 0 {
+					continue
+				}
 				if repServed(orig, rep, as, period, run) {
 					set.reps = append(set.reps, rep)
 				}
@@ -319,6 +325,21 @@ func servedOutline(orig *imdp.ParsedMPD, run servedRun) []outlinePeriod {
 		}
 	}
 	return out
+}
+
+// setLists reports whether run lists a segment of any Representation of as.
+// Such an AdaptationSet names only the Representations it lists something
+// of: one with nothing stored, named beside them with nothing listed, is a
+// variant a player can pick and then has nothing to play. A player keeps the
+// set without it, and a Representation stored later is listed from then on.
+// While the set lists nothing, repServed decides for each Representation.
+func setLists(as *imdp.ParsedAdaptationSet, period *imdp.ParsedPeriod, run servedRun) bool {
+	for _, rep := range as.Representations {
+		if len(run.lists[repKey{period.ID, as.ID, rep.ID}].segs) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // servesChannelConfigurations decides whether a period's

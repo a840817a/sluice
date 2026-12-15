@@ -461,15 +461,13 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 		serve(t, origin, snap, holeConfig(ModeVOD)).lists(t, "p0/v1", 1, 2)
 		serve(t, origin, snap, holeConfig(ModeLive)).lists(t, "p0/v1")
 	})
-	t.Run("without a hole a VOD leaves out what was never published too", func(t *testing.T) {
+	t.Run("without a hole what was never published is left out too, beside a listed sibling", func(t *testing.T) {
 		snap := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 9))...)...)
-		got := serve(t, origin, snap, holeConfig(ModeVOD))
-		if rep, ok := got.reps["p0/v1"]; ok || strings.Contains(got.raw, `id="v1"`) {
-			t.Errorf("v1 = %+v, want it left out:\n%s", rep, got.raw)
-		}
-		live := serve(t, origin, snap, holeConfig(ModeLive))
-		if rep, ok := live.reps["p0/v1"]; !ok || !rep.empty {
-			t.Errorf("live v1 = %+v, listed %v; want it named with an empty SegmentTimeline:\n%s", rep, ok, live.raw)
+		for _, mode := range []Mode{ModeVOD, ModeLive} {
+			got := serve(t, origin, snap, holeConfig(mode))
+			if rep, ok := got.reps["p0/v1"]; ok || strings.Contains(got.raw, `id="v1"`) {
+				t.Errorf("mode %d: v1 = %+v, want it left out:\n%s", mode, rep, got.raw)
+			}
 		}
 	})
 }
@@ -529,29 +527,32 @@ func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
 		name         string
 		stored       []indextest.Seg // in the order ingest commits them
 		video, audio listing
-		video1       listing // v1, the second Representation of the video AdaptationSet
+		// v1, the second Representation of the video AdaptationSet, of which
+		// nothing is stored unless a case says so: named with nothing
+		// listed while v0 lists nothing either, left out beside a listed v0.
+		video1 listing
 	}{
 		{"start: audio 1 and 3 before any video",
 			[]indextest.Seg{a(1), a(3)}, announced, lists(1), announced},
 		{"start: the hole fills",
 			[]indextest.Seg{a(1), a(3), a(2)}, announced, lists(1, 2, 3), announced},
 		{"start: video short of the cut",
-			[]indextest.Seg{a(1), a(3), v(1), v(2)}, lists(1, 2), lists(1), announced},
+			[]indextest.Seg{a(1), a(3), v(1), v(2)}, lists(1, 2), lists(1), leftOut},
 		{"start: video at the cut",
 			[]indextest.Seg{a(1), a(3), v(1), v(2), v(3)}, lists(3), lists(3), leftOut},
 		{"start: video 1 and 3 before any audio",
-			[]indextest.Seg{v(1), v(3)}, lists(1), announced, announced},
+			[]indextest.Seg{v(1), v(3)}, lists(1), announced, leftOut},
 		{"start: one Representation short of the cut is not waited for",
 			[]indextest.Seg{v(1), a(1), v1(1), v(3), a(3)}, lists(3), lists(3), leftOut},
 		{"running: a hole at the live edge is behind the safe edge",
-			inStep(98, a(100)), lists(nums(36, 95)...), lists(nums(38, 97)...), announced},
+			inStep(98, a(100)), lists(nums(36, 95)...), lists(nums(38, 97)...), leftOut},
 		{"running: a lost segment leaves the safe edge with video one segment behind",
 			inStep(98, a(100), v(99), v(100), a(101), v(101), a(102), v(102), a(103)),
-			lists(nums(40, 99)...), lists(nums(41, 98)...), announced},
+			lists(nums(40, 99)...), lists(nums(41, 98)...), leftOut},
 		{"running: video catches up",
 			inStep(98, a(100), v(99), v(100), a(101), v(101), a(102), v(102), a(103), v(103)), lists(100), lists(100), leftOut},
 		{"running: video stays behind, 8 s listed after the hole",
-			inStep(98, audioFrom(100, 106)...), lists(nums(36, 95)...), lists(nums(44, 98)...), announced},
+			inStep(98, audioFrom(100, 106)...), lists(nums(36, 95)...), lists(nums(44, 98)...), leftOut},
 		{"running: video stays behind, 14 s listed after the hole",
 			inStep(98, audioFrom(100, 109)...), leftOut, lists(nums(100, 106)...), leftOut},
 	} {
