@@ -147,3 +147,24 @@ func TestVODLengthWithTextTheOriginNoLongerNames(t *testing.T) {
 		t.Errorf("mediaPresentationDuration = %q, want PT14S:\n%s", got.duration, got.raw)
 	}
 }
+
+// A manifest a hole cuts short counts its length from the anchor as well, and
+// so does the end the VOD's warning names (ServedVODCut).
+func TestCutLengthCountsFromThePeriodAnchor(t *testing.T) {
+	// v1's offset of 0.1 s would put the anchor before v0's media time 0.
+	origin := goldenOrigin("static", goldenPeriod("p0", ` start="PT0S" duration="PT40S"`))
+	snap := publish(t, index.PublishImmediately,
+		video("p0", "v0", nos(1, 3, 7, 9)), video("p0", "v1", nos(1, 3, 7, 9)))
+	for _, mode := range []Mode{ModeStatic, ModeVOD} {
+		if got := serve(t, origin, snap, holeConfig(mode)); got.duration != "PT6S" {
+			t.Errorf("mode %v: mediaPresentationDuration = %q, want PT6S:\n%s", mode, got.duration, got.raw)
+		}
+	}
+	p, err := imdp.Parse([]byte(origin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut, ok := ServedVODCut(p, snap, holeConfig(ModeVOD)); !ok || cut.End.Seconds() != 6 {
+		t.Errorf("ServedVODCut = %+v, %v, want an end at 6 s", cut, ok)
+	}
+}
