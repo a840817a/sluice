@@ -123,8 +123,10 @@ export function createPlayback({ player, video, source, onEvent,
   // ranOut: where the playhead stood when the live stream listed nothing
   // more, and where that list ended.
   let ranOut = null;
-  // loaded is false from the start of an unload to the end of the next load:
-  // Shaka answers isLive() with false then, which says nothing of the channel.
+  // loaded is false from the start of an unload to the end of the next load
+  // (unloading, loadEnded): Shaka answers isLive() with false then, which says
+  // nothing of the channel, and every load starts the tracks over, so no
+  // track choice is applied or made in between.
   let loaded = false;
   // turnedVOD: the channel became a VOD under a session loaded while it was
   // live. The VOD may start at another time than the live stream did, so no
@@ -147,21 +149,19 @@ export function createPlayback({ player, video, source, onEvent,
   const listeners = new Set();
   const quality = createQuality({ player, ...qualityOptions });
   // The viewer's subtitle choice. It is kept here as well as in storage, so a
-  // storage that fails still lets it live through a recovery. textReady is
-  // true from the end of a load to the start of the next unload: Shaka starts
-  // every load with the text off, so the choice is applied once, after it.
+  // storage that fails still lets it live through a recovery. Shaka starts
+  // every load with the text off, so the choice is applied once the load has
+  // ended (loadEnded).
   let textPref = readStoredPreference();
-  let textReady = false;
   let priming = false;
   // A track the C key turned on because the remembered language is not on this
   // channel: it plays for this visit only and is never written to storage.
   let borrowedText = null;
-  // The viewer's audio choice, kept here for the same reason. audioReady is
-  // the same window as textReady: Shaka starts every load on the stream's own
-  // audio unless told a language, so it is told before the load (preferAudio)
-  // and corrected, by role, after it. Nothing is told when nothing is chosen.
+  // The viewer's audio choice, kept here for the same reason. Shaka starts
+  // every load on the stream's own audio unless told a language, so it is
+  // told before the load (preferAudio) and corrected, by role, once the load
+  // has ended. Nothing is told when nothing is chosen.
   let audioPref = readStoredPreference().audio || null;
-  let audioReady = false;
   let selectingAudio = false;
   // Shaka 5.3.7 gives an HLS VOD the length of the shorter of the video and the
   // audio it loads first, for as long as it is loaded. ownAudioFirst: the
@@ -266,15 +266,11 @@ export function createPlayback({ player, video, source, onEvent,
   // means on these tracks. A channel without it keeps Shaka's own pick, and
   // so does one that already plays a track the choice means equally.
   function applyAudio() {
-    if (!audioReady || disposed || selectingAudio || !audioPref) return;
+    if (!loaded || disposed || selectingAudio || !audioPref) return;
     const audio = readAudioTracks();
     if (!audio || audio.length < 2) return;
     const tier = matchTier(audio, audioPref);
     if (tier.length && !tier.some(t => t.active)) selectAudio(tier[0]);
-  }
-  function audioLoaded() {
-    audioReady = true;
-    applyAudio();
   }
   function readTextTracks() {
     try {
@@ -297,7 +293,7 @@ export function createPlayback({ player, video, source, onEvent,
     return remembered || (borrowedText ? matchText(text, borrowedText) : null);
   }
   function applyText() {
-    if (!textReady || disposed || priming) return;
+    if (!loaded || disposed || priming) return;
     const text = readTextTracks();
     if (!text) return;
     const wanted = wantedText(text);
@@ -324,16 +320,30 @@ export function createPlayback({ player, video, source, onEvent,
       priming = false;
     }
   }
-  function textLoaded() {
-    textReady = true;
+  function publishQuality() {
+    const view = quality.view();
+    if (view) emit('quality', { view });
+  }
+  // The two ends of the load window (see loaded). A reload opens it; the first
+  // load and every reload close it the same way.
+  function unloading() {
+    loaded = false;
+    quality.unloaded();
+  }
+  // The audio is corrected before quality applies a pinned height, which an
+  // audio switch can move, and the text comes last, primed when it ends off.
+  function loadEnded(initial) {
+    loaded = true;
+    live = playerIsLive();
+    applyMode();
+    applyAudio();
+    quality.loaded(initial);
+    publishQuality();
     const text = readTextTracks();
     if (text && text.length && !wantedText(text) && !text.some(t => t.active)) primeText(text);
     applyText();
     publishTracks();
-  }
-  function publishQuality() {
-    const view = quality.view();
-    if (view) emit('quality', { view });
+    emit('loaded', { initial });
   }
   function checkAlive() { if (disposed) throw disposedError; }
   function after(fn, delay) {
@@ -659,10 +669,7 @@ export function createPlayback({ player, video, source, onEvent,
     const wasLive = live;
     reconnecting = true;
     const mine = ++reloads;
-    loaded = false;
-    textReady = false;
-    audioReady = false;
-    quality.unloaded();
+    unloading();
     failed = false;
     publishState();
     emit('recovering');
@@ -676,14 +683,7 @@ export function createPlayback({ player, video, source, onEvent,
       player.configure({ drm: { servers: sourceInfo.drmServers } });
       await loadSource(preserveTime);
       checkAlive();
-      loaded = true;
-      live = playerIsLive();
-      applyMode();
-      audioLoaded();
-      quality.loaded(false);
-      publishQuality();
-      textLoaded();
-      emit('loaded', { initial: false });
+      loadEnded(false);
       standstill.restart();
       if (wasLive && !live) {
         // What is loaded is the VOD: if the viewer plays it, it is one like
@@ -850,14 +850,7 @@ export function createPlayback({ player, video, source, onEvent,
       await loadSource();
       checkAlive();
       ready = true;
-      loaded = true;
-      live = playerIsLive();
-      applyMode();
-      audioLoaded();
-      quality.loaded(true);
-      publishQuality();
-      textLoaded();
-      emit('loaded', { initial: true });
+      loadEnded(true);
       if (live) scheduleInitialResync();
       every(syncMode, 5000);
       every(() => {
@@ -930,7 +923,7 @@ export function createPlayback({ player, video, source, onEvent,
   // key is an audio track's row key (see audioKeys). The choice is remembered,
   // then selected; a pinned height is put back in case Shaka moved it.
   function chooseAudio(key) {
-    if (disposed || !audioReady) return;
+    if (disposed || !loaded) return;
     const audio = readAudioTracks();
     const track = audio && audio[audioKeys(audio).indexOf(key)];
     if (!track) return;
@@ -945,7 +938,7 @@ export function createPlayback({ player, video, source, onEvent,
   }
   // id is a text track's id, or null for off.
   function chooseText(id) {
-    if (disposed || !textReady) return;
+    if (disposed || !loaded) return;
     const text = readTextTracks();
     const track = id === null || !text ? null : text.find(t => t.id === id);
     if (id !== null && !track) return;
@@ -958,7 +951,7 @@ export function createPlayback({ player, video, source, onEvent,
   // The C key: off when a track is on; else the remembered language when the
   // channel has it, else the first track.
   function toggleText() {
-    if (disposed || !textReady) return;
+    if (disposed || !loaded) return;
     const text = readTextTracks();
     if (!text) return;
     if (!text.length) {
