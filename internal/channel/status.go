@@ -72,9 +72,9 @@ func (m *Manager) Channels() map[string]ChannelInfo {
 }
 
 // snapshot is the stored configurations and the runtimes as they are at one
-// moment. Both are read under the read lock, which StopChannel holds while it
-// writes Enabled and removes the runtime, so a reader never sees a stop half
-// done: not running, and not stopped either. The lock order is the manager's,
+// moment. Both are read under one read lock, and StopChannel writes Enabled
+// and removes the runtime under one write lock, so a reader never sees a stop
+// half done: not running, and not stopped either. The lock order is the manager's,
 // then the store's, as StopChannel takes them. A runtime always has a stored
 // configuration (Create stores before it starts, Delete stops before it
 // deletes), so a channel being started or deleted is seen in one state or the
