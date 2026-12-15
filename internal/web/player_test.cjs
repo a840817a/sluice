@@ -604,6 +604,12 @@ test('a VOD that stands at its very end is left there', async t => {
   assert.deepEqual(await reloadsWithin(h, 120), []);
   h.video.currentTime = 98; // and before it, it is recovered
   assert.equal((await reloadsWithin(h, 12)).length, 1);
+  for (const duration of [NaN, Infinity]) { // where the end is is not known
+    const unknown = await harness(t);
+    unknown.video.duration = duration;
+    await unknown.playback.start(); unknown.video.currentTime = 35;
+    assert.equal((await reloadsWithin(unknown, 12)).length, 1, `${duration}`);
+  }
 });
 
 test('a live stream with listed segments still to fetch is recovered, however near their end', async t => {
