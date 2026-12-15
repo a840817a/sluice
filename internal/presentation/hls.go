@@ -10,9 +10,10 @@ import (
 )
 
 // Master renders ch's HLS multivariant playlist. A live channel's lists every
-// track, because one with nothing stored yet may be stored later. A VOD
-// stores nothing more, so its master lists only the tracks with a stored
-// segment (storedTracks): the media playlist of another is empty for good.
+// audio and subtitle track, because one with nothing stored yet may be
+// stored later, and of its variants those liveVariants keeps. A VOD stores
+// nothing more, so its master lists only the tracks with a stored segment
+// (storedTracks): the media playlist of another is empty for good.
 func (g *Generator) Master(ch Channel) ([]byte, error) {
 	if err := servesMaster(ch); err != nil {
 		return nil, err
@@ -23,6 +24,8 @@ func (g *Generator) Master(ch Channel) ([]byte, error) {
 		if len(variants) == 0 {
 			return nil, notServed("channel has no stored video to serve as HLS")
 		}
+	} else {
+		variants = liveVariants(variants, ch.Index.Snapshot())
 	}
 	return hlsout.Master(variants, hlsout.MasterOptions{
 		GatewayBaseURL:      g.baseURL,
@@ -31,6 +34,26 @@ func (g *Generator) Master(ch Channel) ([]byte, error) {
 		Renditions:          renditions,
 		Subtitles:           subtitles,
 	}), nil
+}
+
+// liveVariants is the variants a live master lists: those with a published
+// segment in snap, and all of them while none has one. Variants are
+// alternatives of one another, and a player does not read the master again:
+// one that picks a variant with an empty media playlist has nothing to play
+// (Shaka 5.3.7 fails on the master), while the others play. A variant
+// stored later is listed for the players that load from then on.
+func liveVariants(variants []hlsdesc.Variant, snap index.Snapshot) []hlsdesc.Variant {
+	published := storedRepIDs(snap)
+	var stored []hlsdesc.Variant
+	for _, v := range variants {
+		if published[v.RepID] {
+			stored = append(stored, v)
+		}
+	}
+	if len(stored) == 0 {
+		return variants
+	}
+	return stored
 }
 
 // storedTracks is the tracks of tr that have a published segment in snap,
