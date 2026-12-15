@@ -56,6 +56,7 @@ const icoPipExit  = document.getElementById('ico-pip-exit');
 const btnPipReturn = document.getElementById('btn-pip-return');
 const icoExpand  = document.getElementById('ico-expand');
 const icoShrink  = document.getElementById('ico-shrink');
+const liveEndedMsg = document.getElementById('live-ended-msg');
 const center     = document.getElementById('center');
 
 let player         = null;
@@ -180,7 +181,8 @@ function renderPlaybackEvent(event) {
         btnLive.style.display = isLive ? '' : 'none';
         refreshMediaSessionActions();
       }
-      if (previous.live !== isLive) refreshPlayIcon();
+      if (previous.live !== isLive || !!previous.liveEnded !== !!playbackState.liveEnded) refreshPlayIcon();
+      if (!!previous.liveEnded !== !!playbackState.liveEnded) renderLiveEnded();
       if (previous.ready !== playbackState.ready) refreshAvailability();
       spinner.classList.toggle('show', playbackState.busy || playbackState.loading);
       // Written only when it changes: the line is a live region, and writing
@@ -239,6 +241,18 @@ function renderPlaybackEvent(event) {
       showError(event.message, { retry: event.retry, detail: event.detail });
       break;
   }
+}
+
+// The live stream ended and the channel is a VOD now: the viewer chooses when
+// to load it. The sentence is written as the box opens, so that it is read out.
+function renderLiveEnded() {
+  const ended = !!playbackState.liveEnded;
+  wrap.classList.toggle('live-ended', ended);
+  liveEndedMsg.textContent = ended ? '直播已結束' : '';
+  if (!ended) return;
+  setStartOverlayVisible(false);
+  closeAllMenus();
+  showControls(true);
 }
 
 function hideError() {
@@ -360,6 +374,7 @@ async function togglePlay() {
   if (!acting) return;
   if (video.paused || replayShown) {
     if (!playback) return;
+    if (playbackState.liveEnded) { playback.watchFromStart(); return; }
     if (replayShown) rewind();
     const result = await playback.play(true);
     if (result.ok) showCenterIcon('play');
@@ -387,7 +402,7 @@ function rewind() {
 }
 
 function currentPlayState() {
-  return { paused: video.paused, ended: video.ended, live: isLive };
+  return { paused: video.paused, ended: video.ended || !!playbackState.liveEnded, live: isLive };
 }
 
 let replayShown = false;
@@ -402,6 +417,7 @@ function refreshPlayIcon() {
 }
 
 btnPlay.addEventListener('click', togglePlay);
+document.getElementById('btn-watch-start').addEventListener('click', () => playback.watchFromStart());
 
 function isInteractiveTarget(target) {
   return !!(target && target.closest('#top-bar, #bottom-bar, #error-box, button, input, select, textarea, a'));
@@ -1022,7 +1038,7 @@ let lastPausedAt = -Infinity;  // forgotten on entering the system player
 let undoPausesUntil = 0;       // a pause before this time belongs to the exit
 
 function resumeAfterNativeExit() {
-  if (!playback || video.ended) return;
+  if (!playback || video.ended || playbackState.liveEnded) return;
   // No muted fallback: if the browser refuses, the video stays paused as before.
   playback.play(false).then(result => { if (result.ok) showControls(false); });
 }

@@ -427,6 +427,151 @@ test('Live becoming VOD changes streaming config and stops Live timers', async t
   assert.equal(h.events.filter(e => e.type === 'progress').length, progressCount);
 });
 
+// A live session at 95 of 100 whose channel has just turned VOD.
+async function turnedSession(t, { poll = true } = {}) {
+  const h = await harness(t, { live: true });
+  await h.playback.start();
+  h.video.currentTime = 95;
+  h.player.live = false;
+  if (poll) await h.clock.advance(5000);
+  h.ended = () => ({ liveEnded: h.state().liveEnded, paused: h.video.paused, busy: h.state().busy, unloads: h.player.unloads });
+  return h;
+}
+const LIVE_ENDED = { liveEnded: true, paused: true, busy: false, unloads: 0 };
+
+test('a session stuck when its channel turned VOD ends instead of reloading, whatever the video reported', async t => {
+  const told = { waiting: h => h.video.emit('waiting'), nothing: () => {},
+    'playing while the rate is 0': h => { h.video.emit('waiting'); h.video.emit('playing'); } };
+  for (const [name, report] of Object.entries(told)) {
+    const h = await turnedSession(t);
+    assert.deepEqual([h.state().live, h.state().liveEnded], [false, false], `${name}: turning alone ends nothing`);
+    report(h);
+    await h.clock.advance(6000);
+    assert.equal(h.state().liveEnded, false, `${name}: not before eight seconds`);
+    await h.clock.advance(6000);
+    assert.deepEqual(h.ended(), LIVE_ENDED, name);
+    await h.clock.advance(120000);
+    assert.deepEqual(h.ended(), LIVE_ENDED, `${name}: nothing more is tried`);
+  }
+});
+
+test('a session that still plays when its channel turned VOD goes on to its end, and the end says the live stream is over', async t => {
+  const h = await turnedSession(t);
+  for (let at = 96; at < 126; at++) { h.video.currentTime = at; await h.clock.advance(1000); }
+  assert.deepEqual([h.state().liveEnded, h.video.paused, h.player.unloads], [false, false, 0]);
+  h.video.paused = true; h.video.emit('ended');
+  assert.deepEqual(h.ended(), LIVE_ENDED);
+  // The end can come before the next look at the mode.
+  const early = await turnedSession(t, { poll: false });
+  early.video.paused = true; early.video.emit('ended');
+  assert.deepEqual(early.ended(), LIVE_ENDED);
+  // A stream that was a VOD from the start just ends.
+  const vod = await harness(t);
+  await vod.playback.start(); vod.video.paused = true; vod.video.emit('ended');
+  assert.equal(vod.state().liveEnded, false);
+});
+
+test('a critical error or a stall noticed before the mode ends the session too, without a reload', async t => {
+  const failed = await turnedSession(t, { poll: false });
+  failed.player.emit('error', { severity: 2 });
+  await failed.clock.advance(1000);
+  assert.deepEqual(failed.ended(), LIVE_ENDED);
+  const stalled = await harness(t, { live: true });
+  await stalled.playback.start(); stalled.video.currentTime = 95;
+  await stalled.clock.advance(3000); stalled.video.emit('waiting');
+  // The mode is read every 5 s and the watchdog looks every 2 s: at 12 s the
+  // stall is old enough, and the turn at 11 s has not been noticed yet.
+  await stalled.clock.advance(8000); stalled.player.live = false;
+  await stalled.clock.advance(1000);
+  assert.equal(stalled.player.unloads, 0);
+  assert.equal(stalled.state().liveEnded, true);
+});
+
+test('a channel that turns VOD while a reload is due ends the session instead', async t => {
+  // The reload is due a second after the error; the mode is read every 5 s.
+  for (const [name, errorAt] of [['noticed by the poll', 4200], ['not noticed yet', 1000]]) {
+    const h = await harness(t, { live: true });
+    await h.playback.start(); h.video.currentTime = 95;
+    await h.clock.advance(errorAt);
+    h.player.emit('error', { severity: 2 });
+    await h.clock.advance(300); h.player.live = false;
+    await h.clock.advance(2000);
+    assert.deepEqual([h.state().liveEnded, h.video.paused, h.player.unloads, h.player.loads.length], [true, true, 0, 1], name);
+    await h.clock.advance(60000);
+    assert.deepEqual([h.player.unloads, h.player.loads.length], [0, 1], name);
+  }
+});
+
+test('a paused, seeking or dragged session that turned VOD is not stuck', async t => {
+  const h = await turnedSession(t);
+  h.video.pause(); await h.clock.advance(20000);
+  assert.equal(h.state().liveEnded, false, 'paused');
+  h.video.paused = false; h.video.seeking = true; await h.clock.advance(20000);
+  assert.equal(h.state().liveEnded, false, 'seeking');
+  h.video.seeking = false; h.context.isDragging = true; await h.clock.advance(20000);
+  assert.equal(h.state().liveEnded, false, 'dragged');
+  h.context.isDragging = false; await h.clock.advance(12000);
+  assert.equal(h.state().liveEnded, true);
+});
+
+test('a reload that finds the channel turned VOD shows the end and does not play at the old position', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); h.video.currentTime = 50;
+  h.player.loadHandler = async () => { h.player.live = false; };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.state().liveEnded, h.video.paused, h.player.unloads], [true, true, 1]);
+  assert.deepEqual([h.video.played.length, h.state().live, h.state().loading], [1, false, false]);
+  await h.clock.advance(60000);
+  assert.equal(h.player.unloads, 1);
+});
+
+test('a live session that is unloaded for a reload has not turned VOD', async t => {
+  // Shaka's isLive() is false while nothing is loaded.
+  const h = await harness(t, { live: true });
+  await h.playback.start(); h.video.currentTime = 99.5;
+  const unload = h.player.unload.bind(h.player);
+  h.player.unload = async () => { h.player.live = false; await unload(); };
+  h.player.loadHandler = async attempt => { if (attempt <= 6) throw new Error('offline'); h.player.live = true; };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(18000);
+  assert.deepEqual([h.player.loads.length, h.state().live, h.state().liveEnded, h.video.paused], [7, true, false, false]);
+  await h.clock.advance(5000);
+  assert.equal(h.state().liveEnded, false);
+});
+
+test('watching from the start loads the VOD from its beginning and plays it as any other VOD', async t => {
+  const h = await turnedSession(t);
+  await h.clock.advance(12000);
+  assert.equal(h.state().liveEnded, true);
+  // The first load fails five times: the retry still plays.
+  h.player.loadHandler = async attempt => { if (attempt <= 6) throw new Error('offline'); };
+  h.playback.watchFromStart(); await settle();
+  assert.deepEqual([h.state().liveEnded, h.state().loading], [false, true]);
+  await h.clock.advance(18000);
+  assert.deepEqual(h.player.loads.slice(1).map(l => l.start), Array(6).fill(undefined));
+  assert.deepEqual([h.video.paused, h.video.currentTime, h.state().live, h.state().liveEnded], [false, 0, false, false]);
+  // A stall of the VOD is recovered at its position, as for a VOD opened now.
+  h.video.currentTime = 35; h.video.emit('waiting');
+  await h.clock.advance(10000);
+  assert.deepEqual([h.player.loads.at(-1).start, h.state().liveEnded, h.video.paused], [35, false, false]);
+});
+
+test('going back or playing on takes the end away, a seek forward does not, and a still playhead brings it back', async t => {
+  const h = await turnedSession(t);
+  await h.clock.advance(12000);
+  h.playback.seek(100);
+  assert.equal(h.state().liveEnded, true, 'forward');
+  h.playback.seek(40);
+  assert.deepEqual([h.state().liveEnded, h.video.currentTime, h.video.paused], [false, 40, true], 'back');
+  await h.playback.play();
+  await h.clock.advance(12000);
+  assert.deepEqual(h.ended(), LIVE_ENDED, 'still again');
+  await h.video.play();
+  await h.clock.advance(6000);
+  assert.equal(h.state().liveEnded, false, 'resumed by the system, and given its eight seconds again');
+});
+
 test('AV resync waits for a playback-ready event or a hidden video', async t => {
   const h = await harness(t, { live: true });
   await h.playback.start(); h.video.currentTime = 40;
@@ -655,6 +800,7 @@ async function pageHarness(t, {
         },
         async start() { calls.push(['start']); },
         async play(hint) { calls.push(['play', hint]); if (!refusePlay) video.paused = false; return { ok: !refusePlay }; },
+        async watchFromStart() { calls.push(['watchFromStart']); },
         seek(to) { calls.push(['seek', to]); video.currentTime = to; },
         chooseQuality(height) { calls.push(['chooseQuality', height]); },
         chooseText(id) { calls.push(['chooseText', id]); },
@@ -4144,6 +4290,58 @@ test('the iPhone fullscreen path leaves an ended video ended: no resume, replay 
   assert.match(PLAYER_HTML, /<svg id="ico-replay" viewBox="0 0 24 24" style="display:none">/);
 });
 
+
+// ── A live stream that ended ────────────────────────────────────────────────
+async function liveEndedPage(t) {
+  const pg = await keyboardPage(t, { live: true });
+  const state = liveEnded => ({ type: 'state', state: { ...LOADING, ready: true, liveEnded } });
+  pg.el('overlay').classList.add('hidden');
+  pg.video.paused = true;
+  pg.playback.emit(state(true));
+  pg.playback.calls.length = 0;
+  pg.leave = () => pg.playback.emit(state(false));
+  pg.shown = () => [pg.el('wrap').classList.contains('live-ended'), pg.el('live-ended-msg').textContent];
+  return pg;
+}
+
+test('a live stream that ended says so over the controls, and offers to watch from the start', async t => {
+  const pg = await liveEndedPage(t);
+  assert.deepEqual(pg.shown(), [true, '直播已結束']);
+  assert.equal(pg.el('overlay').classList.contains('hidden'), false);
+  assert.equal(pg.el('btn-play').getAttribute('aria-label'), '重播');
+  assert.equal(pg.el('btn-watch-start').textContent, '從頭觀看');
+  assert.match(PLAYER_HTML, /#wrap\.live-ended #live-ended \{ display: flex; \}/);
+  // In picture-in-picture it takes the place of 「正在以子母畫面播放」, which the
+  // same specificity allows only to the later rule.
+  assert.ok(PLAYER_HTML.indexOf('#wrap.live-ended #pip-placeholder { display: none; }') > PLAYER_HTML.indexOf('#wrap.pip #pip-placeholder { display: flex; }'));
+  const writes = watchWrites(pg.el('live-ended-msg'), 'textContent');
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, liveEnded: true } });
+  assert.deepEqual(writes, [], 'the sentence is not read out twice');
+  pg.leave();
+  assert.deepEqual(pg.shown(), [false, '']);
+  assert.equal(pg.el('btn-play').getAttribute('aria-label'), '播放');
+});
+
+test('the button, the play control, its keys and a tap on the picture all load the VOD from its start', async t => {
+  const ways = {
+    button: pg => pg.fire('btn-watch-start', 'click', { clientX: 500 }), play: pg => pg.fire('btn-play', 'click'),
+    space: pg => pg.press(' '), k: pg => pg.press('k'),
+    tap: pg => { pg.el('wrap').clientWidth = 1000; pg.fire(pg.video, 'click', { clientX: 500 }); },
+  };
+  for (const [name, act] of Object.entries(ways)) {
+    const pg = await liveEndedPage(t);
+    act(pg);
+    await pg.clock.advance(1000);
+    assert.deepEqual(pg.playback.calls, [['watchFromStart']], name);
+  }
+});
+
+test('leaving the iPhone fullscreen player after the live stream ended resumes nothing', async t => {
+  const pg = await liveEndedPage(t);
+  for (const type of ['webkitbeginfullscreen', 'pause', 'webkitendfullscreen', 'pause']) pg.fire(pg.video, type);
+  await pg.clock.advance(2000);
+  assert.deepEqual(pg.playback.calls, []);
+});
 
 // ── Controls that would do nothing are disabled ─────────────────────────────
 test('which controls and keys wait for the player, as pure data', async () => {
