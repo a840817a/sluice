@@ -159,28 +159,20 @@ func publishPolicy(cfg Config) index.PublishPolicy {
 	return index.PublishAVBarrier
 }
 
-// vodPublishPolicy is how the channel's VOD index publishes what is stored.
-// Nothing more will come, so a DASH channel's VOD no longer has a track to
-// wait for: it runs where both the audio and the video play, each as long as
-// its longest track (index.PublishFinished). The barrier in one pass cut the
-// VOD where its shortest audio ended, short of what the live index had
-// published. An HLS channel's VOD publishes everything, as its live index
-// did.
-func vodPublishPolicy(cfg Config) index.PublishPolicy {
-	if cfg.IsHLS() {
-		return index.PublishImmediately
-	}
-	return index.PublishFinished
-}
-
-// rebuildVODIndex rebuilds channel id's VOD index from disk. Its rings are
+// rebuildVODIndex rebuilds channel id's VOD index from disk. Nothing more will
+// come, so no track waits for another, and the VOD runs where both the audio
+// and the video play, each as long as its longest track
+// (index.PublishFinished). The barrier in one pass cut a DASH channel's VOD
+// where its shortest audio ended, short of what the live index had published,
+// and an HLS channel's VOD that published everything stalled a player, or ended
+// early for it, where its shortest track did. Its rings are
 // unbounded, so a VOD covers the whole recorded history rather than just
 // what the live ring still held. fMP4 timing comes from each segment's tfdt
 // box, and MPEG-TS and WebVTT timing from the per-representation sidecar, so
 // every format reconstructs fully. On error the index holds what the rebuild
 // read before it failed.
-func rebuildVODIndex(dataDir, id string, cfg Config) (*index.ChannelIndex, error) {
-	ci := index.NewChannelIndex(vodPublishPolicy(cfg), index.Retention{})
+func rebuildVODIndex(dataDir, id string) (*index.ChannelIndex, error) {
+	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{})
 	return ci, index.RebuildFromDisk(ci, dataDir, id)
 }
 
@@ -192,7 +184,7 @@ func rebuildVODIndex(dataDir, id string, cfg Config) (*index.ChannelIndex, error
 // down until someone intervenes.
 func restoreIndex(chGwCfg gocfg.Config, id string, cfg Config) *index.ChannelIndex {
 	if cfg.IsVOD {
-		ci, err := rebuildVODIndex(chGwCfg.Store.DataDir, id, cfg)
+		ci, err := rebuildVODIndex(chGwCfg.Store.DataDir, id)
 		if err != nil {
 			slog.Warn("VOD disk rebuild failed", "channel", id, "err", err)
 		}

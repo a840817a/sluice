@@ -471,6 +471,9 @@ type RepresentationState struct {
 	// ring does not hold left on purpose; fetching it back would only push
 	// out another.
 	letGo uint64
+	// carriesAudio reports that the segments of this video representation
+	// hold audio too. Only the rebuild of a PublishFinished index sets it.
+	carriesAudio bool
 }
 
 // recordPublished widens the lifetime range to seg and remembers a

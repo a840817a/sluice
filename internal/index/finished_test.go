@@ -1,6 +1,7 @@
 package index
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -27,6 +28,14 @@ func untimed(first, last int) []SegmentState {
 	var segs []SegmentState
 	for n := first; n <= last; n++ {
 		segs = append(segs, SegmentState{SegNo: uint64(n)})
+	}
+	return segs
+}
+
+// stored is segs as the gateway stores a track of that format.
+func stored(ext string, segs []SegmentState) []SegmentState {
+	for i := range segs {
+		segs[i].Path = fmt.Sprintf("/data/%d%s", segs[i].SegNo, ext)
 	}
 	return segs
 }
@@ -183,6 +192,16 @@ func TestFinishedIndexPublishesWhereBothPlay(t *testing.T) {
 			// Audio 7 to 10 carry timestamps that start again from zero.
 			[]storedTrack{video("p0", "0", "v0", timed(4, 10, 0)), audio("p0", "1", "a0", timed(1, 6, 0), timed(7, 10, -12_000))},
 			holds{"p0/0/v0": nos(4, 10), "p0/1/a0": nos(1, 10)}, nil},
+		{"MPEG-TS tracks do not say where they are beside one another: nothing is left out",
+			[]storedTrack{video("p0", "0", "v0", stored(".ts", timed(1, 10, 0))), audio("p0", "1", "a0", stored(".ts", timed(1, 5, 0)))},
+			holds{"p0/0/v0": nos(1, 10), "p0/1/a0": nos(1, 5)}, nil},
+		{"nor does an fMP4 one beside an MPEG-TS one",
+			[]storedTrack{video("p0", "0", "v0", stored(".m4s", timed(1, 10, 0))), audio("p0", "1", "a0", stored(".ts", timed(1, 5, 0)))},
+			holds{"p0/0/v0": nos(1, 10), "p0/1/a0": nos(1, 5)}, nil},
+		{"fMP4 tracks do, and WebVTT text beside them is published whole",
+			[]storedTrack{video("p0", "0", "v0", stored(".m4s", timed(1, 10, 0))), audio("p0", "1", "a0", stored(".m4s", timed(1, 5, 0))), text("p0", "2", "t0", stored(".vtt", timed(1, 10, 0)))},
+			holds{"p0/0/v0": nos(1, 5), "p0/1/a0": nos(1, 5), "p0/2/t0": nos(1, 10)},
+			holds{"p0/0/v0": nos(6, 10)}},
 		{"each period by itself",
 			[]storedTrack{
 				video("p0", "0", "v0", timed(3, 5, 0)), audio("p0", "1", "a0", timed(1, 5, 0)),

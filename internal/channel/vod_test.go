@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/a840817a/sluice/internal/index"
+	"github.com/a840817a/sluice/internal/mp4box"
 	"github.com/a840817a/sluice/internal/store"
 )
 
@@ -54,7 +55,7 @@ func TestVODPathsServeWhatIsOnDisk(t *testing.T) {
 				}
 				whole(dataDir)
 				// Ingest counted what it stored.
-				ingested, err := rebuildVODIndex(dataDir, "ch", rt.Config())
+				ingested, err := rebuildVODIndex(dataDir, "ch")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -224,8 +225,9 @@ func TestRestoredVODReportsPeriodsLeftOut(t *testing.T) {
 // it is rebuilt at a restart, and its VOD index publishes as a finished
 // recording: a second audio that stops after two segments cuts the rebuilt
 // live index there, and the VOD runs on to where the video ends. An HLS
-// channel publishes everything stored in both, the fifth audio segment
-// included, which has no video beside it.
+// channel publishes everything stored while it ingests, the fifth audio
+// segment included, which has no video beside it and which its VOD, of fMP4,
+// leaves out.
 func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
 	gw := configForTest(t)
 	seedClearPeriod(t, gw.Store.DataDir, "ch", "p")
@@ -246,7 +248,7 @@ func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
 		{"DASH, ingesting", Config{}, map[string]int{"v": 2, "a": 2, "b": 2}},
 		{"DASH, VOD", Config{IsVOD: true}, map[string]int{"v": 4, "a": 4, "b": 2}},
 		{"HLS, ingesting", Config{SourceType: SourceHLS}, map[string]int{"v": 4, "a": 5, "b": 2}},
-		{"HLS, VOD", Config{SourceType: SourceHLS, IsVOD: true}, map[string]int{"v": 4, "a": 5, "b": 2}},
+		{"HLS, VOD", Config{SourceType: SourceHLS, IsVOD: true}, map[string]int{"v": 4, "a": 4, "b": 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string]int{}
@@ -256,5 +258,63 @@ func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
 				t.Errorf("the restored index serves %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A variant whose segments carry their own audio plays without the audio
+// stored beside it, so a second language that stops early does not end the
+// VOD for everyone.
+func TestVODRunsOnWhereTheVideoCarriesItsOwnAudio(t *testing.T) {
+	dataDir := configForTest(t).Store.DataDir
+	seedClearPeriod(t, dataDir, "ch", "p")
+	v, a := exportLoc(dataDir, "ch", "p", clearReps[0]), exportLoc(dataDir, "ch", "p", clearReps[1])
+	for n := 3; n <= clearReps[1].segments; n++ {
+		if err := os.Remove(a.SegmentPath(uint64(n), store.ExtFMP4)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := func() map[string]int {
+		t.Helper()
+		ci, err := rebuildVODIndex(dataDir, "ch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]int{}
+		ci.Snapshot().ForEachRep(func(ref index.RepRef, published []index.SegmentState) { got[ref.RepID] = len(published) })
+		return got
+	}
+	if got, want := served(), map[string]int{"v": 2, "a": 2}; !maps.Equal(got, want) {
+		t.Errorf("with the only audio beside it, the VOD serves %v, want %v", got, want)
+	}
+
+	// The video's init gains the audio's track.
+	moov := func(path string) (init, body []byte, trak []byte) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		top, err := mp4box.Parse(data, 0, len(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, _ := mp4box.Child(top, "moov")
+		kids, err := mp4box.Children(data, box, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, ok := mp4box.Child(kids, "trak")
+		if !ok {
+			t.Fatalf("%s has no trak", path)
+		}
+		return data[:box.Start], data[box.Body:box.End], data[tr.Start:tr.End]
+	}
+	before, body, _ := moov(v.InitPath())
+	_, _, sound := moov(a.InitPath())
+	if err := os.WriteFile(v.InitPath(), append(slices.Clone(before), mp4box.Make("moov", body, sound)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := served(), map[string]int{"v": 4, "a": 2}; !maps.Equal(got, want) {
+		t.Errorf("with audio of its own, the VOD serves %v, want %v", got, want)
 	}
 }

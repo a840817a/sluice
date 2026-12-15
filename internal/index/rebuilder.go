@@ -2,8 +2,10 @@ package index
 
 import (
 	"log/slog"
+	"os"
 	"slices"
 
+	"github.com/a840817a/sluice/internal/mp4codec"
 	"github.com/a840817a/sluice/internal/store"
 )
 
@@ -70,6 +72,11 @@ func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string) error {
 				as := ps.AS(ad.ID)
 				as.SetMediaType(ad.MediaType)
 				rep := as.rep(loc.RepID)
+				if ci.policy == PublishFinished && ad.MediaType == MediaVideo {
+					if init, err := os.ReadFile(loc.InitPath()); err == nil {
+						rep.carriesAudio = mp4codec.HasAudio(init)
+					}
+				}
 				var leftGo []string
 				for _, s := range segs {
 					if _, evicted := rep.commit(stateOf(s)); evicted != nil && collect && evicted.Path != "" {
