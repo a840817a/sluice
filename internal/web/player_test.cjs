@@ -74,6 +74,7 @@ class Video extends Events {
   }
   pause() { this.paused = true; this.emit('pause'); }
 }
+const mediaPlaylist = seconds => `#EXTM3U\n#EXT-X-TARGETDURATION:3\n${'#EXTINF:2.0,\ns.m4s\n'.repeat(seconds / 2)}#EXT-X-ENDLIST\n`;
 class Player extends Events {
   loads = [];
   configs = [];
@@ -155,12 +156,26 @@ class Player extends Events {
   manifest = null;
   getBufferedInfo() { return this.buffered; }
   getManifest() { return this.manifest; }
+  // An HLS VOD, by how many seconds its video and each audio's media playlist
+  // lists. Shaka 5.3.7 loads the video and the audio it starts on, and gives the
+  // presentation the shorter one's length; see uneven.
+  playlists = null;
+  responseFilters = [];
+  getNetworkingEngine() { return { registerResponseFilter: filter => this.responseFilters.push(filter) }; }
+  respond(type, text) { for (const filter of this.responseFilters) filter(type, { data: new TextEncoder().encode(text).buffer }); }
+  loadPlaylists() {
+    const ends = [this.playlists.video, this.playlists.audio[this.audioTracks.findIndex(a => a.active)]];
+    this.respond(0, '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n');
+    for (const end of ends) this.respond(0, mediaPlaylist(end));
+    this.range = { start: 0, end: Math.min(...ends) };
+  }
   async load(url, start) {
     this.loads.push({ url, start });
     this.emit('manifestparsed');
     for (const t of this.textTracks) t.active = false;
     await this.loadHandler(this.loads.length);
     if (this.av) this.startVariants();
+    if (this.playlists) this.loadPlaylists();
     this.video.currentTime = start ?? 0;
   }
   async unload() { this.unloads++; this.video.pause(); for (const t of this.textTracks) t.active = false; }
@@ -3575,6 +3590,102 @@ test('with no audio choice stored the stream plays its own audio: nothing is sel
   const one = await audioHarness(t, { audio: [audioTrack('en', { roles: ['main'] })] });
   await one.playback.start();
   assert.deepEqual(trackEvents(one).at(-1).view, { sections: [] });
+});
+
+// An HLS VOD of 80 s whose audios end where audio says: English first, then
+// Japanese, then French.
+async function uneven(t, audio, { want = 'ja', video = 80, flags = {} } = {}) {
+  const h = await audioHarness(t, {
+    stored: want ? JSON.stringify({ audio: { language: want, role: '' } }) : undefined,
+    audio: ['en', 'ja', 'fr'].slice(0, audio.length).map(language => audioTrack(language)), flags });
+  h.player.playlists = { video, audio };
+  return h;
+}
+
+test('a remembered audio that is short does not cut an HLS VOD to its own length', async t => {
+  const h = await uneven(t, [80, 10]);
+  await h.playback.start();
+  assert.deepEqual([h.player.range.end, playing(h), h.player.loads.length], [80, [1, 90], 2]);
+  assert.deepEqual(storedTracks(h.storage), { audio: { language: 'ja', role: '' } }, 'the choice is kept');
+  assert.deepEqual([h.state().ready, h.state().loading, h.video.paused], [true, false, false]);
+  // A reload starts with the stream's own audio at once, where the viewer was.
+  h.video.currentTime = 30;
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.range.end, playing(h), h.player.loads.length, h.player.loads[2].start], [80, [1, 90], 3, 30]);
+});
+
+test('an HLS VOD is loaded once when the remembered audio does not cut it', async t => {
+  const table = [
+    ['it covers the VOD', [80, 80], {}],
+    ['it covers the VOD and the own audio does not', [10, 80], {}],
+    ['it ends ten seconds early', [80, 70], {}],
+    ['nothing is remembered', [10, 80], { want: null }],
+    ['the channel is live', [80, 10], { flags: { live: true } }],
+  ];
+  for (const [name, audio, options] of table) {
+    const h = await uneven(t, audio, options);
+    await h.playback.start();
+    assert.equal(h.player.loads.length, 1, name);
+  }
+  // Other requests and a DASH manifest say nothing of a length.
+  const dash = await audioHarness(t, { stored: JSON.stringify({ audio: JA_AUDIO }) });
+  dash.player.range = { start: 0, end: 10 };
+  dash.player.loadHandler = async () => { dash.player.respond(0, '<MPD type="static"/>'); dash.player.respond(1, mediaPlaylist(80)); };
+  await dash.playback.start();
+  assert.equal(dash.player.loads.length, 1);
+});
+
+test('a VOD whose own audio is shorter still goes back to the remembered one, and is not tried again until another is chosen', async t => {
+  const h = await uneven(t, [10, 40, 20]);
+  await h.playback.start();
+  assert.deepEqual([h.player.range.end, playing(h), h.player.loads.length], [40, [1, 90], 3]);
+  const reload = async () => { h.player.emit('error', { severity: 2 }); await h.clock.advance(1000); };
+  await reload();
+  assert.deepEqual([h.player.range.end, h.player.loads.length], [40, 4]);
+  h.playback.chooseAudio(idOf(h, '法文'));
+  h.video.currentTime = 6;
+  await reload();
+  assert.deepEqual([h.player.range.end, playing(h), h.player.loads.length], [20, [2, 90], 7]);
+  assert.deepEqual(h.player.loads.slice(4).map(l => l.start), [6, 6, 6]);
+});
+
+test('an audio chosen while it plays and then loaded again does not cut the VOD, and one too short in every order is tried once for each choice', async t => {
+  const h = await uneven(t, [80, 10], { want: null });
+  await h.playback.start();
+  h.playback.chooseAudio(idOf(h, '日文'));
+  h.video.currentTime = 5;
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.range.end, playing(h), h.player.loads.map(l => l.start)], [80, [1, 90], [undefined, 5, 5]]);
+  const short = await uneven(t, [20, 20, 20]);
+  await short.playback.start();
+  assert.equal(short.player.loads.length, 2);
+  const again = async () => { short.player.emit('error', { severity: 2 }); await short.clock.advance(1000); };
+  await again();
+  assert.equal(short.player.loads.length, 3);
+  short.playback.chooseAudio(idOf(short, '法文'));
+  await again();
+  assert.deepEqual([short.player.loads.length, playing(short)], [5, [2, 90]]);
+  await again();
+  assert.equal(short.player.loads.length, 6);
+  // The own audio was the better start for the last choice, not for this one.
+  const better = await uneven(t, [40, 10, 80]);
+  await better.playback.start();
+  assert.deepEqual([better.player.range.end, better.player.loads.length], [40, 2]);
+  better.playback.chooseAudio(idOf(better, '法文'));
+  better.player.emit('error', { severity: 2 });
+  await better.clock.advance(1000);
+  assert.deepEqual([better.player.range.end, playing(better), better.player.loads.length], [80, [2, 90], 3]);
+});
+
+test('what live playlists list before a channel turned VOD does not count against the VOD', async t => {
+  const h = await uneven(t, [80, 80]);
+  await h.playback.start();
+  h.player.respond(0, mediaPlaylist(400));
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.equal(h.player.loads.length, 2, 'only the reload');
 });
 
 test('choosing an audio row selects the track and remembers its language and role', async t => {

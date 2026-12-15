@@ -49,6 +49,7 @@ export class SourceUnavailable extends Error {
 }
 
 // Shaka's error categories and codes, as shaka.util.Error carries them.
+const SHAKA_MANIFEST = 0; // the request type of a manifest or a playlist
 const SHAKA_NETWORK = 1;
 const SHAKA_DRM = 6;
 const SHAKA_BAD_HTTP_STATUS = 1001;
@@ -154,6 +155,15 @@ export function createPlayback({ player, video, source, onEvent,
   let audioPref = readStoredPreference().audio || null;
   let audioReady = false;
   let selectingAudio = false;
+  // Shaka 5.3.7 gives an HLS VOD the length of the shorter of the video and the
+  // audio it loads first, for as long as it is loaded. ownAudioFirst: the
+  // remembered audio would cut this one, so a load starts on the stream's own
+  // and the choice follows after it. ownAudioTried says that was tried for this
+  // choice. longestPlaylist is how many seconds the longest media playlist of
+  // the load under way lists.
+  let ownAudioFirst = false;
+  let ownAudioTried = false;
+  let longestPlaylist = 0;
 
   function emit(type, detail = {}) {
     if (!disposed) onEvent({ type, ...detail });
@@ -208,6 +218,30 @@ export function createPlayback({ player, video, source, onEvent,
     } catch (err) {
       console.warn('[audio preference failed]', err);
     }
+  }
+  function readPlaylist(type, response) {
+    if (type !== SHAKA_MANIFEST) return;
+    let seconds = 0;
+    for (const [, length] of new TextDecoder().decode(response.data).matchAll(/^#EXTINF:([\d.]+)/gm)) seconds += Number(length);
+    longestPlaylist = Math.max(longestPlaylist, seconds);
+  }
+  function vodEnd() { return player.seekRange().end; }
+  // Loads the source with the remembered audio. An HLS VOD which that one cuts
+  // short is loaded again with the stream's own audio first, unless that cuts
+  // it shorter still.
+  async function loadSource(startTime) {
+    longestPlaylist = 0;
+    if (ownAudioFirst) player.configure({ preferredAudio: [] });
+    else preferAudio();
+    await loadWithRetry(startTime);
+    if (!audioPref || ownAudioTried || playerIsLive()) return;
+    const end = vodEnd();
+    if (longestPlaylist - end <= AUDIO_OVER_S) return;
+    ownAudioFirst = ownAudioTried = true;
+    await loadSource(startTime);
+    if (vodEnd() >= end) return;
+    ownAudioFirst = false;
+    await loadSource(startTime);
   }
   function selectAudio(track) {
     if (track.active) return;
@@ -637,8 +671,7 @@ export function createPlayback({ player, video, source, onEvent,
       sourceInfo = await source();
       checkAlive();
       player.configure({ drm: { servers: sourceInfo.drmServers } });
-      preferAudio();
-      await loadWithRetry(preserveTime);
+      await loadSource(preserveTime);
       checkAlive();
       loaded = true;
       live = playerIsLive();
@@ -738,6 +771,7 @@ export function createPlayback({ player, video, source, onEvent,
     } finally { stallRecovering = false; }
   }
   function installListeners() {
+    player.getNetworkingEngine().registerResponseFilter(readPlaylist);
     listen(player, 'error', e => handleError(e.detail));
     listen(player, 'manifestparsed', () => player.configure({ streaming: playerIsLive() ? LIVE_STREAMING_CFG : VOD_STREAMING_CFG }));
     listen(player, 'buffering', e => {
@@ -772,8 +806,7 @@ export function createPlayback({ player, video, source, onEvent,
       checkAlive();
       player.configure({ drm: { servers: sourceInfo.drmServers }, streaming: { bufferingGoal: 30, rebufferingGoal: 10 } });
       installListeners();
-      preferAudio();
-      await loadWithRetry();
+      await loadSource();
       checkAlive();
       ready = true;
       loaded = true;
@@ -858,6 +891,7 @@ export function createPlayback({ player, video, source, onEvent,
     const track = audio && audio[audioKeys(audio).indexOf(key)];
     if (!track) return;
     audioPref = wantOf(track);
+    ownAudioFirst = ownAudioTried = false;
     saveAudioPreference();
     preferAudio();
     selectAudio(track);
