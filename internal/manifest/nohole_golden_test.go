@@ -193,10 +193,10 @@ func TestManifestsWithoutAHoleAreUnchanged(t *testing.T) {
 			p := DescribeHLSTracks(hlsVariants, snap, HLSTrackOptions{
 				ASID: "0", MediaType: imdp.MediaVideo, MimeType: "video/mp4",
 				Audio: []hlsdesc.Rendition{{RepID: "a0"}}, AudioASID: "1",
-				AvailabilityStartTime: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 			})
 			cfg := goldenConfig(mode.mode)
 			cfg.Window = index.Window{Depth: 12 * time.Second, SafeEdge: 4 * time.Second}
+			cfg.LiveStarts = map[string]hlsdesc.LiveStart{"0": {At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}
 			out, err := Generate(p, snap, cfg)
 			if err != nil {
 				t.Fatalf("Generate: %v", err)

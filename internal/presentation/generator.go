@@ -3,11 +3,13 @@ package presentation
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/a840817a/sluice/internal/config"
 	"github.com/a840817a/sluice/internal/gwurl"
+	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/hlsingest"
 	"github.com/a840817a/sluice/internal/hlsout"
 	"github.com/a840817a/sluice/internal/index"
@@ -100,8 +102,23 @@ func (g *Generator) dashInput(ch Channel, snap index.Snapshot) (*imdp.ParsedMPD,
 
 	p := ch.ParsedMPD
 	origType := imdp.PresentationDynamic // an HLS source has no origin MPD to ask
+	var liveStarts map[string]hlsdesc.LiveStart
 	if ch.IsHLSSource {
 		p = g.describeHLSTracks(ch, snap)
+		if p != nil && ch.LiveStarts != nil && !ch.VOD {
+			ids := make([]string, 0, len(p.Periods))
+			for _, period := range p.Periods {
+				ids = append(ids, period.ID)
+			}
+			var pending []string
+			liveStarts, pending = ch.LiveStarts(snap, ids)
+			p.Periods = slices.DeleteFunc(p.Periods, func(period *imdp.ParsedPeriod) bool {
+				return slices.Contains(pending, period.ID)
+			})
+			if len(p.Periods) == 0 {
+				p = nil
+			}
+		}
 	} else if p != nil {
 		origType = p.Type
 	}
@@ -118,6 +135,7 @@ func (g *Generator) dashInput(ch Channel, snap index.Snapshot) (*imdp.ParsedMPD,
 		Mode:                        manifest.OutputMode(origType, ch.VOD, ch.StaticIngesting),
 		FinalDuration:               ch.FinalDuration,
 		StaticIngestStart:           ch.StaticIngestStart,
+		LiveStarts:                  liveStarts,
 		EndedLive:                   ch.EndedLive,
 		URLVersion:                  ch.URLVersion,
 	}, nil
@@ -150,14 +168,12 @@ func (g *Generator) DRM(ch Channel) (playReady, widevine bool) {
 // carries audio too (not just the video track).
 func (g *Generator) describeHLSTracks(ch Channel, snap index.Snapshot) *imdp.ParsedMPD {
 	return manifest.DescribeHLSTracks(ch.Tracks.Variants, snap, manifest.HLSTrackOptions{
-		ASID:      hlsingest.VideoASID,
-		MediaType: imdp.MediaVideo,
-		MimeType:  "video/mp4",
-		Audio:     ch.Tracks.Renditions,
-		AudioASID: hlsingest.AudioASID,
-		// A stable anchor for the live edge; unused for VOD.
-		AvailabilityStartTime: ch.StaticIngestStart,
-		InitCodecs:            initCodecs,
+		ASID:       hlsingest.VideoASID,
+		MediaType:  imdp.MediaVideo,
+		MimeType:   "video/mp4",
+		Audio:      ch.Tracks.Renditions,
+		AudioASID:  hlsingest.AudioASID,
+		InitCodecs: initCodecs,
 	})
 }
 

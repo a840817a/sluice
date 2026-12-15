@@ -3,7 +3,6 @@ package manifest
 import (
 	"slices"
 	"strings"
-	"time"
 
 	gompeg "github.com/unki2aut/go-mpd"
 
@@ -25,9 +24,6 @@ type HLSTrackOptions struct {
 	// keyed the audio index.
 	Audio     []hlsdesc.Rendition
 	AudioASID string
-	// AvailabilityStartTime anchors a dynamic presentation. It must be stable
-	// across requests — a value that moves makes the live edge jump.
-	AvailabilityStartTime time.Time
 	// InitCodecs names the codecs of the init segment stored at a path, as a
 	// comma-separated CODECS list, or "" when it cannot. It fills in what the
 	// playlists did not say: a media playlist given without its master
@@ -42,8 +38,8 @@ type HLSTrackOptions struct {
 // An HLS source has no MPD, but what Generate needs of one is either known
 // from the master playlist (representation IDs, bandwidth, codecs, resolution)
 // or already in the segment index (timing). The description carries only the
-// tracks: which output mode the manifest takes, and its update period and
-// window, come from GeneratorConfig, and the timeline from the index.
+// tracks: which output mode the manifest takes, its update period and window,
+// and when a live one began come from GeneratorConfig, and the timeline from the index.
 //
 // Only fMP4 sources should be published this way. MPEG-TS cannot appear in a
 // DASH presentation without remuxing, which this gateway deliberately does not
@@ -56,7 +52,7 @@ func DescribeHLSTracks(variants []hlsdesc.Variant, snap index.Snapshot, o HLSTra
 		return nil
 	}
 
-	p := &imdp.ParsedMPD{AvailabilityStartTime: o.AvailabilityStartTime}
+	p := &imdp.ParsedMPD{}
 
 	// When audio is demuxed, a variant's CODECS lists both the video and audio
 	// codecs; the video AdaptationSet should advertise only the video part, and

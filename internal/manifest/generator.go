@@ -12,6 +12,7 @@ import (
 	xsd "github.com/unki2aut/go-xsd-types"
 
 	"github.com/a840817a/sluice/internal/gwurl"
+	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
@@ -88,6 +89,12 @@ type GeneratorConfig struct {
 	// ModeStaticIngesting uses it as AvailabilityStartTime so clients have a
 	// stable time anchor.
 	StaticIngestStart time.Time
+	// LiveStarts is when each period of a live HLS source began, by period
+	// ID: the availabilityStartTime and the start of each Period come from
+	// it, and the media time each starts at stays put while the window moves
+	// on (anchorPeriod). A DASH source's own MPD says the first two, and it
+	// has none. Used when the manifest lists as live (listsAsLive).
+	LiveStarts map[string]hlsdesc.LiveStart
 	// EndedLive says, of ModeStaticIngesting, that the source was a live
 	// stream that has ended and not an asset finished from its first read.
 	// The manifest then lists as the live one did, from the newest run, so
@@ -110,6 +117,29 @@ type GeneratorConfig struct {
 // the segments before a hole when the source ends.
 func (cfg GeneratorConfig) listsAsLive() bool {
 	return cfg.Mode == ModeLive || cfg.Mode == ModeStaticIngesting && cfg.EndedLive
+}
+
+// liveStart is when periodID began, when the manifest goes by it.
+func (cfg GeneratorConfig) liveStart(periodID string) (hlsdesc.LiveStart, bool) {
+	if !cfg.listsAsLive() {
+		return hlsdesc.LiveStart{}, false
+	}
+	start, ok := cfg.LiveStarts[periodID]
+	return start, ok
+}
+
+// liveSince is when the presentation of LiveStarts began, with its first
+// period, whether or not that is still listed; zero without one.
+func (cfg GeneratorConfig) liveSince() time.Time {
+	var since time.Time
+	if cfg.listsAsLive() {
+		for _, start := range cfg.LiveStarts {
+			if since.IsZero() || start.At.Before(since) {
+				since = start.At
+			}
+		}
+	}
+	return since
 }
 
 // Generate builds a gateway MPD from the original parsed MPD and the current
@@ -151,8 +181,12 @@ func Generate(
 		if cfg.Window.Depth > 0 {
 			m.TimeShiftBufferDepth = xsdDurationPtr(cfg.Window.Depth)
 		}
-		if !orig.AvailabilityStartTime.IsZero() {
-			ast := xsd.DateTime(orig.AvailabilityStartTime)
+		since := orig.AvailabilityStartTime
+		if since.IsZero() {
+			since = cfg.liveSince()
+		}
+		if !since.IsZero() {
+			ast := xsd.DateTime(since)
 			m.AvailabilityStartTime = &ast
 		}
 		if orig.Raw != nil && orig.Raw.SuggestedPresentationDelay != nil {
@@ -167,7 +201,12 @@ func Generate(
 		m.MinimumUpdatePeriod = xsdDurationPtr(dynamicMinimumUpdatePeriod(0, cfg.FallbackMinimumUpdatePeriod))
 		// Large shift buffer lets players seek across the full downloaded range.
 		m.TimeShiftBufferDepth = xsdDurationPtr(24 * time.Hour)
-		ast := xsd.DateTime(cfg.StaticIngestStart.UTC())
+		// What was live goes on from when it began, with its period starts.
+		since := cfg.liveSince()
+		if since.IsZero() {
+			since = cfg.StaticIngestStart.UTC()
+		}
+		ast := xsd.DateTime(since)
 		m.AvailabilityStartTime = &ast
 	default:
 		// Static or post-transition VOD: set mediaPresentationDuration.
@@ -219,6 +258,8 @@ func Generate(
 		}
 		if start, ok := layout[origPeriod.ID]; ok {
 			period.Start = xsdDurationPtr(start)
+		} else if start, ok := cfg.liveStart(origPeriod.ID); ok {
+			period.Start = xsdDurationPtr(start.At.Sub(cfg.liveSince()))
 		} else if origPeriod.Start >= 0 {
 			period.Start = xsdDurationPtr(origPeriod.Start)
 		}

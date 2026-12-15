@@ -261,6 +261,36 @@ func TestDASHModeOfAnHLSSourceFollowsTheChannel(t *testing.T) {
 	})
 }
 
+// A period that still waits for its audio or its video is not listed, and
+// with no other there is no manifest yet. A VOD waits for nothing.
+func TestDASHLeavesOutAPendingPeriod(t *testing.T) {
+	ci := hlsIndex(t, "v0", 5)
+	indextest.Publish(t, ci, indextest.Segs(
+		index.RepRef{PeriodID: "1", ASID: hlsingest.VideoASID, RepID: "v0", MediaType: index.MediaVideo},
+		index.SegmentState{SegNo: 0, EndPTS: 4000, Timescale: 1000, Path: "/d/v0.m4s", InitPath: "/d/v0/init.mp4"})...)
+	ch := fmp4HLSChannel(ci)
+	pending := []string{"1"}
+	ch.LiveStarts = func(index.Snapshot, []string) (map[string]hlsdesc.LiveStart, []string) {
+		return map[string]hlsdesc.LiveStart{"0": {At: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)}}, pending
+	}
+	out, err := testGenerator().DASHNow(ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(out), "<Period "); n != 1 || !strings.Contains(string(out), `id="0"`) {
+		t.Errorf("%d periods listed, want period 0 alone:\n%s", n, out)
+	}
+
+	pending = []string{"0", "1"}
+	if _, err := testGenerator().DASHNow(ch); !errors.Is(err, ErrNotReady) {
+		t.Errorf("err = %v with every period pending, want ErrNotReady", err)
+	}
+	ch.VOD = true
+	if _, err := testGenerator().DASHNow(ch); err != nil {
+		t.Errorf("VOD: %v", err)
+	}
+}
+
 // A channel that keeps every segment offers a day of time shift instead of the
 // configured window.
 func TestDASHWindowFollowsKeepAll(t *testing.T) {

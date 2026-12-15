@@ -85,6 +85,7 @@ func (rt *channelRuntime) servingAs(mode ChannelMode, ci *index.ChannelIndex) Se
 			Widevine:          cfg.WidevineEnabled(),
 			FinalDuration:     rt.FinalDuration(),
 			StaticIngestStart: rt.StaticIngestStartTime(),
+			LiveStarts:        rt.liveStarts(),
 			URLVersion:        rt.urlVersion(),
 		},
 	}

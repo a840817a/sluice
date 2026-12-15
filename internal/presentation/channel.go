@@ -5,6 +5,7 @@ package presentation
 import (
 	"time"
 
+	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
@@ -58,6 +59,13 @@ type Channel struct {
 	// StaticIngestStart is when a static origin was first detected, or the
 	// zero time if that has not happened.
 	StaticIngestStart time.Time
+	// LiveStarts returns when each period of a live HLS source began
+	// (hlsingest.Watcher.LiveStarts), periodIDs being the periods about to be
+	// listed from snap, and which of those are pending and not to be listed yet. It is
+	// asked after the index is read, because a start can be told only once
+	// the period's first segments are stored. Nil for a DASH source, whose
+	// MPD says it.
+	LiveStarts func(snap index.Snapshot, periodIDs []string) (starts map[string]hlsdesc.LiveStart, pending []string)
 	// URLVersion is the version (gwurl.Versioned) the segment and init URLs
 	// of a period's representation carry: set for one whose stored files a
 	// DASH decrypt channel rewrote as clear. Nil versions none.
