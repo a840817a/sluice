@@ -48,6 +48,10 @@ _Avoid_: Epoch, discontinuity
 The moment at which a Period starts to be presented, one for all its Representations. Its earliest audio or video sets it; subtitles set it only where the Period has nothing else, and what they say before it is not shown.
 _Avoid_: Timeline, offset, start time
 
+**Coverage**:
+The time of a Period that a Representation holds media for, or all its audio or all its video together: from where the first of it starts to where the last of it ends, whatever is missing between. It is unclear where the media does not itself say where it lies, as in MPEG-TS, or where its time goes back.
+_Avoid_: Extent, span, length
+
 **Representation**:
 One encoded track of a stream at one quality: a DASH Representation, an HLS variant, or an HLS audio or subtitle rendition.
 _Avoid_: Rep (outside code), variant, rendition, track

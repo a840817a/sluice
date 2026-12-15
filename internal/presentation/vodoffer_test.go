@@ -27,6 +27,10 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 	}
 	own := func(tr unevenTrack) unevenTrack { tr.as = "2"; return tr }
 	untimed := func(tr unevenTrack) unevenTrack { tr.untimed = true; return tr }
+	// 1000 s in, and from segment at on 1000 s earlier.
+	in1000 := func(tr unevenTrack) unevenTrack { tr.shiftMs = 1000_000; return tr }
+	back := func(tr unevenTrack, at int) unevenTrack { tr.back = at; return in1000(tr) }
+	ts := func(tr unevenTrack) unevenTrack { tr.ts = true; return tr }
 	for _, tc := range []struct {
 		name     string
 		tracks   []unevenTrack
@@ -52,11 +56,26 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 			[]unevenTrack{q("p0", "v0", 1, 20), q("p0", "v1", 1, 20), a("p0", "a0", 1, 20), a("p0", "a1", 1, 15)}, nil, []string{"v0", "v1"}},
 		{"an audio without timing does not stop a short quality from being left out",
 			[]unevenTrack{q("p0", "v0", 1, 20), q("p0", "v1", 1, 5), untimed(a("p0", "a0", 1, 20))}, []string{"p0/v1"}, []string{"v0"}},
+		// Measured from its first start to its last end, the whole quality was
+		// the one that seemed short, and the VOD offered only the other.
+		{"a whole one whose time goes back is offered, beside one that lacks what follows",
+			[]unevenTrack{back(q("p0", "v0", 1, 20), 11), in1000(q("p0", "v1", 1, 10)), back(a("p0", "a0", 1, 20), 11)}, nil, []string{"v0", "v1"}},
+		{"and beside one that lacks what came before",
+			[]unevenTrack{back(q("p0", "v0", 1, 20), 11), q("p0", "v1", 11, 20), back(a("p0", "a0", 1, 20), 11)}, nil, []string{"v0", "v1"}},
+		{"an audio whose time goes back does not stop a short quality from being left out",
+			[]unevenTrack{in1000(q("p0", "v0", 1, 20)), in1000(q("p0", "v1", 1, 5)), back(a("p0", "a0", 1, 20), 11)}, []string{"p0/v1"}, []string{"v0"}},
+		{"an MPEG-TS one beside it: nothing to judge the other by",
+			[]unevenTrack{q("p0", "v0", 1, 20), ts(q("p0", "v1", 1, 5)), a("p0", "a0", 1, 20)}, nil, []string{"v0", "v1"}},
 		{"short in one period: left out there, and out of the whole HLS master",
 			[]unevenTrack{
 				q("p0", "v0", 1, 20), q("p0", "v1", 1, 5), a("p0", "a0", 1, 20),
 				q("p1", "v0", 1, 20), q("p1", "v1", 1, 20), a("p1", "a0", 1, 20),
 			}, []string{"p0/v1"}, []string{"v0"}},
+		{"nothing of it served in one period, whole in the next: it stays in the HLS master",
+			[]unevenTrack{
+				q("p0", "v0", 1, 10), q("p0", "v1", 11, 20), a("p0", "a0", 1, 10),
+				q("p1", "v0", 1, 20), q("p1", "v1", 1, 20), a("p1", "a0", 1, 20),
+			}, nil, []string{"v0", "v1"}},
 		{"each short in one period: the HLS master keeps both",
 			[]unevenTrack{
 				q("p0", "v0", 1, 20), q("p0", "v1", 1, 5), a("p0", "a0", 1, 20),
@@ -65,7 +84,7 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ch, snap := unevenVOD(t, tc.tracks...)
-			leftOut := func(ch Channel) []string {
+			leftOut := func(ch Channel, snap index.Snapshot) []string {
 				var got []string
 				served := offered(ch, snap)
 				snap.ForEachRep(func(ref index.RepRef, published []index.SegmentState) {
@@ -83,7 +102,7 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 				sort.Strings(got)
 				return got
 			}
-			if got := leftOut(ch); !reflect.DeepEqual(got, tc.want) {
+			if got := leftOut(ch, snap); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("left out %v, want %v", got, tc.want)
 			}
 
@@ -99,17 +118,22 @@ func TestVODLeavesOutShortVideoQualities(t *testing.T) {
 				t.Errorf("the channel's own variants were changed: %v", variants)
 			}
 
-			live, hls, ts := ch, ch, ch
+			live, hls := ch, ch
 			live.VOD = false
 			hls.IsHLSSource, hls.Tracks.ServesDASH = true, true
-			ts.IsHLSSource = true
-			if got := leftOut(live); got != nil {
+			tracks := slices.Clone(tc.tracks)
+			for i := range tracks {
+				tracks[i].ts = true
+			}
+			tsHLS, tsSnap := unevenVOD(t, tracks...)
+			tsHLS.IsHLSSource = true
+			if got := leftOut(live, snap); got != nil {
 				t.Errorf("a channel that is not VOD leaves out %v", got)
 			}
-			if got := leftOut(hls); !reflect.DeepEqual(got, tc.want) {
+			if got := leftOut(hls, snap); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("an fMP4 HLS source's VOD leaves out %v, want %v", got, tc.want)
 			}
-			if got := leftOut(ts); got != nil {
+			if got := leftOut(tsHLS, tsSnap); got != nil {
 				t.Errorf("an MPEG-TS HLS source's VOD leaves out %v", got)
 			}
 		})

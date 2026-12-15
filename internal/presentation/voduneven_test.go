@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -8,12 +9,15 @@ import (
 )
 
 // unevenTrack is what a VOD stores of one Representation: 2 s segments
-// numbered first to last, segment n starting at 2(n-1) s plus shiftMs.
+// numbered first to last, segment n starting at 2(n-1) s plus shiftMs. From
+// segment back on, if set, they start 1000 s earlier than that, as after an
+// HLS discontinuity. They are fMP4 files, or MPEG-TS ones with ts.
 type unevenTrack struct {
 	period, as, mediaType, rep string
 	first, last                int
 	shiftMs                    int64
-	untimed                    bool
+	untimed, ts                bool
+	back                       int
 }
 
 // unevenVOD is a DASH channel's VOD over an index of a finished recording
@@ -25,7 +29,15 @@ func unevenVOD(t *testing.T, tracks ...unevenTrack) (Channel, index.Snapshot) {
 		ref := index.RepRef{PeriodID: tr.period, ASID: tr.as, RepID: tr.rep, MediaType: tr.mediaType}
 		for n := tr.first; n <= tr.last; n++ {
 			start := int64(n-1)*2000 + tr.shiftMs
-			seg := index.SegmentState{SegNo: uint64(n), StartPTS: start, EndPTS: start + 2000, Timescale: 1000}
+			if tr.back > 0 && n >= tr.back {
+				start -= 1000_000
+			}
+			ext := ".m4s"
+			if tr.ts {
+				ext = ".ts"
+			}
+			seg := index.SegmentState{SegNo: uint64(n), StartPTS: start, EndPTS: start + 2000, Timescale: 1000,
+				Path: fmt.Sprintf("/data/%s/%s/%d%s", tr.period, tr.rep, n, ext)}
 			if tr.untimed {
 				seg.StartPTS, seg.EndPTS, seg.Timescale = 0, 0, 0
 			}
@@ -52,6 +64,8 @@ func TestVODWarningsSayWhereTracksDoNotCoverTheSameTime(t *testing.T) {
 	shifted := func(tr unevenTrack, ms int64) unevenTrack { tr.shiftMs = ms; return tr }
 	in := func(period string, tr unevenTrack) unevenTrack { tr.period = period; return tr }
 	untimed := func(tr unevenTrack) unevenTrack { tr.untimed = true; return tr }
+	ts := func(tr unevenTrack) unevenTrack { tr.ts = true; return tr }
+	back := func(tr unevenTrack, at int) unevenTrack { tr.shiftMs, tr.back = 1000_000, at; return tr }
 
 	for _, tc := range []struct {
 		name   string
@@ -138,6 +152,15 @@ func TestVODWarningsSayWhereTracksDoNotCoverTheSameTime(t *testing.T) {
 
 		{"a Representation without timing is not spoken of, nor measured against",
 			[]unevenTrack{v(1, 20), a(1, 20), untimed(a1(1, 3))}, nil},
+		// The time of an MPEG-TS segment is counted up from its own track's
+		// playlist, so a track that missed segments only seems to end early.
+		{"MPEG-TS tracks are not: their time does not say where they are",
+			[]unevenTrack{ts(v(1, 20)), ts(v1(1, 8)), ts(a(1, 10))}, nil},
+		{"nor is an MPEG-TS track beside fMP4 ones",
+			[]unevenTrack{v(1, 20), a(1, 20), ts(a1(1, 3)), a2(1, 18)},
+			[]string{`audio Representation "a2" ends 4s before period "p0" does: with this track a player can stop there`}},
+		{"nor one whose time goes back, whatever the others lack",
+			[]unevenTrack{back(v(1, 20), 11), shifted(v1(1, 10), 1000_000), back(a(1, 20), 11)}, nil},
 		{"text is not spoken of",
 			[]unevenTrack{v(1, 20), a(1, 20), {period: "p0", as: "4", mediaType: index.MediaText, rep: "t0", first: 1, last: 3}}, nil},
 		{"each period by itself, in the order they play",
