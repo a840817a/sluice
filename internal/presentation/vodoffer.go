@@ -6,6 +6,7 @@ import (
 	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
 	"github.com/a840817a/sluice/internal/manifest"
+	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
 // shortQuality is how many seconds of a period a video Representation may
@@ -21,8 +22,9 @@ const shortQuality = 10.0
 // choose one to meet it: one that ends early stalls the player, and one that
 // starts late makes it skip there. The DASH manifest leaves them out.
 //
-// The alternatives of a video Representation are all the video of its period,
-// those of an audio one the others of its AdaptationSet. For an HLS source
+// The alternatives of a video Representation are all the video of its period
+// that a player plays (one made for fast forward and rewind is an alternative
+// of none), those of an audio one the others of its AdaptationSet. For an HLS source
 // that is the set its DASH manifest lists it in (manifest.HLSAudioSets), the
 // same audio in other qualities: the index keeps all its audio under one ID.
 // The HLS master still offers an audio rendition left out of DASH.
@@ -39,6 +41,7 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 		period, asID string // asID is empty for the video
 		hlsSet       int    // of the sets of an HLS source's audio
 	}
+	trick := trickModeReps(ch.ParsedMPD)
 	hlsSets := make(map[string]int) // by Representation
 	if ch.IsHLSSource {
 		for i, set := range manifest.HLSAudioSets(ch.Tracks.Variants, ch.Tracks.Renditions) {
@@ -53,6 +56,9 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 	}
 	groups := make(map[group][]member)
 	snap.ForEachRep(func(ref index.RepRef, published []index.SegmentState) {
+		if trick[repKey{ref.PeriodID, ref.ASID, ref.RepID}] {
+			return
+		}
 		g := group{period: ref.PeriodID}
 		switch ref.MediaType {
 		case index.MediaVideo:
@@ -86,6 +92,28 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 		}
 		for _, ref := range short {
 			out[ref] = true
+		}
+	}
+	return out
+}
+
+// repKey names one Representation of a DASH source.
+type repKey struct{ periodID, asID, repID string }
+
+// trickModeReps is the Representations of p made for fast forward and rewind
+// only (ParsedAdaptationSet.TrickMode); none for a nil p.
+func trickModeReps(p *imdp.ParsedMPD) map[repKey]bool {
+	out := make(map[repKey]bool)
+	if p == nil {
+		return out
+	}
+	for _, period := range p.Periods {
+		for _, as := range period.AdaptationSets {
+			for _, rep := range as.Representations {
+				if as.TrickMode(rep) {
+					out[repKey{period.ID, as.ID, rep.ID}] = true
+				}
+			}
 		}
 	}
 	return out

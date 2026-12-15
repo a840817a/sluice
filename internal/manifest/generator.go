@@ -245,7 +245,7 @@ func Generate(
 		layout, layoutEnd = vodPeriodLayout(orig, run)
 	}
 
-	slots, err := newPassthrough(cfg)
+	slots, err := newPassthrough()
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +460,6 @@ func buildAdaptationSet(
 	origAS := set.as
 	as := &gompeg.AdaptationSet{
 		MimeType: adaptationSetMimeType(origAS),
-		Role:     origAS.Roles,
 	}
 	if origAS.MediaType != imdp.MediaUnknown && origAS.MediaType != "" {
 		ct := string(origAS.MediaType)
@@ -470,6 +469,7 @@ func buildAdaptationSet(
 		as.Lang = &origAS.Lang
 	}
 
+	rules := descriptorRules{cfg: cfg, channelConfigurations: channelConfigurations}
 	for _, origRep := range set.reps {
 		rep, segTmpl, err := buildRepresentation(orig, origRep, origAS, origPeriod, run, cfg)
 		if err != nil {
@@ -477,21 +477,13 @@ func buildAdaptationSet(
 		}
 		// Attach SegmentTemplate at rep level
 		rep.SegmentTemplate = segTmpl
-		var repConfigurations []imdp.ChannelConfiguration
-		if channelConfigurations {
-			repConfigurations = origRep.ChannelConfigurations
-		}
-		rep.ContentProtections = append(slots.channelConfigurations(repConfigurations),
-			slots.contentProtections(origRep.ParsedContentProtections)...)
+		rep.ContentProtections = slots.slots(rules.ofRep(origRep).InSchemaOrder())
 		as.Representations = append(as.Representations, *rep)
 	}
 
-	as.ContentProtections = slots.contentProtections(origAS.ParsedContentProtections)
-	// go-mpd has no Accessibility, Label or AudioChannelConfiguration
-	// element: their slots sit in the Role list, ahead of the source Roles,
-	// the configurations first, then the Labels, then Accessibility, which is
-	// where the schema puts them.
-	as.Role = append(append(slots.setPreamble(origAS, channelConfigurations), slots.accessibility(origAS.Accessibility)...), as.Role...)
+	descriptors := rules.ofSet(origAS)
+	as.ContentProtections = slots.slots(descriptors.ContentProtections)
+	as.Role = slots.setRoles(descriptors)
 	return as, nil
 }
 

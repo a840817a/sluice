@@ -87,6 +87,11 @@ func TracksFromMPD(p *imdp.ParsedMPD) Tracks {
 				if seen[rep.ID] {
 					continue // representations repeat across periods
 				}
+				if as.TrickMode(rep) {
+					// The master has no word for it, so a player would take it
+					// for a track to play.
+					continue
+				}
 				seen[rep.ID] = true
 
 				switch as.MediaType {
