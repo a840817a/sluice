@@ -67,6 +67,8 @@ While such a source is live, the manifest says when the presentation began (`ava
 
 A DASH source's track made for fast forward and rewind (an `EssentialProperty` of scheme `http://dashif.org/guidelines/trickmode`) is stored like the others. `manifest.mpd` lists it with that property, so that a player does not take it for a quality to play; `master.m3u8`, which has no such mark, leaves it out.
 
+A DASH source's image tracks (an AdaptationSet with `contentType="image"` or an `image/*` MIME type, the thumbnails of a seek bar) are not carried: the gateway fetches none of their tiles, stores none, and no manifest names them. It logs one line at the start of the channel when the source has any.
+
 A channel's `health` endpoint advertises both its primary and, where available, its alternate manifest URL.
 
 Its `drm` field (`playready`, `widevine`) names the DRM systems the channel's served manifests signal right now: a system is `true` when its switch is on and an AdaptationSet or Representation that `manifest.mpd` lists right now carries its ContentProtection or the common `mp4protection` one (a period the manifest leaves out, such as one a hole in the segment numbers cut off, does not count). A clear source, a decrypt-mode channel's decrypted content, an HLS source and a channel that serves nothing yet report neither, whatever the switches say; the switches themselves are `enable_playready` and `enable_widevine` in the channel config. The player page configures a license server only for the systems reported, so a clear live channel plays in a browser without that DRM system, and reads `health` again before each recovery reload, which picks up a live channel that has become protected.
