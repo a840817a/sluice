@@ -104,3 +104,13 @@ func TestLocalMPDCarriesTheServedDescriptors(t *testing.T) {
 		t.Errorf("local.mpd rewrote or lost the PlayReady element:\n%s", local)
 	}
 }
+
+// Nothing licenses through the gateway from a file on disk, so the licence
+// server a PlayReady Object names stays the origin's.
+func TestLocalMPDKeepsTheOriginsLicenceURL(t *testing.T) {
+	pro := proBlob(wrmHeader)
+	_, local := manifestsOf(t, strings.Replace(descriptorsSrcMPD, "PLAYREADY-ORIGIN", pro, 1))
+	if !strings.Contains(local, "<mspr:pro>"+pro+"</mspr:pro>") {
+		t.Errorf("local.mpd does not hold the origin's PlayReady Object:\n%s", local)
+	}
+}

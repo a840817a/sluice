@@ -51,7 +51,7 @@ type localPeriod struct {
 }
 
 // Descriptors is the innerxml of an AdaptationSet or Representation: the
-// source descriptors as raw elements, from descriptorsOf, which the served
+// source descriptors as raw elements, from descriptorRules, which the served
 // manifest uses too. encoding/xml drops namespace-prefixed attributes and
 // children (cenc:default_KID, cenc:pssh, mspr:pro), which is the same reason
 // the served manifest re-injects them, so the parser's preserved source text is
@@ -113,10 +113,10 @@ type localSegURL struct {
 //
 // local.mpd carries the same source descriptors as the served manifest
 // (contentType, Label, Role, Accessibility, AudioChannelConfiguration,
-// ContentProtection), the same ContentProtection choice, made from drm, and
-// the same decision on AudioChannelConfiguration (servesChannelConfigurations),
-// judged over the Representations it lists; the PlayReady LA_URL is left as
-// the origin wrote it.
+// ContentProtection, EssentialProperty), the same ContentProtection choice,
+// made from drm, and the same decision on AudioChannelConfiguration
+// (servesChannelConfigurations), judged over the Representations it lists;
+// the PlayReady LA_URL is left as the origin wrote it.
 func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir string, drm LocalDRM) ([]byte, error) {
 	if orig == nil {
 		return nil, fmt.Errorf("local manifest: no parsed MPD")
@@ -171,18 +171,13 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 		// segments on disk, as a static served manifest does: a dynamic one
 		// also names one that has none yet.
 		listed := publishedOutline(origPeriod, snap)
-		channelConfigurations := servesChannelConfigurations(listed)
+		rules := descriptorRules{cfg: drmCfg, channelConfigurations: servesChannelConfigurations(listed)}
 		for _, set := range listed {
 			origAS := set.as
-			setDescriptors := descriptorsOf(origAS.ParsedContentProtections, origAS.Accessibility, origAS.Roles, drmCfg, false)
-			setDescriptors.Labels = labelElements(origAS.Labels)
-			if channelConfigurations {
-				setDescriptors.ChannelConfigurations = channelConfigurationElements(origAS.ChannelConfigurations)
-			}
 			las := localAS{
 				MimeType:    origAS.MimeType,
 				Lang:        origAS.Lang,
-				Descriptors: joinDescriptors(setDescriptors),
+				Descriptors: joinDescriptors(rules.ofSet(origAS)),
 			}
 			if origAS.MediaType != imdp.MediaUnknown && origAS.MediaType != "" {
 				las.ContentType = string(origAS.MediaType)
@@ -195,10 +190,6 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 				// Never below zero: begin is at or after the floor.
 				offsetTicks := (orig.Addressing("", origPeriod, origAS, origRep).Timing().OffsetSeconds() + begin) * float64(sl.Timescale)
 				sl.PresentationTimeOffset = uint64(math.Max(0, math.Round(offsetTicks)))
-				repDescriptors := descriptorsOf(origRep.ParsedContentProtections, nil, nil, drmCfg, false)
-				if channelConfigurations {
-					repDescriptors.ChannelConfigurations = channelConfigurationElements(origRep.ChannelConfigurations)
-				}
 				las.Reps = append(las.Reps, localRep{
 					ID:          origRep.ID,
 					MimeType:    origRep.MimeType,
@@ -206,7 +197,7 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 					Height:      origRep.Height,
 					Bandwidth:   origRep.Bandwidth,
 					Codecs:      origRep.Codecs,
-					Descriptors: joinDescriptors(repDescriptors),
+					Descriptors: joinDescriptors(rules.ofRep(origRep)),
 					SegmentList: sl,
 				})
 			}
@@ -307,7 +298,7 @@ func relativeToChannel(p, channelDir string) (string, error) {
 	return rel, nil
 }
 
-// joinDescriptors joins d's elements, in schema order, one per line.
+// joinDescriptors joins d's elements, in InSchemaOrder's order, one per line.
 func joinDescriptors(d sourceDescriptors) string {
 	return strings.Join(d.InSchemaOrder(), "\n")
 }

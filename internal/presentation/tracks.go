@@ -87,6 +87,11 @@ func TracksFromMPD(p *imdp.ParsedMPD) Tracks {
 				if seen[rep.ID] {
 					continue // representations repeat across periods
 				}
+				if as.TrickMode(rep) {
+					// HLS has no word for it in the list of variants, where a
+					// player would take it for a quality to play.
+					continue
+				}
 				seen[rep.ID] = true
 
 				switch as.MediaType {

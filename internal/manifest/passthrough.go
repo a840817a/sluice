@@ -19,30 +19,30 @@ const slotScheme = "urn:sluice:slot"
 
 // passthrough carries source elements through go-mpd, which cannot write
 // them: ContentProtection, whose prefixed attributes and children it drops,
-// and Accessibility, Label and AudioChannelConfiguration, which it does not
-// model. The generator puts a placeholder where each element goes, and fill
+// and Accessibility, Label, AudioChannelConfiguration and EssentialProperty,
+// which it does not model. The generator puts a placeholder where each element goes, and fill
 // swaps every placeholder for the raw element it stands for.
 //
 // A placeholder is an element go-mpd can write at that position whose
 // schemeIdUri names its slot by number, after a nonce drawn per manifest. A
 // ContentProtection's placeholder is a ContentProtection, at either level.
 // The others depend on the level: in an AdaptationSet a Role stands for an
-// AudioChannelConfiguration, a Label or an Accessibility, and in a
-// Representation a ContentProtection stands for an AudioChannelConfiguration.
+// AudioChannelConfiguration, an EssentialProperty, a Label or an
+// Accessibility, and in a Representation a ContentProtection stands for an
+// AudioChannelConfiguration or an EssentialProperty.
 // A placeholder is found by identity: never by matching attributes, which two
 // elements may share, and never confused with text the source wrote.
 type passthrough struct {
-	cfg    GeneratorConfig
 	prefix string // every slot's schemeIdUri, up to its number
 	raws   []string
 }
 
-func newPassthrough(cfg GeneratorConfig) (*passthrough, error) {
+func newPassthrough() (*passthrough, error) {
 	var nonce [8]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, err
 	}
-	return &passthrough{cfg: cfg, prefix: slotScheme + ":" + hex.EncodeToString(nonce[:]) + ":"}, nil
+	return &passthrough{prefix: slotScheme + ":" + hex.EncodeToString(nonce[:]) + ":"}, nil
 }
 
 // slot reserves a slot for raw and returns the descriptor that holds its
@@ -55,38 +55,101 @@ func (p *passthrough) slot(raw string) gompeg.Descriptor {
 }
 
 // sourceDescriptors are the source descriptors of one AdaptationSet or
-// Representation, each as the raw element it is written as. descriptorsOf
-// fills the ContentProtection, Accessibility and Role elements; a writer that
-// states AudioChannelConfiguration and Label elements itself sets them after.
+// Representation that a manifest carries, as descriptorRules chose them: each
+// as the raw element it is written as, but the Roles, which go-mpd can write.
+// What is left to a writer is where they go.
 type sourceDescriptors struct {
 	ChannelConfigurations []string
 	Labels                []string
 	ContentProtections    []string
+	EssentialProperties   []string
 	Accessibility         []string
-	Roles                 []string
+	Roles                 []*gompeg.Descriptor
 }
 
-// descriptorsOf spells the descriptors of an AdaptationSet (or, with no
-// accessibility and roles, of a Representation) as raw elements. It is the
-// one place that decides which source descriptors a manifest carries: a
-// ContentProtection without a scheme, or one cfg's DRM switches turn off, is
-// dropped. rewriteLAURL says whether the PlayReady LA_URL is rewritten to
-// cfg.LicenseURL; the served manifest does, local.mpd never.
-func descriptorsOf(cps []imdp.ParsedContentProtection, accessibility []imdp.Accessibility, roles []*gompeg.Descriptor, cfg GeneratorConfig, rewriteLAURL bool) sourceDescriptors {
+// descriptorRules decides which source descriptors a manifest carries, and
+// spells them. It is the one place that does, for the served manifest and for
+// local.mpd.
+type descriptorRules struct {
+	// cfg's DRM switches say which ContentProtection elements are carried,
+	// and its LicenseURL, if it has one, what their PlayReady LA_URL becomes.
+	// local.mpd sets none, so there it stays as the origin wrote it.
+	cfg GeneratorConfig
+	// channelConfigurations is servesChannelConfigurations' answer for the
+	// Period, over the Representations the manifest lists.
+	channelConfigurations bool
+}
+
+// ofSet is the descriptors of as itself; those of its Representations are
+// ofRep's.
+func (r descriptorRules) ofSet(as *imdp.ParsedAdaptationSet) sourceDescriptors {
+	d := r.common(as.ChannelConfigurations, as.ParsedContentProtections, as.EssentialProperties)
+	d.Labels = labelElements(as.Labels)
+	for _, a := range as.Accessibility {
+		d.Accessibility = append(d.Accessibility, accessibilityElement(a))
+	}
+	d.Roles = as.Roles
+	return d
+}
+
+// ofRep is the descriptors of rep itself.
+func (r descriptorRules) ofRep(rep *imdp.ParsedRepresentation) sourceDescriptors {
+	return r.common(rep.ChannelConfigurations, rep.ParsedContentProtections, rep.EssentialProperties)
+}
+
+// common is the descriptors an AdaptationSet and a Representation can both
+// have. A ContentProtection without a scheme, or one cfg's DRM switches turn
+// off, is dropped, and so is an EssentialProperty that says how to request the
+// origin's segments (aboutOriginRequests).
+func (r descriptorRules) common(ccs []imdp.ChannelConfiguration, cps []imdp.ParsedContentProtection, props []imdp.EssentialProperty) sourceDescriptors {
 	var d sourceDescriptors
+	if r.channelConfigurations {
+		d.ChannelConfigurations = channelConfigurationElements(ccs)
+	}
 	for _, cp := range cps {
-		if !servesContentProtection(cp, cfg) {
+		if !servesContentProtection(cp, r.cfg) {
 			continue
 		}
 		raw := cp.RawXML
-		if rewriteLAURL && !cfg.DisablePlayReady && cfg.LicenseURL != "" {
-			raw = rewriteLicenseURLs(raw, cfg.LicenseURL)
+		if !r.cfg.DisablePlayReady && r.cfg.LicenseURL != "" {
+			raw = rewriteLicenseURLs(raw, r.cfg.LicenseURL)
 		}
 		d.ContentProtections = append(d.ContentProtections, raw)
 	}
-	for _, a := range accessibility {
-		d.Accessibility = append(d.Accessibility, accessibilityElement(a))
+	for _, p := range props {
+		if !aboutOriginRequests(p) {
+			d.EssentialProperties = append(d.EssentialProperties, descriptorElement("EssentialProperty", p.ID, p.SchemeIDURI, p.Value))
+		}
 	}
+	return d
+}
+
+// aboutOriginRequests reports whether p says how to form the requests for the
+// origin's segments: query parameters to add to their URLs, or the pattern
+// their numbers follow. A manifest of the gateway names its own URLs and
+// lists each segment, so that does not hold for it.
+func aboutOriginRequests(p imdp.EssentialProperty) bool {
+	return strings.HasPrefix(p.SchemeIDURI, "urn:mpeg:dash:urlparam:") ||
+		strings.HasPrefix(p.SchemeIDURI, "urn:mpeg:dash:pattern:")
+}
+
+// InSchemaOrder returns the elements in the order local.mpd writes them, and
+// the served manifest those of a Representation, which has neither Labels nor
+// Accessibility nor Roles. It is the DASH schema's but for the Labels, which
+// stand where the served manifest has them.
+func (d sourceDescriptors) InSchemaOrder() []string {
+	var out []string
+	out = append(out, d.ChannelConfigurations...)
+	out = append(out, d.Labels...)
+	out = append(out, d.ContentProtections...)
+	out = append(out, d.EssentialProperties...)
+	out = append(out, d.Accessibility...)
+	return append(out, roleElements(d.Roles)...)
+}
+
+// roleElements spells roles as Role elements.
+func roleElements(roles []*gompeg.Descriptor) []string {
+	var out []string
 	for _, r := range roles {
 		if r == nil {
 			continue
@@ -98,21 +161,9 @@ func descriptorsOf(cps []imdp.ParsedContentProtection, accessibility []imdp.Acce
 		if r.Value != nil {
 			value = *r.Value
 		}
-		d.Roles = append(d.Roles, descriptorElement("Role", "", scheme, value))
+		out = append(out, descriptorElement("Role", "", scheme, value))
 	}
-	return d
-}
-
-// InSchemaOrder returns the elements in the order the DASH schema puts them:
-// AudioChannelConfiguration, then Label (as the served manifest orders them),
-// then ContentProtection, Accessibility and Role.
-func (d sourceDescriptors) InSchemaOrder() []string {
-	var out []string
-	out = append(out, d.ChannelConfigurations...)
-	out = append(out, d.Labels...)
-	out = append(out, d.ContentProtections...)
-	out = append(out, d.Accessibility...)
-	return append(out, d.Roles...)
+	return out
 }
 
 // slots returns a placeholder descriptor for each of raws.
@@ -124,47 +175,19 @@ func (p *passthrough) slots(raws []string) []gompeg.Descriptor {
 	return out
 }
 
-// contentProtections returns a slot for each ContentProtection the config
-// serves, holding the element with its PlayReady LA_URL already rewritten.
-func (p *passthrough) contentProtections(cps []imdp.ParsedContentProtection) []gompeg.Descriptor {
-	return p.slots(descriptorsOf(cps, nil, nil, p.cfg, true).ContentProtections)
-}
-
-// accessibility returns a slot, in the Role list's element type, for each
-// Accessibility element of as.
-func (p *passthrough) accessibility(as []imdp.Accessibility) []*gompeg.Descriptor {
-	return p.roleSlots(descriptorsOf(nil, as, nil, p.cfg, true).Accessibility)
-}
-
-// setPreamble returns the slots that stand ahead of an AdaptationSet's
-// Accessibility and Role elements, in the Role list's element type: its
-// AudioChannelConfiguration elements (only when channelConfigurations says the
-// period writes them), then its Labels, the order the schema gives
-// RepresentationBase. go-mpd writes the Role list first among a set's
-// children, so these are the places before the Accessibility slots.
-func (p *passthrough) setPreamble(as *imdp.ParsedAdaptationSet, channelConfigurations bool) []*gompeg.Descriptor {
-	var raws []string
-	if channelConfigurations {
-		raws = channelConfigurationElements(as.ChannelConfigurations)
-	}
-	raws = append(raws, labelElements(as.Labels)...)
-	return p.roleSlots(raws)
-}
-
-// channelConfigurations returns a slot, in a Representation's
-// ContentProtection list, for each AudioChannelConfiguration of it. They go
-// ahead of the ContentProtection slots, as the schema orders them.
-func (p *passthrough) channelConfigurations(ccs []imdp.ChannelConfiguration) []gompeg.Descriptor {
-	return p.slots(channelConfigurationElements(ccs))
-}
-
-func (p *passthrough) roleSlots(raws []string) []*gompeg.Descriptor {
+// setRoles is the Role list of an AdaptationSet with the descriptors d. go-mpd
+// writes the Role list first among a set's children, so the slots of the
+// elements it does not model stand in it, ahead of the source's Roles: the
+// AudioChannelConfigurations, EssentialPropertys, Labels and Accessibilitys,
+// in the order the schema has them.
+func (p *passthrough) setRoles(d sourceDescriptors) []*gompeg.Descriptor {
 	var out []*gompeg.Descriptor
-	for _, d := range p.slots(raws) {
-		d := d
-		out = append(out, &d)
+	for _, raws := range [][]string{d.ChannelConfigurations, d.EssentialProperties, d.Labels, d.Accessibility} {
+		for _, slot := range p.slots(raws) {
+			out = append(out, &slot)
+		}
 	}
-	return out
+	return append(out, d.Roles...)
 }
 
 // fill replaces each slot in encoded with its element. Every slot handed out

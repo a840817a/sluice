@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +83,18 @@ type ChannelConfiguration struct {
 	ID, SchemeIDURI, Value string
 }
 
+// EssentialProperty is one <EssentialProperty> descriptor, of an AdaptationSet
+// or of a Representation: something a player must understand to use it, and
+// has to leave it alone otherwise.
+type EssentialProperty struct {
+	ID, SchemeIDURI, Value string
+}
+
+// SchemeTrickMode is the DASH-IF scheme of an EssentialProperty on tracks made
+// for fast forward and rewind, often of one picture a second. A track of it
+// that also suits normal playback carries it as a SupplementalProperty.
+const SchemeTrickMode = "http://dashif.org/guidelines/trickmode"
+
 // ParsedAdaptationSet is one AdaptationSet.
 type ParsedAdaptationSet struct {
 	ID          string
@@ -102,6 +115,10 @@ type ParsedAdaptationSet struct {
 	// <AudioChannelConfiguration> elements, those without a schemeIdUri
 	// left out. A Representation's are on the Representation.
 	ChannelConfigurations []ChannelConfiguration
+	// EssentialProperties holds the AdaptationSet's own <EssentialProperty>
+	// elements, those without a schemeIdUri left out. go-mpd does not model
+	// them.
+	EssentialProperties []EssentialProperty
 	// ParsedContentProtections are the AdaptationSet's own ContentProtection
 	// elements; a Representation's are on the Representation.
 	ParsedContentProtections []ParsedContentProtection
@@ -132,6 +149,13 @@ func (as *ParsedAdaptationSet) Protected() bool {
 	return false
 }
 
+// TrickMode reports whether rep, a Representation of as, is made for fast
+// forward and rewind only, by its own EssentialProperty or by as's.
+func (as *ParsedAdaptationSet) TrickMode(rep *ParsedRepresentation) bool {
+	trick := func(p EssentialProperty) bool { return p.SchemeIDURI == SchemeTrickMode }
+	return slices.ContainsFunc(as.EssentialProperties, trick) || slices.ContainsFunc(rep.EssentialProperties, trick)
+}
+
 // ParsedRepresentation is one Representation inside an AdaptationSet.
 type ParsedRepresentation struct {
 	ID          string
@@ -157,6 +181,9 @@ type ParsedRepresentation struct {
 	// ChannelConfigurations are the Representation's own
 	// <AudioChannelConfiguration> elements.
 	ChannelConfigurations []ChannelConfiguration
+	// EssentialProperties are the Representation's own <EssentialProperty>
+	// elements.
+	EssentialProperties []EssentialProperty
 }
 
 // ContentProtectionSystem identifies the DRM system signaled by a
@@ -482,6 +509,7 @@ type extAS struct {
 	Accessibility  []extAccessibility `xml:"Accessibility"`
 	Labels         []extLabel         `xml:"Label"`
 	ChannelConfigs []extChannelConfig `xml:"AudioChannelConfiguration"`
+	Essential      []extEssential     `xml:"EssentialProperty"`
 	SegList        *extSegmentList    `xml:"SegmentList"`
 	SegBase        *extSegmentBase    `xml:"SegmentBase"`
 	Reps           []extRep           `xml:"Representation"`
@@ -511,6 +539,24 @@ func channelConfigurations(in []extChannelConfig) []ChannelConfiguration {
 	return out
 }
 
+type extEssential struct {
+	ID          string `xml:"id,attr"`
+	SchemeIDURI string `xml:"schemeIdUri,attr"`
+	Value       string `xml:"value,attr"`
+}
+
+// essentialProperties converts the elements that name a scheme: without one
+// there is nothing a player could be asked to understand.
+func essentialProperties(in []extEssential) []EssentialProperty {
+	var out []EssentialProperty
+	for _, p := range in {
+		if p.SchemeIDURI != "" {
+			out = append(out, EssentialProperty(p))
+		}
+	}
+	return out
+}
+
 type extAccessibility struct {
 	ID          string `xml:"id,attr"`
 	SchemeIDURI string `xml:"schemeIdUri,attr"`
@@ -522,6 +568,7 @@ type extRep struct {
 	// for it.
 	MimeType       string             `xml:"mimeType,attr"`
 	ChannelConfigs []extChannelConfig `xml:"AudioChannelConfiguration"`
+	Essential      []extEssential     `xml:"EssentialProperty"`
 	SegList        *extSegmentList    `xml:"SegmentList"`
 	SegBase        *extSegmentBase    `xml:"SegmentBase"`
 }
@@ -782,6 +829,7 @@ func parseAdaptationSet(as *gompeg.AdaptationSet, idx int, rawCPs rawASCPs, ext 
 			}
 		}
 		pas.ChannelConfigurations = channelConfigurations(ext.ChannelConfigs)
+		pas.EssentialProperties = essentialProperties(ext.Essential)
 		pas.SegList = convertSegmentList(ext.SegList)
 		pas.SegBase = convertSegmentBase(ext.SegBase)
 	}
@@ -836,6 +884,7 @@ func parseRepresentation(r *gompeg.Representation, parentMime string, ext *extRe
 			pr.MimeType = ext.MimeType
 		}
 		pr.ChannelConfigurations = channelConfigurations(ext.ChannelConfigs)
+		pr.EssentialProperties = essentialProperties(ext.Essential)
 		pr.SegList = convertSegmentList(ext.SegList)
 		pr.SegBase = convertSegmentBase(ext.SegBase)
 	}
