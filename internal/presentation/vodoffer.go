@@ -27,14 +27,12 @@ const shortQuality = 10.0
 // same audio in other qualities: the index keeps all its audio under one ID.
 // The HLS master still offers an audio rendition left out of DASH.
 //
-// None is left out where no alternative covers all of it, or where one
-// carries no timing and so does not say what it covers. An audio track that
-// is short and has an AdaptationSet of its own is offered: only who picks it
-// is affected (vodUneven says so). The VOD of an HLS source in MPEG-TS offers
-// everything: the times of its tracks do not tell where they are beside one
-// another.
+// None is left out where no alternative covers all of it, or where what one
+// covers is unclear (index.Coverage), as that of every MPEG-TS track is. An
+// audio track that is short and has an AdaptationSet of its own is offered:
+// only who picks it is affected (vodUneven says so).
 func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
-	if !ch.VOD || ch.IsHLSSource && servesDASH(ch) != nil {
+	if !ch.VOD {
 		return nil
 	}
 	type group struct {
@@ -49,12 +47,11 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 			}
 		}
 	}
-	type cover struct {
-		ref        index.RepRef
-		start, end float64
+	type member struct {
+		ref    index.RepRef
+		covers index.Coverage
 	}
-	groups := make(map[group][]cover)
-	untimed := make(map[group]bool)
+	groups := make(map[group][]member)
 	snap.ForEachRep(func(ref index.RepRef, published []index.SegmentState) {
 		g := group{period: ref.PeriodID}
 		switch ref.MediaType {
@@ -64,28 +61,23 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 		default:
 			return
 		}
-		if len(published) == 0 {
-			return
+		if covers := index.CoverageOf(published); covers.Stored {
+			groups[g] = append(groups[g], member{ref, covers})
 		}
-		if slices.ContainsFunc(published, func(s index.SegmentState) bool { return s.Timescale == 0 }) {
-			untimed[g] = true
-			return
-		}
-		groups[g] = append(groups[g], cover{ref, published[0].StartSec(), published[len(published)-1].EndSec()})
 	})
 
 	out := make(map[index.RepRef]bool)
-	for g, reps := range groups {
-		if untimed[g] {
-			continue
-		}
-		start, end := reps[0].start, reps[0].end
+	for _, reps := range groups {
+		var all index.Coverage
 		for _, r := range reps {
-			start, end = min(start, r.start), max(end, r.end)
+			all = all.With(r.covers)
+		}
+		if all.Unclear {
+			continue
 		}
 		var short []index.RepRef
 		for _, r := range reps {
-			if r.start-start > shortQuality || end-r.end > shortQuality {
+			if r.covers.Start-all.Start > shortQuality || all.End-r.covers.End > shortQuality {
 				short = append(short, r.ref)
 			}
 		}

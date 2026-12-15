@@ -22,8 +22,9 @@ import (
 //     (shortAlternatives) or offers it and what a player on it then meets.
 //
 // Representations of one media type with the same line but for their id share
-// it. It says nothing of text, of a Representation whose segments carry no
-// timing, or of a channel that is not VOD. A hole in a track is VODCuts'.
+// it. It says nothing of text, of a Representation of which it is unclear
+// what it covers (index.Coverage), or of a channel that is not VOD. A hole in
+// a track is VODCuts'.
 func vodUneven(ch Channel, snap index.Snapshot) []string {
 	if !ch.VOD {
 		return nil
@@ -31,19 +32,16 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 	type track struct {
 		ref              index.RepRef
 		served, withheld []index.SegmentState
+		plays            index.Coverage // what served covers
 	}
 	periods := make(map[string][]track)
 	snap.ForEachRep(func(ref index.RepRef, served []index.SegmentState) {
 		if ref.MediaType != index.MediaVideo && ref.MediaType != index.MediaAudio {
 			return
 		}
-		tr := track{ref, served, snap.Withheld(ref.PeriodID, ref.ASID, ref.RepID)}
-		for _, segs := range [][]index.SegmentState{tr.served, tr.withheld} {
-			for _, seg := range segs {
-				if seg.Timescale == 0 {
-					return
-				}
-			}
+		tr := track{ref, served, snap.Withheld(ref.PeriodID, ref.ASID, ref.RepID), index.CoverageOf(served)}
+		if tr.plays.Unclear { // then nothing of its period is withheld
+			return
 		}
 		periods[ref.PeriodID] = append(periods[ref.PeriodID], tr)
 	})
@@ -53,19 +51,11 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 	var lines []string
 	for _, id := range snap.PeriodIDs(ch.PeriodDocOrder()) {
 		// What the VOD plays of the period.
-		var start, end float64
-		played := false
+		var plays index.Coverage
 		for _, tr := range periods[id] {
-			if len(tr.served) == 0 {
-				continue
-			}
-			from, to := tr.served[0].StartSec(), tr.served[len(tr.served)-1].EndSec()
-			if !played {
-				start, end, played = from, to, true
-			}
-			start, end = min(start, from), max(end, to)
+			plays = plays.With(tr.plays)
 		}
-		if !played {
+		if !plays.Stored {
 			continue
 		}
 
@@ -73,7 +63,7 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 		before, after := map[string]float64{}, map[string]float64{}
 		for _, tr := range periods[id] {
 			n := 0 // of the segments withheld, those before the period's start
-			for n < len(tr.withheld) && tr.withheld[n].StartSec() < start {
+			for n < len(tr.withheld) && tr.withheld[n].StartSec() < plays.Start {
 				n++
 			}
 			for _, side := range []struct {
@@ -127,23 +117,23 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 			reps[o] = append(reps[o], strconv.Quote(tr.ref.RepID))
 		}
 		for _, tr := range periods[id] {
-			if len(tr.served) == 0 {
+			if !tr.plays.Stored {
 				continue
 			}
-			if by := tr.served[0].StartSec() - start; 2*by > tr.served[0].EndSec()-tr.served[0].StartSec() {
+			if by := tr.plays.Start - plays.Start; 2*by > tr.served[0].EndSec()-tr.served[0].StartSec() {
 				note(tr, "start", fmt.Sprintf("%s after period %q does", seconds(by), id), "skip to there")
 			}
 		}
 		for _, tr := range periods[id] {
-			if len(tr.served) == 0 {
+			if !tr.plays.Stored {
 				continue
 			}
-			if by := end - tr.served[len(tr.served)-1].EndSec(); 2*by > tr.served[0].EndSec()-tr.served[0].StartSec() {
+			if by := plays.End - tr.plays.End; 2*by > tr.served[0].EndSec()-tr.served[0].StartSec() {
 				note(tr, "end", fmt.Sprintf("%s before period %q does", seconds(by), id), "stop there")
 			}
 		}
 		for _, tr := range periods[id] {
-			if len(tr.served) == 0 && len(tr.withheld) > 0 {
+			if !tr.plays.Stored && len(tr.withheld) > 0 {
 				lines = append(lines, fmt.Sprintf("%s Representation %q has nothing stored where period %q plays: left out of the VOD",
 					tr.ref.MediaType, tr.ref.RepID, id))
 			}
