@@ -80,7 +80,7 @@ func descriptorsOf(cps []imdp.ParsedContentProtection, accessibility []imdp.Acce
 		}
 		raw := cp.RawXML
 		if rewriteLAURL && !cfg.DisablePlayReady && cfg.LicenseURL != "" {
-			raw = rewriteProElements(raw, cfg.LicenseURL)
+			raw = rewriteLicenseURLs(raw, cfg.LicenseURL)
 		}
 		d.ContentProtections = append(d.ContentProtections, raw)
 	}

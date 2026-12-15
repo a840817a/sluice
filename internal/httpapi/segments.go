@@ -4,9 +4,13 @@ package httpapi
 // resolve a request path to a file this gateway has actually published.
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/a840817a/sluice/internal/gwurl"
 	"github.com/a840817a/sluice/internal/pathseg"
@@ -52,6 +56,8 @@ func (s *Server) handleSegment(w http.ResponseWriter, r *http.Request) {
 
 // handleInit serves the init segment for a representation.
 // The init path is taken from any Published (or Committed) segment in the index.
+// A PlayReady channel's init names the gateway's licence proxy, as its manifest
+// does; the stored file keeps the origin's URL.
 //
 // GET /v1/channels/{channelID}/init/{periodID}/{repID}.mp4
 func (s *Server) handleInit(w http.ResponseWriter, r *http.Request) {
@@ -70,12 +76,31 @@ func (s *Server) handleInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if path := rt.InitPath(periodID, repID); path != "" {
-		serveFile(w, r, path, "video/mp4")
+	path := rt.InitPath(periodID, repID)
+	if path == "" {
+		http.NotFound(w, r)
 		return
 	}
-	http.NotFound(w, r)
+	if rt.Config().PlayReadyEnabled() {
+		stored, err := os.ReadFile(path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		served := s.presentations.PlayReadyInit(channelID, stored)
+		// The file's time does not change when the licence URL or the switch
+		// does, so a cached copy is checked by content instead.
+		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(served)))
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Cache-Control", mediaCacheControl)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(served))
+		return
+	}
+	serveFile(w, r, path, "video/mp4")
 }
+
+// mediaCacheControl lets players and caches keep a stored file for an hour.
+const mediaCacheControl = "public, max-age=3600"
 
 func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string) {
 	f, err := os.Open(path)
@@ -92,7 +117,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string)
 	}
 
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Cache-Control", mediaCacheControl)
 	http.ServeContent(w, r, stat.Name(), stat.ModTime(), f)
 }
 
