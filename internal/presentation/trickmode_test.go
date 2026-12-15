@@ -94,19 +94,30 @@ func TestHLSListsNoTrickModeTrack(t *testing.T) {
 	if got := listed(ch); got != "a0 t0 v0 v1" {
 		t.Errorf("with a SupplementalProperty the master lists %q, want t0 too", got)
 	}
+
+	// The property means the same on audio.
+	ch, _ = trickVOD(t, func(s string) string {
+		return strings.Replace(s, `contentType="audio">`, `contentType="audio"><EssentialProperty schemeIdUri="http://dashif.org/guidelines/trickmode" value="1"/>`, 1)
+	}, nil)
+	if got := listed(ch); got != "v0 v1" {
+		t.Errorf("with trick-mode audio too the master lists %q, want v0 v1", got)
+	}
 }
 
 // A player does not pick a trick-mode track in place of a quality, so neither
-// is judged short by the other.
+// is judged short by the other, and no warning says what a player on it meets.
 func TestTrickModeTrackIsNoAlternativeToAQuality(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		stored map[string][2]int
 		want   []string
+		uneven []string
 	}{
-		{"the qualities end before it", map[string][2]int{"v0": {1, 10}, "v1": {1, 10}}, nil},
-		{"it ends before the qualities", map[string][2]int{"t0": {1, 5}}, nil},
-		{"one quality ends before the other", map[string][2]int{"v1": {1, 10}}, []string{"v1"}},
+		{"the qualities end before it", map[string][2]int{"v0": {1, 10}, "v1": {1, 10}}, nil, []string{
+			`video Representations "v0", "v1" end 20s before period "p0" does: with this track a player can stop there`}},
+		{"it ends before the qualities", map[string][2]int{"t0": {1, 5}}, nil, nil},
+		{"one quality ends before the other", map[string][2]int{"v1": {1, 10}}, []string{"v1"}, []string{
+			`video Representation "v1" ends 20s before period "p0" does: left out of the VOD`}},
 	} {
 		ch, snap := trickVOD(t, nil, tc.stored)
 		var got []string
@@ -115,6 +126,9 @@ func TestTrickModeTrackIsNoAlternativeToAQuality(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: left out %v, want %v", tc.name, got, tc.want)
+		}
+		if got := vodUneven(ch, snap); !slices.Equal(got, tc.uneven) {
+			t.Errorf("%s: warnings\n got %q\nwant %q", tc.name, got, tc.uneven)
 		}
 	}
 }

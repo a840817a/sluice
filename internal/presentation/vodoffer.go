@@ -56,12 +56,12 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 	}
 	groups := make(map[group][]member)
 	snap.ForEachRep(func(ref index.RepRef, published []index.SegmentState) {
+		if trick[repKey{ref.PeriodID, ref.ASID, ref.RepID}] {
+			return
+		}
 		g := group{period: ref.PeriodID}
 		switch ref.MediaType {
 		case index.MediaVideo:
-			if trick[repKey{ref.PeriodID, ref.ASID, ref.RepID}] {
-				return
-			}
 		case index.MediaAudio:
 			g.asID, g.hlsSet = ref.ASID, hlsSets[ref.RepID]
 		default:
