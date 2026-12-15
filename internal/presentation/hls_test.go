@@ -111,9 +111,15 @@ func TestMasterRefusesWhatTheChannelCannotServe(t *testing.T) {
 // A VOD stores nothing more, so its master playlist lists only the tracks
 // that have a stored segment. The media playlist of one without is empty for
 // good: a player that picks it has nothing to play, and Shaka 5.3.7 fails on
-// the whole master. A live channel's master lists every track, because one
-// that has nothing stored yet may be stored later.
-func TestVODMasterListsOnlyStoredTracks(t *testing.T) {
+// the whole master.
+//
+// A live channel's master lists every audio and subtitle track, because one
+// that has nothing stored yet may be stored later. Its variants are
+// alternatives of one another, so once one of them has a stored segment the
+// master leaves out those that have none: the same Shaka fails on a live
+// master that lists a second variant its origin never served. While no
+// variant is stored the master lists them all.
+func TestMasterListsOnlyStoredTracks(t *testing.T) {
 	g := testGenerator()
 	channel := func(vod bool, stored ...string) Channel {
 		ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
@@ -143,7 +149,10 @@ func TestVODMasterListsOnlyStoredTracks(t *testing.T) {
 		lists  string
 		groups string // the group attributes a variant line keeps
 	}{
-		{"live lists every track", channel(false, "v0", "a0"), "a0 a1 s0 v0 v1", `AUDIO="audio",SUBTITLES="subs"`},
+		{"live with nothing stored lists every track", channel(false), "a0 a1 s0 v0 v1", `AUDIO="audio",SUBTITLES="subs"`},
+		{"live with no video stored lists every variant", channel(false, "a0"), "a0 a1 s0 v0 v1", `AUDIO="audio",SUBTITLES="subs"`},
+		{"live leaves out a variant with nothing stored beside a stored one", channel(false, "v0", "a0"), "a0 a1 s0 v0", `AUDIO="audio",SUBTITLES="subs"`},
+		{"live with every variant stored", channel(false, "v0", "v1"), "a0 a1 s0 v0 v1", `AUDIO="audio",SUBTITLES="subs"`},
 		{"a VOD lists the stored ones", channel(true, "v0", "a0"), "a0 v0", `AUDIO="audio"`},
 		{"a VOD with every track stored", channel(true, "v0", "v1", "a0", "a1", "s0"), "a0 a1 s0 v0 v1", `AUDIO="audio",SUBTITLES="subs"`},
 		{"a VOD without stored audio names no audio group", channel(true, "v1"), "v1", ""},
