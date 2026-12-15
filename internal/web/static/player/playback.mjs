@@ -18,6 +18,15 @@ const VOD_STREAMING_CFG = {
 };
 // How long playback waits before something is done about it.
 const STALL_AFTER_MS = 8000;
+// An audio that stops further than this before the next of it, or before the
+// end of the VOD, has run out there. It is how much a VOD waits to have ahead,
+// so a shorter rest does not hold it.
+const AUDIO_OVER_S = VOD_STREAMING_CFG.rebufferingGoal;
+// What a VOD waits to have ahead on such an audio. Not 0: that turns Shaka's
+// buffering control off, and one already holding playback never lets go.
+const AUDIO_OVER_REBUFFER_S = 0.5;
+// How long the playhead stands at such an end before the viewer is told.
+const AUDIO_OVER_AFTER_MS = 2000;
 const STALL_RECOVERY_MSG = '播放卡住，正在嘗試恢復…';
 const LOAD_FAILED_MSG = '影片載入失敗，請稍後再試。';
 const NO_DRM_MSG = '這個瀏覽器不支援這個頻道的內容保護（DRM），請換一個瀏覽器或裝置。';
@@ -115,7 +124,12 @@ export function createPlayback({ player, video, source, onEvent,
   // loaded when the viewer asks for it (watchFromStart).
   let turnedVOD = false;
   let liveEnded = false;
-  // Where the playhead of such a session stopped, and since when.
+  // audioOver: a VOD stands still because the audio the viewer chose has run
+  // out. Another one plays on from there. waitsFor is the rebufferingGoal in
+  // force for a VOD.
+  let audioOver = false;
+  let waitsFor = VOD_STREAMING_CFG.rebufferingGoal;
+  // Where the playhead of either stopped, and since when.
   let stillAt = null;
   let stillSince = 0;
   const timeouts = new Set();
@@ -147,6 +161,7 @@ export function createPlayback({ player, video, source, onEvent,
   function state() {
     return {
       live, ready, liveEnded,
+      audioOver: !disposed && audioOver && !video.paused,
       busy: !disposed && !failed && !!(mediaWaiting || buffering || waitingSince !== null)
         && !video.paused && !video.ended && !context.dragging(),
       // loading: nothing can play yet, because the first load or a reload is
@@ -403,18 +418,58 @@ export function createPlayback({ player, video, source, onEvent,
     stillAt = null;
     publishState();
   }
-  // Whether a session that turned VOD stands still. Its playhead is watched
-  // rather than the waiting events: at the end of what it has, 'playing' can
-  // come while Shaka still holds the playback rate at 0. A seek counts as
-  // standing still too: one to where there is nothing never ends.
-  function stoodStill() {
+  // Whether playback stands still where nothing more will come. The playhead
+  // is watched rather than the waiting events: at the end of what there is,
+  // 'playing' can come while Shaka still holds the playback rate at 0. A seek
+  // counts as standing still too: one to where there is nothing never ends.
+  function stoodStill(forMs = STALL_AFTER_MS) {
     if (video.paused || context.dragging()) { stillAt = null; return false; }
     if (stillAt !== video.currentTime) {
       stillAt = video.currentTime;
       stillSince = clock.now();
       return false;
     }
-    return clock.now() - stillSince >= STALL_AFTER_MS;
+    return clock.now() - stillSince >= forMs;
+  }
+  // Where the playing audio of a VOD runs out, or null: where what is buffered
+  // of it ends, when its next segment is far off or there is none. The end
+  // Shaka gives a segment counts only when nothing is buffered (beyond the end
+  // of an HLS audio): it stretches the last one of a DASH Period to its end.
+  function audioEnd() {
+    if (live || !loaded || turnedVOD) return null;
+    try {
+      if (player.getAudioTracks().length < 2) return null;
+      const { id } = player.getVariantTracks().find(t => t.active);
+      const segments = player.getManifest().variants.find(v => v.id === id).audio.segmentIndex;
+      const at = video.currentTime;
+      let end = player.getBufferedInfo().audio.findLast(r => r.start <= at)?.end ?? null;
+      const buffered = end !== null;
+      let next = video.duration;
+      for (const segment of segments) {
+        const start = segment.getStartTime();
+        if (buffered ? start >= end - 0.1 : start > at) { next = start; break; }
+        if (!buffered) end = segment.getEndTime();
+      }
+      return end !== null && next - end > AUDIO_OVER_S ? end : null;
+    } catch (_) { return null; }
+  }
+  // A VOD waits for 10 s ahead before it plays on, which an audio that runs
+  // out sooner never has: it would stop that much before its end. Such a one
+  // is played with what there is, and at its end the viewer is told.
+  function watchAudioEnd() {
+    const end = audioEnd();
+    const goal = end === null ? VOD_STREAMING_CFG.rebufferingGoal : AUDIO_OVER_REBUFFER_S;
+    if (!live && loaded && goal !== waitsFor) {
+      waitsFor = goal;
+      player.configure({ streaming: { rebufferingGoal: goal } });
+    }
+    const over = end !== null && video.currentTime >= end - 1 && stoodStill(AUDIO_OVER_AFTER_MS);
+    if (over !== audioOver) { audioOver = over; publishState(); }
+  }
+  function leaveAudioEnd() {
+    if (!audioOver) return;
+    audioOver = false;
+    publishState();
   }
   function liveSeekTarget(target) {
     const sr = player.seekRange();
@@ -435,6 +490,7 @@ export function createPlayback({ player, video, source, onEvent,
   function seek(target) {
     if (disposed) return;
     clearWaiting();
+    leaveAudioEnd();
     if (target < video.currentTime) leaveLiveEnd();
     if (live) video.currentTime = liveSeekTarget(target);
     else {
@@ -480,6 +536,7 @@ export function createPlayback({ player, video, source, onEvent,
   }
   function applyMode() {
     player.configure({ streaming: live ? LIVE_STREAMING_CFG : VOD_STREAMING_CFG });
+    waitsFor = VOD_STREAMING_CFG.rebufferingGoal;
     stopLiveTimers();
     if (live) {
       progressTimer = every(() => emit('progress'), 1000);
@@ -691,7 +748,7 @@ export function createPlayback({ player, video, source, onEvent,
     listen(player, 'trackschanged', () => { applyAudio(); quality.tracksChanged(); publishQuality(); applyText(); publishTracks(); });
     listen(player, 'textchanged', publishTracks);
     listen(player, 'audiotrackschanged', () => { applyAudio(); publishTracks(); });
-    listen(player, 'variantchanged', publishTracks);
+    listen(player, 'variantchanged', () => { leaveAudioEnd(); publishTracks(); });
     for (const type of ['adaptation', 'variantchanged']) listen(player, type, publishQuality);
     listen(video, 'waiting', () => { mediaWaiting = true; markWaiting(); });
     listen(video, 'stalled', () => { mediaWaiting = true; markWaiting(); });
@@ -731,6 +788,8 @@ export function createPlayback({ player, video, source, onEvent,
       every(syncMode, 5000);
       every(() => {
         if (turnedVOD && !liveEnded && stoodStill()) { finishLive(); return; }
+        watchAudioEnd();
+        if (audioOver) return; // a reload would change nothing
         if (waitingSince === null || reconnecting || stallRecovering) return;
         if (video.paused || video.seeking || context.dragging()) return;
         if (clock.now() - waitingSince >= STALL_AFTER_MS) recoverStall();

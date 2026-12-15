@@ -184,11 +184,14 @@ function renderPlaybackEvent(event) {
       if (previous.live !== isLive || !!previous.liveEnded !== !!playbackState.liveEnded) refreshPlayIcon();
       if (!!previous.liveEnded !== !!playbackState.liveEnded) renderLiveEnded();
       if (previous.ready !== playbackState.ready) refreshAvailability();
-      spinner.classList.toggle('show', playbackState.busy || playbackState.loading);
+      // The audio ran out: the sentence stands alone, nothing is on its way.
+      spinner.classList.toggle('show', playbackState.busy || playbackState.loading || !!playbackState.audioOver);
+      spinner.classList.toggle('still', !!playbackState.audioOver);
       // Written only when it changes: the line is a live region, and writing
       // the same words again would have them read out again.
-      const retryText = playbackState.retrying ? '正在重新連線…' : '';
-      if (spinnerMsg.textContent !== retryText) spinnerMsg.textContent = retryText;
+      const statusText = playbackState.audioOver ? '這個音軌到這裡就結束了，請改選其他音軌'
+        : playbackState.retrying ? '正在重新連線…' : '';
+      if (spinnerMsg.textContent !== statusText) spinnerMsg.textContent = statusText;
       break;
     }
     case 'loaded':
