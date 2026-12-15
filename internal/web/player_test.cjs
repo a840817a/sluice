@@ -4065,6 +4065,25 @@ test('the audio choice survives a recovery reload, also when Shaka does not hono
   }
 });
 
+test('an audio row chosen while a reload is loading is not taken: the load ends on its own audio and nothing is saved', async t => {
+  const h = await audioHarness(t);
+  await h.playback.start();
+  const ja = idOf(h, '日文'), during = [];
+  h.player.loadHandler = async () => {
+    h.playback.chooseAudio(ja);
+    during.push([h.player.audioSelections.length, h.storage.getItem(TKEY), preferred(h).length]);
+  };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.equal(h.player.loads.length, 2);
+  assert.deepEqual(during, [[0, null, 0]], 'nothing is selected, saved or told to Shaka');
+  assert.deepEqual([playing(h), h.player.audioSelections, h.storage.getItem(TKEY)], [[0, 90], [], null]);
+  assert.equal(audioView(h).items[0].checked, true);
+  // Once that load has ended the row is taken.
+  h.playback.chooseAudio(idOf(h, '日文'));
+  assert.deepEqual([playing(h), storedTracks(h.storage)], [[1, 90], { audio: JA_AUDIO }]);
+});
+
 test('the audio choice follows a Period change to new track objects, and a role the channel lacks falls back to the language', async t => {
   const h = await audioHarness(t, { flags: { ignoresPreferredAudio: true } });
   await h.playback.start();
@@ -4154,17 +4173,19 @@ test('the Quality preference and the audio choice both hold, in every order', as
     g.playback.chooseAudio(idOf(g, '日文'));
     g.playback.chooseQuality(54);
     assert.deepEqual([playing(g), qualityOf(g)], [[1, 54], false], label);
-    // Both stored: the first load, a recovery, and a Period change keep both.
-    for (const honours of [{}, { ignoresPreferredAudio: true }]) {
-      const r = await audioHarness(t, { stored: JSON.stringify({ audio: JA_AUDIO }), pinned: 54, flags: { ...flags, ...honours } });
+    // Both stored: the first load, a recovery, and a Period change keep both,
+    // also when the audio is corrected after a load and that drops the height.
+    for (const honours of [{}, { ignoresPreferredAudio: true }]) for (const pinned of [54, 90]) {
+      const name = label + JSON.stringify(honours) + pinned;
+      const r = await audioHarness(t, { stored: JSON.stringify({ audio: JA_AUDIO }), pinned, flags: { ...flags, ...honours } });
       await r.playback.start();
-      assert.deepEqual([playing(r), qualityOf(r)], [[1, 54], false], label + JSON.stringify(honours));
+      assert.deepEqual([playing(r), qualityOf(r)], [[1, pinned], false], name);
       r.player.emit('error', { severity: 2 });
       await r.clock.advance(1000);
-      assert.deepEqual([r.player.loads.length, playing(r), qualityOf(r)], [2, [1, 54], false], label + JSON.stringify(honours));
+      assert.deepEqual([r.player.loads.length, playing(r), qualityOf(r)], [2, [1, pinned], false], name);
       avStream(r.player, { audio: DASH_AUDIO() });
       r.player.emit('trackschanged');
-      assert.deepEqual(playing(r), [1, 54], label + JSON.stringify(honours));
+      assert.deepEqual(playing(r), [1, pinned], name);
     }
   }
 });
