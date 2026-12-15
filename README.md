@@ -471,7 +471,7 @@ The source URL is **not** a gateway-level setting — it is per channel (`source
 | `GET` | `/v1/channels/{channelID}/key/{keyID}` | AES-128 key proxy (passthrough HLS channels) |
 | `GET` | `/v1/channels/{channelID}/health` | Channel segment state (JSON) |
 | `GET` | `/v1/channels/{channelID}/segments/{periodID}/{repID}/{segFile}` | Media segment (`.m4s`, `.ts`, `.vtt`); the period and representation are encoded as in [ADR-0005](docs/adr/0005-segment-urls-name-their-period.md) |
-| `GET` | `/v1/channels/{channelID}/init/{periodID}/{repID}.mp4` | Init segment (fMP4 only) |
+| `GET` | `/v1/channels/{channelID}/init/{periodID}/{repID}.mp4` | Init segment (fMP4 only). With `enable_playready` on, the licence URL in its PlayReady `pssh` is the gateway's, as in the manifest; the stored file keeps the origin's |
 | `POST` | `/v1/channels/{channelID}/license/playready` | PlayReady license proxy |
 | `POST` | `/v1/channels/{channelID}/license/widevine` | Widevine license proxy |
 

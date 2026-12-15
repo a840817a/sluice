@@ -9,6 +9,8 @@ import (
 	"math"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/a840817a/sluice/internal/mp4box"
 )
 
 // A PlayReady Object is what an mspr:pro element carries in base64: its own
@@ -39,27 +41,87 @@ func RewriteLAURL(msprProB64, newLAURL string) (string, error) {
 }
 
 // rewritePSSH does for the content of a cenc:pssh element what RewriteLAURL
-// does for an mspr:pro: a PlayReady pssh box holds the same PlayReady Object.
-// Another DRM system's box, and data that is no well-formed pssh box, come
-// back as they were.
+// does for an mspr:pro.
 func rewritePSSH(psshB64, newLAURL string) (string, error) {
 	raw, err := decodeBase64(psshB64)
 	if err != nil {
 		return "", fmt.Errorf("cenc:pssh base64 decode: %w", err)
 	}
-	at, ok := playReadyData(raw)
-	if !ok {
-		return psshB64, nil
-	}
-	object, err := rewritePlayReadyObject(raw[at:], newLAURL)
+	out, err := rewritePSSHBox(raw, newLAURL)
 	if err != nil {
 		return "", fmt.Errorf("cenc:pssh: %w", err)
 	}
-	out := append([]byte(nil), raw[:at]...)
+	if bytes.Equal(out, raw) {
+		return psshB64, nil
+	}
+	return base64.StdEncoding.EncodeToString(out), nil
+}
+
+// RewriteInitLicenseURL rewrites the license acquisition URL in the PlayReady
+// pssh boxes of an init segment, as the served manifest does in its cenc:pssh
+// elements. The two must stay equal byte for byte: a player that compares
+// them (dash.js does) asks for a second licence when they differ. An init
+// with nothing to rewrite, or one that cannot be parsed, comes back as it was.
+func RewriteInitLicenseURL(init []byte, licenseURL string) []byte {
+	top, err := mp4box.Parse(init, 0, len(init))
+	if err != nil {
+		return init
+	}
+	out := make([]byte, 0, len(init))
+	for _, b := range top {
+		box := init[b.Start:b.End]
+		switch b.Type {
+		case "pssh":
+			box = servedPSSHBox(box, licenseURL)
+		case "moov":
+			kids, err := mp4box.Children(init, b, 0)
+			if err != nil {
+				return init
+			}
+			var body []byte
+			for _, k := range kids {
+				kid := init[k.Start:k.End]
+				if k.Type == "pssh" {
+					kid = servedPSSHBox(kid, licenseURL)
+				}
+				body = append(body, kid...)
+			}
+			if !bytes.Equal(body, init[b.Body:b.End]) {
+				box = mp4box.Make("moov", body)
+			}
+		}
+		out = append(out, box...)
+	}
+	return out
+}
+
+// servedPSSHBox is rewritePSSHBox, with a box that cannot hold the new URL
+// kept as it was, as the manifest keeps its element.
+func servedPSSHBox(box []byte, licenseURL string) []byte {
+	out, err := rewritePSSHBox(box, licenseURL)
+	if err != nil {
+		return box
+	}
+	return out
+}
+
+// rewritePSSHBox rewrites the PlayReady Object that is the data of a PlayReady
+// pssh box. Another DRM system's box, and data that is no well-formed pssh
+// box, come back as they were.
+func rewritePSSHBox(box []byte, newLAURL string) ([]byte, error) {
+	at, ok := playReadyData(box)
+	if !ok {
+		return box, nil
+	}
+	object, err := rewritePlayReadyObject(box[at:], newLAURL)
+	if err != nil {
+		return nil, err
+	}
+	out := append([]byte(nil), box[:at]...)
 	binary.BigEndian.PutUint32(out[at-4:], uint32(len(object)))
 	out = append(out, object...)
 	binary.BigEndian.PutUint32(out, uint32(len(out)))
-	return base64.StdEncoding.EncodeToString(out), nil
+	return out, nil
 }
 
 // playReadySystemID is the SystemID of a PlayReady pssh box,

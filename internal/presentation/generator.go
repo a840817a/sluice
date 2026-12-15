@@ -193,6 +193,13 @@ func initCodecs(path string) string {
 	return strings.Join(codecs, ",")
 }
 
+// PlayReadyInit returns what a channel with its PlayReady switch on serves for
+// the init segment it stored: the same with the licence URL its DASH manifest
+// names.
+func (g *Generator) PlayReadyInit(channelID string, stored []byte) []byte {
+	return manifest.RewriteInitLicenseURL(stored, licenseURL(g.baseURL, channelID, "playready", true))
+}
+
 // licenseURL returns the URL of a channel's DRM license proxy, or "" when
 // that DRM system is disabled for the channel.
 func licenseURL(baseURL, channelID, drmType string, enabled bool) string {

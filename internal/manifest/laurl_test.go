@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
+	"github.com/a840817a/sluice/internal/mp4box"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
@@ -415,5 +416,47 @@ func TestLicenseURLLeavesWhatIsNoPlayReadyPSSH(t *testing.T) {
 	other := `<pssh xmlns="urn:other">` + base64.StdEncoding.EncodeToString(good) + `</pssh>`
 	if got := rewrittenIn(t, other, "https://gw.example.com/l"); got != other {
 		t.Errorf("a pssh element of another namespace changed: %s", got)
+	}
+}
+
+// The PlayReady pssh boxes of an init segment, in the moov or beside it, get
+// the bytes the manifest's cenc:pssh gets; every other box keeps its own.
+func TestRewriteInitLicenseURL(t *testing.T) {
+	const origin, gateway = "https://upstream.example/license", "https://gw.example.com/license/playready"
+	pr := func(url string) []byte {
+		return psshBox(playReadySystem, nil, proObject(utf16LE(strings.Replace(wrmHeader, origin, url, 1))))
+	}
+	wv := psshBox(widevineSystem, nil, []byte("widevine"))
+	init := func(prs ...[]byte) []byte {
+		return bytes.Join([][]byte{
+			mp4box.Make("ftyp", []byte("iso6")),
+			mp4box.Make("moov", mp4box.Make("mvhd", []byte("time")), prs[0], wv, mp4box.Make("trak", []byte("\x00\x00\x00\x0cpsshkept"))),
+			prs[1],
+		}, nil)
+	}
+	got := RewriteInitLicenseURL(init(pr(origin), pr(origin)), gateway)
+	if !bytes.Equal(got, init(pr(gateway), pr(gateway))) {
+		t.Errorf("got %q\nwant %q", got, init(pr(gateway), pr(gateway)))
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	if el := rewrittenIn(t, "<cenc:pssh>"+b64(pr(origin))+"</cenc:pssh>", gateway); !strings.Contains(el, b64(pr(gateway))) {
+		t.Errorf("the manifest's pssh differs from the init's: %s", el)
+	}
+
+	good := init(pr(origin), pr(origin))
+	badKid := bytes.Clone(good)
+	badKid[bytes.Index(badKid, []byte("mvhd"))-1]++ // mvhd now runs into the pssh
+	for name, in := range map[string][]byte{
+		"no PlayReady pssh":        init(wv, wv),
+		"a moov with a bad child":  badKid,
+		"bytes after the last box": append(bytes.Clone(good), 1, 2, 3),
+		"nothing":                  {},
+	} {
+		if got := RewriteInitLicenseURL(in, gateway); !bytes.Equal(got, in) {
+			t.Errorf("%s: got %q\nwant it unchanged", name, got)
+		}
+	}
+	if got := RewriteInitLicenseURL(good, strings.Repeat("u", 0x8000)); !bytes.Equal(got, good) {
+		t.Error("an init whose pssh cannot hold the URL changed")
 	}
 }
