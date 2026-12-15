@@ -106,15 +106,16 @@ func TestServedTrackWithNothingStored(t *testing.T) {
 		{"static, the origin gives a duration", byDuration, ModeStatic, false},
 		{"static, the origin gives a SegmentTimeline", byTimeline, ModeStatic, false},
 	} {
-		// One of the audio and the video is stored; the other and the
-		// subtitles are not.
-		for _, stored := range []track{audio("p0", "a0", nos(5, 7)), video("p0", "v0", nos(5, 7))} {
+		// One of the audio and the video is stored, for longer than a
+		// manifest that lists as live waits for the other (startTogether);
+		// the other and the subtitles are not.
+		for _, stored := range []track{audio("p0", "a0", nos(5, 10)), video("p0", "v0", nos(5, 10))} {
 			unstored := map[string]uint64{"v0": 90000, "a0": 48000, "t0": 1000}
 			delete(unstored, stored.repID)
 			t.Run(tc.name+", "+stored.repID+" stored", func(t *testing.T) {
 				snap := publish(t, index.PublishAVBarrier, at(8, stored)...)
 				got := serve(t, tc.origin, snap, holeConfig(tc.mode))
-				got.lists(t, "p0/"+stored.repID, 5, 6, 7)
+				got.lists(t, "p0/"+stored.repID, nums(5, 10)...)
 
 				named := templates(t, got.raw)
 				if !tc.named {
@@ -235,9 +236,10 @@ func TestDynamicManifestLeavesOutAnUnstoredSibling(t *testing.T) {
 			}
 		})
 		t.Run(name+", nothing of the set is stored", func(t *testing.T) {
-			snap := publish(t, index.PublishAVBarrier, at(8, audio("p0", "a0", nos(1, 3)))...)
+			// More than a manifest that lists as live waits for the video.
+			snap := publish(t, index.PublishAVBarrier, at(8, audio("p0", "a0", nos(1, 6)))...)
 			got := serve(t, origin, snap, holeConfig(mode))
-			got.lists(t, "p0/a0", 1, 2, 3)
+			got.lists(t, "p0/a0", nums(1, 6)...)
 			for _, id := range []string{"v0", "v1"} {
 				if !names(got.raw, id) {
 					t.Errorf("the manifest does not name %s, though nothing of its set is stored:\n%s", id, got.raw)

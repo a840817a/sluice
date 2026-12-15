@@ -206,17 +206,19 @@ func listedBySet(t *testing.T, mpd []byte) map[string][]uint64 {
 // after the hole, and lists both tracks again when the origin delivers what it
 // held back.
 func TestDASHLiveManifestWaitsForATrackBehindAHole(t *testing.T) {
-	// The origin holds back every video segment and audio segment 2. At
-	// first it also holds back audio from 6, so the gateway stores audio 1
-	// and 3 to 5: six seconds after the hole.
-	const audioTo5, audioTo10, everything = 0, 1, 2
+	// The origin holds back every video segment and audio segment 3. At
+	// first it also holds back audio from 8, so the gateway stores audio 1,
+	// 2 and 4 to 7: eight seconds after the hole, and twelve of audio in
+	// all, more than a live manifest lists nothing for while the video has
+	// not started.
+	const audioTo7, audioTo10, everything = 0, 1, 2
 	var let atomic.Int32
 	origin := liveAudioVideoOrigin(t, func() string { return "<Label>Main</Label>" }, func(rep string, n int) bool {
 		switch let.Load() {
-		case audioTo5:
-			return rep == "v0" || n == 2 || n > 5
+		case audioTo7:
+			return rep == "v0" || n == 3 || n > 7
 		case audioTo10:
-			return rep == "v0" || n == 2
+			return rep == "v0" || n == 3
 		}
 		return false
 	})
@@ -231,17 +233,17 @@ func TestDASHLiveManifestWaitsForATrackBehindAHole(t *testing.T) {
 		return listedBySet(t, body)
 	}
 
-	for _, n := range []int{1, 3, 4, 5} {
+	for _, n := range []int{1, 2, 4, 5, 6, 7} {
 		f.waitServed(fmt.Sprintf("/v1/channels/%s/segments/p0/a0/%09d.m4s", id, n))
 	}
-	if got, want := listed(), map[string][]uint64{"video": nil, "audio": {1}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("with audio 1 and 3 to 5 stored and no video, the manifest lists %v, want %v", got, want)
+	if got, want := listed(), map[string][]uint64{"video": nil, "audio": {1, 2}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with audio 1, 2 and 4 to 7 stored and no video, the manifest lists %v, want %v", got, want)
 	}
 
-	// Audio 3 to 10 is sixteen seconds: the video is waited for no longer.
+	// Audio 4 to 10 is fourteen seconds: the video is waited for no longer.
 	let.Store(audioTo10)
-	waitFor(t, "the manifest to list the audio alone, from segment 3", func() bool {
-		return reflect.DeepEqual(listed(), map[string][]uint64{"audio": {3, 4, 5, 6, 7, 8, 9, 10}})
+	waitFor(t, "the manifest to list the audio alone, from segment 4", func() bool {
+		return reflect.DeepEqual(listed(), map[string][]uint64{"audio": {4, 5, 6, 7, 8, 9, 10}})
 	})
 
 	let.Store(everything)

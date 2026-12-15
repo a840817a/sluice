@@ -31,6 +31,9 @@ import (
 // the numbers alone, so a period without one lists what the index holds, even
 // where its time goes back.
 //
+// A manifest that lists as live first starts the audio and the video of
+// each period together (startTogether), before any of the above.
+//
 // A cut of the newest run waits for the tracks. Audio and video are not stored in step, so
 // one can be listed past a hole before the other has a segment there, and the
 // cut would then leave that AdaptationSet out: a player that loads such a
@@ -98,17 +101,16 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 		dynamic: cfg.Mode.dynamic(),
 	}
 
-	// What each Representation holds, before any cut: what the live window
-	// shows of the index, or all of it.
+	// What each Representation holds, before any cut: all the index holds of
+	// it, from where the audio and video of its period start together
+	// (startTogether), and of that what the live window shows.
 	members := make([][]member, len(orig.Periods))
+	stored := make([]bool, len(orig.Periods)+1) // whether a period or one after it holds a segment
 	for i, period := range orig.Periods {
 		for _, as := range period.AdaptationSets {
 			for _, rep := range as.Representations {
 				key := repKey{period.ID, as.ID, rep.ID}
 				segs := snap.Published(period.ID, as.ID, rep.ID)
-				if cfg.Mode == ModeLive {
-					segs = projectPublishedSegments(segs, cfg)
-				}
 				m := member{
 					key:    key,
 					text:   as.MediaType == imdp.MediaText,
@@ -116,6 +118,22 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 				}
 				run.lists[key] = servedList{segs: segs, text: m.text, offset: m.offset}
 				members[i] = append(members[i], m)
+				stored[i] = stored[i] || len(segs) > 0
+			}
+		}
+	}
+	for i := len(orig.Periods) - 1; i >= 0; i-- {
+		stored[i] = stored[i] || stored[i+1]
+	}
+	for i, period := range orig.Periods {
+		if !fromOldest {
+			startTogether(period, members[i], run.lists, stored[i+1])
+		}
+		if cfg.Mode == ModeLive {
+			for _, m := range members[i] {
+				list := run.lists[m.key]
+				list.segs = projectPublishedSegments(list.segs, cfg)
+				run.lists[m.key] = list
 			}
 		}
 		anchorPeriod(run.lists, members[i])
@@ -263,6 +281,141 @@ func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists ma
 		}
 	}
 	return waits
+}
+
+// startTogether makes the audio and the video of period start together in
+// lists, which hold what the index stores of each of members. It is for a
+// manifest that lists as live (GeneratorConfig.listsAsLive).
+//
+// The audio and video of a source do not start in step: one can be stored
+// for seconds before the other has a segment. Listed as stored, the period
+// then starts with one of them alone. A player that loads it buffers that
+// one up to its goal and waits there for the other, whose first segment lies
+// further on than the goal reaches: Shaka 5.3.7 with its default goal of
+// 10 s never played a channel whose video started 14 s after its audio.
+//
+// So the period lists audio and video from where the later of the two
+// starts: of each Representation the leading segments that lie before that
+// time by more than half are left out, and text is clipped to it.
+//
+// Until both hold a segment from there on, the period does not list the two
+// as stored. While only one of them holds a segment at all, it lists
+// nothing, as if nothing were stored yet. While the later one has started
+// and the earlier holds nothing there yet, it lists the earlier as stored
+// and nothing of the later. Either wait ends when the one waited on holds
+// more than liveCutWait of media: the other is then taken not to come, and
+// the period lists what is stored. It ends at once when laterStored says a
+// later period holds a segment.
+//
+// "Audio" and "video" are each every AdaptationSet of that type together: a
+// second audio AdaptationSet that starts later, or never, moves nothing,
+// since the period can be played without it. A period that names only audio
+// or only video has nothing to wait for, and a Representation whose
+// segments carry no timing cannot say where it starts, so its period is
+// left as stored. Only leading segments are left out, so a period whose
+// time goes back keeps what follows.
+func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey]servedList, laterStored bool) {
+	// What is stored of the video, and of the audio.
+	type extent struct {
+		named, stored bool
+		start         float64 // where its earliest first segment starts
+		held          float64 // the media of the Representation that holds most, in seconds
+		left          bool    // a Representation holds a segment from the common start on
+	}
+	var video, audio extent
+	of := make(map[repKey]*extent)
+	for _, as := range period.AdaptationSets {
+		var e *extent
+		switch as.MediaType {
+		case imdp.MediaVideo:
+			e = &video
+		case imdp.MediaAudio:
+			e = &audio
+		default:
+			continue
+		}
+		for _, rep := range as.Representations {
+			key := repKey{period.ID, as.ID, rep.ID}
+			e.named, of[key] = true, e
+			segs := lists[key].segs
+			if len(segs) == 0 {
+				continue
+			}
+			if !timed(segs) {
+				return
+			}
+			if start := segs[0].StartSec(); !e.stored || start < e.start {
+				e.start = start
+			}
+			var held float64
+			for _, seg := range segs {
+				held += seg.EndSec() - seg.StartSec()
+			}
+			e.held, e.stored = max(e.held, held), true
+		}
+	}
+	if !video.named || !audio.named || !video.stored && !audio.stored {
+		return
+	}
+
+	// Where both start, and how many leading segments of each member lie
+	// before it.
+	start := video.start
+	if !video.stored || audio.stored && audio.start > start {
+		start = audio.start
+	}
+	leading := make(map[repKey]int)
+	for _, m := range members {
+		segs := lists[m.key].segs
+		n := 0
+		for n < len(segs) && segs[n].Timescale > 0 && startsBefore(segs[n], start, m.text) {
+			n++
+		}
+		leading[m.key] = n
+		if e := of[m.key]; e != nil && n < len(segs) {
+			e.left = true
+		}
+	}
+
+	if video.left && audio.left {
+		for _, m := range members {
+			list := lists[m.key]
+			list.segs = list.segs[leading[m.key]:]
+			lists[m.key] = list
+		}
+		return
+	}
+	// The one that starts later holds its first segment there, so exactly
+	// one of them holds nothing from start on: the other is waited on.
+	behind, on := &video, &audio
+	if video.left {
+		behind, on = &audio, &video
+	}
+	if laterStored || on.held > liveCutWait.Seconds() {
+		return
+	}
+	for _, m := range members {
+		// The one behind is listed as stored, when it holds anything, with
+		// the text; the one waited on, and with nothing behind the text too,
+		// is not listed.
+		if behind.stored && of[m.key] != on {
+			continue
+		}
+		list := lists[m.key]
+		list.segs = nil
+		lists[m.key] = list
+	}
+}
+
+// startsBefore reports whether seg lies before start, where the audio and
+// video of its period start together: more than half of it does, the measure
+// by which the A/V barrier takes a segment of one to belong with a segment
+// of the other, or all of it for text, which is clipped as a cut clips it.
+func startsBefore(seg index.SegmentState, start float64, text bool) bool {
+	if text {
+		return seg.EndSec() <= start
+	}
+	return 2*(seg.EndSec()-start) < seg.EndSec()-seg.StartSec()
 }
 
 // member is one Representation of a Period, as serveRun sees it.
