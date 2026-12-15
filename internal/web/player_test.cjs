@@ -149,6 +149,12 @@ class Player extends Events {
   }
   isLive() { return this.live; }
   seekRange() { return this.range; }
+  // What is buffered and the segments of each variant, as Shaka gives them;
+  // see shortAudio.
+  buffered = { audio: [], video: [] };
+  manifest = null;
+  getBufferedInfo() { return this.buffered; }
+  getManifest() { return this.manifest; }
   async load(url, start) {
     this.loads.push({ url, start });
     this.emit('manifestparsed');
@@ -441,7 +447,9 @@ const LIVE_ENDED = { liveEnded: true, paused: true, busy: false, unloads: 0 };
 
 test('a session stuck when its channel turned VOD ends instead of reloading, whatever the video reported', async t => {
   const told = { waiting: h => h.video.emit('waiting'), nothing: () => {},
-    'playing while the rate is 0': h => { h.video.emit('waiting'); h.video.emit('playing'); } };
+    'playing while the rate is 0': h => { h.video.emit('waiting'); h.video.emit('playing'); },
+    // A seek to where the source never got, which nothing will complete.
+    'a seek that never ends': h => { h.video.seeking = true; h.video.emit('seeking'); h.video.emit('waiting'); } };
   for (const [name, report] of Object.entries(told)) {
     const h = await turnedSession(t);
     assert.deepEqual([h.state().live, h.state().liveEnded], [false, false], `${name}: turning alone ends nothing`);
@@ -506,8 +514,9 @@ test('a paused, seeking or dragged session that turned VOD is not stuck', async 
   const h = await turnedSession(t);
   h.video.pause(); await h.clock.advance(20000);
   assert.equal(h.state().liveEnded, false, 'paused');
-  h.video.paused = false; h.video.seeking = true; await h.clock.advance(20000);
-  assert.equal(h.state().liveEnded, false, 'seeking');
+  h.video.paused = false; h.video.seeking = true;
+  for (let at = 60; at < 80; at++) { h.video.currentTime = at; await h.clock.advance(1000); }
+  assert.equal(h.state().liveEnded, false, 'seeking on');
   h.video.seeking = false; h.context.isDragging = true; await h.clock.advance(20000);
   assert.equal(h.state().liveEnded, false, 'dragged');
   h.context.isDragging = false; await h.clock.advance(12000);
@@ -570,6 +579,140 @@ test('going back or playing on takes the end away, a seek forward does not, and 
   await h.video.play();
   await h.clock.advance(6000);
   assert.equal(h.state().liveEnded, false, 'resumed by the system, and given its eight seconds again');
+});
+
+// A VOD of 100 s playing es, whose segments end at 10 s, beside an en that has
+// them all. A DASH source's last segment is stretched to the end of the VOD by
+// Shaka, an HLS source's is not.
+function shortAudio(player, { stretched = true, tracks = 2, ends = 10 } = {}) {
+  const refs = (end, last) => Array.from({ length: end / 2 }, (_, i) => {
+    const endTime = last && i === end / 2 - 1 ? last : i * 2 + 2;
+    return { getStartTime: () => i * 2, getEndTime: () => endTime };
+  });
+  player.av = true;
+  player.audioTracks = [audioTrack('es'), audioTrack('en')].slice(0, tracks);
+  player.tracks = player.audioTracks.map((a, i) => ({ id: 7 + i, height: 90, bandwidth: 1, language: a.language, audio: i, active: i === 0 }));
+  player.audioTracks[0].active = true;
+  player.manifest = { variants: [{ id: 8, audio: { segmentIndex: refs(100) } },
+    { id: 7, audio: { segmentIndex: refs(ends, stretched && 100) } }] };
+  player.buffered = { audio: [{ start: 0, end: ends + 0.05 }], video: [{ start: 0, end: 40 }] };
+}
+const rebufferingGoal = h => h.player.configs.findLast(c => c.streaming?.rebufferingGoal !== undefined).streaming.rebufferingGoal;
+
+test('an audio that stops long before the VOD plays to its last second, and the page then says so instead of reloading', async t => {
+  for (const stretched of [true, false]) {
+    const h = await harness(t);
+    shortAudio(h.player, { stretched });
+    await h.playback.start();
+    h.video.currentTime = 4; h.player.emit('buffering', { buffering: true });
+    assert.equal(rebufferingGoal(h), 10);
+    await h.clock.advance(2000);
+    // Shaka 5.3.7 never lets go of a playback it holds once the goal is 0.
+    assert.equal(rebufferingGoal(h), 0.5, 'Shaka no longer waits for ten seconds that never come');
+    const configured = h.player.configs.length;
+    await h.clock.advance(4000);
+    assert.equal(h.state().audioOver, false, 'standing still before its end is another matter');
+    for (let at = 5; at < 10; at += 0.7) {
+      h.video.currentTime = at; h.video.emit('timeupdate');
+      await h.clock.advance(700);
+      assert.equal(h.state().audioOver, false, `playing at ${at}`);
+    }
+    for (const at of [9.1, 9.4, 9.7]) {
+      h.video.currentTime = at; h.video.emit('timeupdate');
+      await h.clock.advance(1000);
+      assert.equal(h.state().audioOver, false, `still playing at ${at}`);
+    }
+    h.video.currentTime = 9.97; h.video.emit('waiting');
+    await h.clock.advance(4000);
+    assert.equal(h.state().audioOver, true);
+    await h.clock.advance(120000);
+    assert.deepEqual([h.state().audioOver, h.player.unloads, h.video.paused, h.video.currentTime], [true, 0, false, 9.97]);
+    assert.equal(h.player.configs.length, configured, 'Shaka is told once');
+    // The other audio plays on from here, and waits as any VOD does.
+    h.player.buffered.audio = [{ start: 0, end: 40 }];
+    h.playback.chooseAudio((await tracksModule).audioKeys(h.player.audioTracks)[1]);
+    assert.equal(h.state().audioOver, false);
+    await h.clock.advance(2000);
+    assert.equal(rebufferingGoal(h), 10);
+  }
+});
+
+test('a viewer beyond the end of a short audio is told too, until they seek or pause', async t => {
+  const h = await harness(t);
+  shortAudio(h.player);
+  await h.playback.start();
+  h.video.currentTime = 50; h.video.seeking = true;
+  await h.clock.advance(4000);
+  assert.equal(h.state().audioOver, true);
+  h.playback.seek(3);
+  assert.equal(h.state().audioOver, false);
+  h.video.seeking = false; h.video.currentTime = 50;
+  await h.clock.advance(4000);
+  assert.equal(h.state().audioOver, true);
+  h.video.pause();
+  assert.equal(h.state().audioOver, false);
+  // An HLS audio has no segment there, so Shaka buffers nothing of it.
+  const hls = await harness(t);
+  shortAudio(hls.player, { stretched: false });
+  hls.player.buffered.audio = [];
+  await hls.playback.start();
+  hls.video.currentTime = 50; hls.video.seeking = true;
+  await hls.clock.advance(4000);
+  assert.equal(hls.state().audioOver, true);
+});
+
+test('a short audio still plays to its end after a reload', async t => {
+  const h = await harness(t);
+  shortAudio(h.player);
+  h.player.startVariants = () => {};
+  await h.playback.start();
+  h.video.currentTime = 4;
+  await h.clock.advance(2000);
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.unloads, rebufferingGoal(h)], [1, 10]);
+  await h.clock.advance(2000);
+  assert.equal(rebufferingGoal(h), 0.5);
+});
+
+test('a live stream whose audio stops is not told to have run out of it, nor is one that turned VOD', async t => {
+  const h = await harness(t, { live: true });
+  shortAudio(h.player);
+  h.player.range = { start: 0, end: 100 };
+  h.player.startVariants = () => {};
+  await h.playback.start();
+  h.video.currentTime = 9.95; h.video.emit('waiting');
+  await h.clock.advance(6000);
+  assert.deepEqual([h.state().audioOver, rebufferingGoal(h)], [false, 2]);
+  await h.clock.advance(6000);
+  assert.deepEqual([h.state().audioOver, h.player.unloads], [false, 1], 'recovered as any live stall');
+  const turned = await turnedSession(t);
+  shortAudio(turned.player);
+  turned.video.currentTime = 9.95;
+  await turned.clock.advance(6000);
+  assert.equal(turned.state().audioOver, false);
+  await turned.clock.advance(6000);
+  assert.deepEqual(turned.ended(), LIVE_ENDED);
+});
+
+test('a stall that is not the end of a short audio is recovered as before', async t => {
+  const cases = {
+    'audio still to come': h => { h.player.activate(h.player.tracks[1]); h.player.buffered.audio = [{ start: 0, end: 10 }]; },
+    'the only audio': h => shortAudio(h.player, { tracks: 1 }),
+    'audio that ends with the VOD': h => shortAudio(h.player, { ends: 90 }),
+    'nothing known of the audio': h => { h.player.manifest = null; },
+    'an audio with a hole it plays past': h => { h.player.manifest.variants[1].audio.segmentIndex.push({ getStartTime: () => 19, getEndTime: () => 100 }); },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const h = await harness(t);
+    shortAudio(h.player);
+    h.player.startVariants = () => {};
+    change(h);
+    await h.playback.start();
+    h.video.currentTime = h.player.buffered.audio[0].end - 0.1; h.video.emit('waiting');
+    await h.clock.advance(12000);
+    assert.deepEqual([rebufferingGoal(h), h.state().audioOver, h.player.unloads], [10, false, 1], name);
+  }
 });
 
 test('AV resync waits for a playback-ready event or a hidden video', async t => {
@@ -4290,6 +4433,21 @@ test('the iPhone fullscreen path leaves an ended video ended: no resume, replay 
   assert.match(PLAYER_HTML, /<svg id="ico-replay" viewBox="0 0 24 24" style="display:none">/);
 });
 
+test('a page whose audio ran out says to choose another, without a spinner that promises more', async t => {
+  const pg = await keyboardPage(t);
+  const spinner = pg.el('spinner'), msg = pg.el('spinner-msg');
+  const state = more => pg.playback.emit({ type: 'state', state: { ...LOADING, loading: false, ready: true, ...more } });
+  const look = () => [spinner.classList.contains('show'), spinner.classList.contains('still'), msg.textContent];
+  state({ busy: true, audioOver: true });
+  assert.deepEqual(look(), [true, true, '這個音軌到這裡就結束了，請改選其他音軌']);
+  state({ busy: true });
+  assert.deepEqual(look(), [true, false, '']);
+  state({ audioOver: true });
+  assert.deepEqual(look(), [true, true, '這個音軌到這裡就結束了，請改選其他音軌'], 'also when nothing is being waited for');
+  state({});
+  assert.deepEqual(look(), [false, false, '']);
+  assert.match(PLAYER_HTML, /#spinner\.still svg \{ display: none; \}/);
+});
 
 // ── A live stream that ended ────────────────────────────────────────────────
 async function liveEndedPage(t) {
