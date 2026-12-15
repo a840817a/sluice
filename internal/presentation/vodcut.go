@@ -34,11 +34,12 @@ func (g *Generator) VODCuts(ch Channel, snap index.Snapshot) []string {
 	}
 
 	if ch.Tracks.ServesHLS && ch.Tracks.Ready {
+		variants, renditions, _ := vodHLSTracks(ch, snap)
 		var repIDs []string
-		for _, v := range offeredVariants(ch, snap, ch.Tracks.Variants) {
+		for _, v := range variants {
 			repIDs = append(repIDs, v.RepID)
 		}
-		for _, r := range ch.Tracks.Renditions {
+		for _, r := range renditions {
 			repIDs = append(repIDs, r.RepID)
 		}
 		// Renditions that end at one place are named together, in the order
