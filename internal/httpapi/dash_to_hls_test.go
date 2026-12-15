@@ -91,6 +91,8 @@ func TestClearDASHServesHLS(t *testing.T) {
 	// Wait for the video rep to publish, then read the master.
 	vpl := f.waitPlaylist("/v1/channels/d2h/media/v0.m3u8", 1)
 	apl := f.waitPlaylist("/v1/channels/d2h/media/a0.m3u8", 1)
+	// A live master does not list a variant with nothing stored yet.
+	f.waitPlaylist("/v1/channels/d2h/media/v1.m3u8", 1)
 
 	// Media playlists are fMP4: EXT-X-MAP + .m4s segments.
 	for name, pl := range map[string]string{"v0": vpl, "a0": apl} {
