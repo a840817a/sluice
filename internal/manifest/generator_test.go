@@ -1,9 +1,7 @@
 package manifest
 
 import (
-	"encoding/base64"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -48,31 +46,15 @@ func TestGenerateStaticMPD(t *testing.T) {
 		t.Error("ContentProtection elements missing from output")
 	}
 
-	// Gateway license URL must appear inside the mspr:pro blob.
-	// The <pro> element contains base64(UTF-16LE XML) — decode and verify.
-	re := regexp.MustCompile(`<(?:\w+:)?pro[^>]*>([A-Za-z0-9+/=\s]+)</(?:\w+:)?pro>`)
-	proMatches := re.FindAllStringSubmatch(xml, -1)
-	if len(proMatches) == 0 {
-		t.Fatal("no <pro> elements found in output")
+	// Every LA_URL inside the PlayReady Objects is the gateway's.
+	urls := laURLsIn(t, xml)
+	if len(urls) == 0 {
+		t.Fatal("no LA_URL found in output")
 	}
-	found := false
-	for _, m := range proMatches {
-		b64 := strings.TrimSpace(m[1])
-		raw, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil {
-			continue
+	for _, u := range urls {
+		if !strings.Contains(u, "v1/channels/ch1/license") {
+			t.Errorf("LA_URL = %q, want the gateway's licence proxy", u)
 		}
-		decoded, err := utf16LEToString(raw)
-		if err != nil {
-			continue
-		}
-		if strings.Contains(decoded, "v1/channels/ch1/license") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Error("gateway license URL not found inside any mspr:pro blob")
 	}
 }
 

@@ -250,9 +250,10 @@ func TestDASHDecryptAllKeysServesClear(t *testing.T) {
 	}
 }
 
-// wrmHeaderUTF16 is a PlayReady header object as an mspr:pro element carries
-// it: UTF-16LE, base64.
-func wrmHeaderUTF16(laURL string) string {
+// playReadyObject is a PlayReady Object as an mspr:pro element carries it: one
+// record with the PlayReady Header in UTF-16LE, behind the object's lengths,
+// in base64.
+func playReadyObject(laURL string) string {
 	xml := `<WRMHEADER xmlns="http://schemas.microsoft.com/DRM/2007/03/PlayReadyHeader" version="4.0.0.0">` +
 		`<DATA><PROTECTINFO><KEYLEN>16</KEYLEN><ALGID>AESCTR</ALGID></PROTECTINFO>` +
 		`<KID>ICAgICAgICAgICAgICAgIA==</KID><LA_URL>` + laURL + `</LA_URL></DATA></WRMHEADER>`
@@ -260,9 +261,15 @@ func wrmHeaderUTF16(laURL string) string {
 	for _, u := range utf16.Encode([]rune(xml)) {
 		b = binary.LittleEndian.AppendUint16(b, u)
 	}
-	return base64.StdEncoding.EncodeToString(b)
+	o := binary.LittleEndian.AppendUint32(nil, uint32(len(b)+10))
+	o = binary.LittleEndian.AppendUint16(o, 1) // records
+	o = binary.LittleEndian.AppendUint16(o, 1) // the PlayReady Header's type
+	o = binary.LittleEndian.AppendUint16(o, uint16(len(b)))
+	return base64.StdEncoding.EncodeToString(append(o, b...))
 }
 
+// laURLs returns the LA_URL of each PlayReady Object in an MPD, and fails the
+// test for an object whose length is not what it says.
 func laURLs(t *testing.T, mpd string) []string {
 	t.Helper()
 	var out []string
@@ -270,6 +277,9 @@ func laURLs(t *testing.T, mpd string) []string {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(m[1]))
 		if err != nil || len(raw)%2 != 0 {
 			t.Fatalf("pro blob does not decode: %v", err)
+		}
+		if says := binary.LittleEndian.Uint32(raw); int(says) != len(raw) {
+			t.Errorf("the PlayReady Object says it is %d bytes and is %d", says, len(raw))
 		}
 		u := make([]uint16, len(raw)/2)
 		for i := range u {
@@ -295,7 +305,7 @@ func TestDASHDecryptMissingKeyKeepsAdaptationSetEncrypted(t *testing.T) {
 			`xmlns:cenc="urn:mpeg:cenc:2013" xmlns:mspr="urn:microsoft:playready"`, 1)
 		audio := strings.Index(mpd, "<!-- Audio -->")
 		pr := `<ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95" value="MSPR 2.0">` +
-			`<mspr:pro>` + wrmHeaderUTF16(licenseServer) + `</mspr:pro></ContentProtection>`
+			`<mspr:pro>` + playReadyObject(licenseServer) + `</mspr:pro></ContentProtection>`
 		at := audio + strings.Index(mpd[audio:], "<SegmentTemplate")
 		return mpd[:at] + pr + "\n      " + mpd[at:]
 	}
