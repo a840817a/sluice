@@ -234,6 +234,12 @@ func TestRewriteLAURLOfDataThatIsNoPlayReadyObject(t *testing.T) {
 		"a record past the end":    damaged(func(o []byte) []byte { o[8]++; return o }),
 		"a record missing":         damaged(func(o []byte) []byte { o[4]++; return o }),
 		"bytes after the records":  damaged(func(o []byte) []byte { o[4]--; return o }),
+		"half a record header": damaged(func(o []byte) []byte {
+			o[4]++
+			o = append(o, 3, 0, 0)
+			binary.LittleEndian.PutUint32(o, uint32(len(o)))
+			return o
+		}),
 	} {
 		got, err := RewriteLAURL(base64.StdEncoding.EncodeToString(in), gateway)
 		if err != nil {
@@ -262,7 +268,13 @@ func TestRewriteLAURLLeavesOrRefuses(t *testing.T) {
 			t.Errorf("%s: got %q, %v; want the input back", name, got, err)
 		}
 	}
-	if got, err := RewriteLAURL(proBlob(wrmHeader), strings.Repeat("u", 0x8000)); err == nil {
+	// The longest record the length field can state, then one character more.
+	fits := strings.Repeat("u", 0xFFFE/2-len("<LA_URL></LA_URL>"))
+	blob := proBlob("<LA_URL>x</LA_URL>")
+	if got, err := RewriteLAURL(blob, fits); err != nil || got != proBlob("<LA_URL>"+fits+"</LA_URL>") {
+		t.Errorf("a record of 65534 bytes: %d characters, %v; want it rewritten", len(got), err)
+	}
+	if got, err := RewriteLAURL(blob, fits+"u"); err == nil {
 		t.Errorf("a record too long for its length field gave %d characters and no error", len(got))
 	}
 	if _, err := RewriteLAURL("not base64!", "https://gw.example.com/license"); err == nil {
