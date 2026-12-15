@@ -158,7 +158,7 @@ afterEach(() => {
 // What items.js imports: the real view modules (set below, once loaded), and a
 // fake api for the file URL.
 const itemsImports = { './api.js': { exportFileURL: id => `/admin/api/exports/${id}/file` } };
-let fmt, itemViewModule, itemView, channelForm, dashboard, exportDrawer;
+let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer;
 before(async () => {
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
     trackSpec: [['TrackStats']], reasonText: [['Reason']], exportErrorText: [['Failure']],
@@ -175,6 +175,10 @@ before(async () => {
     // What an add or an edit sends: a Config (an add may also send an id,
     // which the form does not).
     channelBody: [[], 'Config'], restartFields: [[null, 'PublicConfig']],
+  });
+  channelActions = checkedNamespace(await import('./static/admin/js/channel-actions.mjs'), {
+    actionLabel: [[null, 'ChannelStatus']], actionSpec: [[null, null, 'ChannelInfo']],
+    channelActions: create => opts => create({ ...opts, channel: id => named('ChannelInfo', opts.channel(id)) }),
   });
   dashboard = checkedNamespace(await import('./static/admin/js/dashboard.mjs'), { diskView: [['diskResponse']] });
   exportDrawer = checkedNamespace(await import('./static/admin/js/export-drawer.mjs'), {
@@ -288,8 +292,8 @@ function overlayPage() {
 
 // forms.js, initialised, on a fake document that holds just the elements it
 // looks up by id; channel-form.mjs and format.mjs are the real modules.
-function formsDom({ FormData, config = {}, restartFields = [], history = null, page = overlayPage() } = {}) {
-  let historyNow = history, modeNow = '', stoppedNow = false;
+// channel is the last poll's answer about the one channel there is, less its config.
+function formsDom({ FormData, config = {}, channel = {}, confirm = async () => true, deleteChannel, page = overlayPage() } = {}) {
   const nodes = new Map(), calls = [], messages = [];
   const add = (id, props = {}) => {
     const el = Object.assign(fakeEl(), { id, querySelector: () => null }, props);
@@ -366,20 +370,17 @@ function formsDom({ FormData, config = {}, restartFields = [], history = null, p
     document,
     FormData: FormData || class { entries() { return [['title', 'draft']]; } },
     imports: {
-      './api.js': { createChannel: request(CREATE, 0), updateChannel: request(UPDATE, 1), addKeys: request(KEYS) },
-      './items.js': { configFor: () => named('PublicConfig', config), restartFieldsFor: () => restartFields, historyFor: () => (historyNow && named('HistoryStatus', historyNow)), modeFor: () => modeNow, isStopped: () => stoppedNow, fillError: items.fillError },
+      './api.js': { createChannel: request(CREATE, 0), updateChannel: request(UPDATE, 1), addKeys: request(KEYS), deleteChannel },
+      './items.js': { channelFor: () => named('ChannelInfo', { status: {}, ...channel, config }), fillError: items.fillError },
       './channel-form.mjs': channelForm,
-      './dialog.js': { confirmAction: async () => true },
+      './dialog.js': { confirmAction: confirm },
       './format.mjs': fmt,
       './overlay.js': page.overlayNs,
     },
   });
-  // A test may replace configFor; what it answers is a PublicConfig too.
-  let configFor = ctx.configFor;
-  Object.defineProperty(ctx, 'configFor', { get: () => id => named('PublicConfig', configFor(id)), set: fn => { configFor = fn; }, configurable: true });
   ctx.configure({ message: (...args) => messages.push(args), changed() {} });
   ctx.initForms();
-  return { ctx, page, mounts, node: id => nodes.get(id), setHistory: v => { historyNow = v; }, setMode: v => { modeNow = v; }, setStopped: v => { stoppedNow = v; }, calls, messages, submit: id => nodes.get(id).listeners.submit({ preventDefault() {} }) };
+  return { ctx, page, mounts, node: id => nodes.get(id), calls, messages, submit: id => nodes.get(id).listeners.submit({ preventDefault() {} }) };
 }
 
 test('busy while in flight', async () => {
@@ -734,7 +735,7 @@ test('markFilter presses the active pill only, and 異常 comes right after 全�
 });
 
 test('the edit drawer warns of a restart only while a restart-forcing field differs', () => {
-  const h = formsDom({ config: { title: '舊標題', source_url: 'https://a.example/x.mpd' }, restartFields: ['source_url'] });
+  const h = formsDom({ config: { title: '舊標題', source_url: 'https://a.example/x.mpd' }, channel: { restart_fields: ['source_url'] } });
   const note = h.node('editRestartNote'), form = h.node('editForm');
   h.ctx.openEdit('a');
   assert.equal(note.hidden, true, 'nothing changed yet');
@@ -1253,7 +1254,7 @@ function exportsDom({ page = overlayPage() } = {}) {
     document,
     imports: {
       './api.js': api,
-      './items.js': { configFor: id => named('PublicConfig', { title: `<b>${id}</b>` }), renderExportRows: items.renderExportRows, fillError: items.fillError },
+      './items.js': { channelFor: id => (id === 'gone' ? null : named('ChannelInfo', { config: { title: `<b>${id}</b>` } })), renderExportRows: items.renderExportRows, fillError: items.fillError },
       './dialog.js': dialog,
       './export-drawer.mjs': exportDrawer,
       './format.mjs': fmt,
@@ -1816,6 +1817,13 @@ test('renderItems draws an item on the real templates, Exports rows included', (
   draw([]);
   assert.equal(refOf('vod', 'exportsBox').hidden, true);
   assert.equal(refOf('vod', 'exportsList').children.length, 0);
+});
+
+test('an Export of a channel that left the list opens nothing and says so', () => {
+  const h = exportsDom();
+  h.ctx.openExport('gone');
+  assert.deepEqual(plain(h.messages), [['找不到這個頻道，請重新載入頁面。', 'err']]);
+  assert.deepEqual([h.calls.length, h.page.openIds()], [0, []]);
 });
 
 test('deleting an Export asks first and cancel/delete report the server message', async () => {
@@ -2499,82 +2507,117 @@ test('a failed create shows its error under the field it names, and names the fi
   assert.equal(notes.length, 0);
 });
 
-test('stopping asks first, says what stays, and sends the stop only once confirmed', async () => {
-  const h = formsDom();
-  const asked = [], stopped = [];
-  h.ctx.configFor = () => ({ title: '體育台' });
-  h.ctx.api.stopChannel = async id => { stopped.push(id); };
-  h.ctx.confirmAction = async o => { asked.push(o); return false; };
-  await h.ctx.stopChannel('ch1');
-  assert.deepEqual(stopped, [], 'declining sends nothing');
-  assert.equal(asked[0].title, '停止「體育台」？');
-  assert.equal(asked[0].confirmLabel, '停止');
-  assert.match(asked[0].body.join(''), /觀眾無法播放/);
-  assert.match(asked[0].body.join(''), /設定和已錄下的資料都會保留/);
+// ── The channel actions ─────────────────────────────────────────────────────
 
-  h.ctx.confirmAction = async () => true;
-  await h.ctx.stopChannel('ch1');
-  assert.deepEqual(stopped, ['ch1']);
-  assert.deepEqual(h.messages.at(-1), ['已停止', 'ok']);
+// A channel as the last poll gave it.
+const infoOf = (status, config = {}) => ({ config: { title: '體育台', ...config }, status });
+const LIVE = { running: true, mode: 'live' }, NOT_RUNNING = { running: false, stopped: true }, VOD = { running: true, mode: 'vod' };
+
+test('what an action is called and asks, for each state of the channel', () => {
+  const spec = (action, info, cleanup) => channelActions.actionSpec(action, 'ch1', info, cleanup);
+  const isVOD = { is_vod: true };
+  for (const [name, action, info, title, body, confirmLabel, done, failed] of [
+    ['a live channel is restarted', 'restart', infoOf(LIVE), '重啟「體育台」？',
+      '播放會短暫中斷，頻道會重新連上來源。', '重啟', '已重啟', '重啟失敗'],
+    ['one whose conversion failed is live still', 'restart', infoOf({ running: true, mode: 'vod_failed' }), '重啟「體育台」？',
+      '播放會短暫中斷，頻道會重新連上來源。', '重啟', '已重啟', '重啟失敗'],
+    ['a VOD is loaded again', 'restart', infoOf(VOD, isVOD), '重啟「體育台」？',
+      '播放會短暫中斷，頻道會重新載入已錄下的 VOD。', '重啟', '已重啟', '重啟失敗'],
+    ['a channel that is not running is started', 'restart', infoOf(NOT_RUNNING), '啟動「體育台」？',
+      '頻道會開始擷取來源，之後 gateway 重新啟動時也會自動啟動它。', '啟動', '已啟動', '啟動失敗'],
+    ['so is one that failed to start', 'restart', infoOf({ running: false, start_failure: { message: 'm' } }), '啟動「體育台」？',
+      '頻道會開始擷取來源，之後 gateway 重新啟動時也會自動啟動它。', '啟動', '已啟動', '啟動失敗'],
+    ['a stopped VOD is offered again', 'restart', infoOf(NOT_RUNNING, isVOD), '啟動「體育台」？',
+      '頻道會重新提供已錄下的 VOD，之後 gateway 重新啟動時也會自動啟動它。', '啟動', '已啟動', '啟動失敗'],
+    ['a stop says what stays', 'stop', infoOf(LIVE), '停止「體育台」？',
+      '停止後觀眾無法播放這個頻道。頻道的設定和已錄下的資料都會保留，之後可以按「啟動」重新開始。', '停止', '已停止', '停止失敗'],
+    ['a conversion says what it does', 'vod', infoOf(LIVE), '把「體育台」轉成 VOD？',
+      '頻道會停止擷取直播，把已錄下的片段轉成 VOD。之後可以從「更多」還原成直播。', '轉成 VOD', '已開始轉成 VOD', '轉成 VOD 失敗'],
+    ['a retried one that it is a second try', 'vod', infoOf({ running: true, mode: 'vod_failed' }), '再試一次把「體育台」轉成 VOD？',
+      '會用已錄下的片段再試一次。之後可以從「更多」還原成直播。', '重試', '已開始轉成 VOD', '轉成 VOD 失敗'],
+    ['no title: the ID', 'stop', infoOf(LIVE, { title: '' }), '停止「ch1」？',
+      '停止後觀眾無法播放這個頻道。頻道的設定和已錄下的資料都會保留，之後可以按「啟動」重新開始。', '停止', '已停止', '停止失敗'],
+  ]) assert.deepEqual(spec(action, info), { ask: { title, body: [body], confirmLabel }, done, failed }, name);
+  assert.equal(spec('restart', null).ask.title, '啟動「ch1」？', 'a channel that left the list is asked about by its ID');
 });
 
-test('the restart action starts a channel that is not running, and says so', async () => {
-  const h = formsDom();
-  const asked = [], sent = [];
-  h.ctx.configFor = () => ({ title: '體育台' });
-  h.ctx.api.restartChannel = async id => { sent.push(id); };
-  h.ctx.confirmAction = async o => { asked.push(o); return true; };
-  // The status of a channel with no runtime has no mode.
-  h.setMode('');
-  await h.ctx.restartChannel('ch1');
-  assert.equal(asked[0].title, '啟動「體育台」？');
-  assert.equal(asked[0].confirmLabel, '啟動');
-  assert.ok(!asked[0].body.join('').includes('中斷'), 'nothing is interrupted by a start');
-  assert.deepEqual(sent, ['ch1']);
-  assert.deepEqual(h.messages.at(-1), ['已啟動', 'ok']);
-  h.setMode('live');
-  await h.ctx.restartChannel('ch1');
-  assert.equal(asked[1].title, '重啟「體育台」？');
-  assert.deepEqual(h.messages.at(-1), ['已重啟', 'ok']);
+test('a restore to live says what the resolved history deletes: a window only under on_expire', () => {
+  const ask = (history, cleanup) => channelActions.actionSpec('restore-live', 'ch1', infoOf({ ...VOD, history }, { is_vod: true }), cleanup).ask;
+  const title = '把「體育台」還原成直播？', confirmLabel = '還原成直播';
+  const kept = { title, body: ['頻道會重新開始擷取直播，已錄下的片段不會刪除。'], warning: '', destructive: false, confirmLabel };
+  const deletes = warning => ({ title, body: ['頻道會重新開始擷取直播。'], warning, destructive: true, confirmLabel });
+  const limited = deletes('這個頻道設定為「有上限」：還原後約一分鐘內，超過上限的舊片段就會被刪除，無法復原。');
+  const window = deletes('還原後，頻道一存入新片段，直播視窗以外的舊片段就會被刪除，無法復原。');
+  // '' is before the disk's first answer; it is asked about as on_expire.
+  for (const cleanup of ['', 'disabled', 'on_expire']) {
+    assert.deepEqual(ask({ mode: 'all' }, cleanup), kept, `all, ${cleanup}`);
+    assert.deepEqual(ask({ mode: 'limited', max_age_seconds: 3600 }, cleanup), limited, `limited, ${cleanup}`);
+    assert.deepEqual(ask({ mode: 'window' }, cleanup), cleanup === 'disabled' ? kept : window, `window, ${cleanup}`);
+  }
+  assert.deepEqual(ask(undefined, 'on_expire'), kept, 'a status without history');
 });
 
-test('a failed start says it was a start, a failed restart a restart', async () => {
-  const h = formsDom();
-  h.ctx.configFor = () => ({ title: '體育台' });
-  h.ctx.confirmAction = async () => true;
-  h.ctx.api.restartChannel = async () => { throw Object.assign(new Error('boom'), { code: 'internal_error' }); };
-  h.setMode('');
-  await h.ctx.restartChannel('ch1');
-  assert.deepEqual(plain(h.messages.at(-1)), ['啟動失敗。', 'err', { detail: 'boom' }]);
-  h.setMode('live');
-  await h.ctx.restartChannel('ch1');
-  assert.deepEqual(plain(h.messages.at(-1)), ['重啟失敗。', 'err', { detail: 'boom' }]);
-});
-
-test('converting asks what it does; retrying a failed conversion says it is a second try', async () => {
-  const h = formsDom();
-  const asked = [], sent = [];
-  h.ctx.configFor = () => ({ title: '體育台' });
-  h.ctx.api.transitionToVOD = async id => { sent.push(id); };
-  h.ctx.confirmAction = async o => { asked.push(o); return false; };
-  h.setMode('live');
-  await h.ctx.transitionToVOD('ch1');
-  h.setMode('vod_failed');
-  await h.ctx.transitionToVOD('ch1');
-  assert.deepEqual(sent, [], 'declining sends nothing');
-  assert.deepEqual(plain(asked[0]), {
-    title: '把「體育台」轉成 VOD？',
-    body: ['頻道會停止擷取直播，把已錄下的片段轉成 VOD。之後可以從「更多」還原成直播。'],
-    confirmLabel: '轉成 VOD',
+test('an action is sent once confirmed, says how it went, and refreshes the list only when it was done', async () => {
+  const log = [];
+  let agree = false, refuse = null;
+  const send = name => async id => { log.push([name, id]); if (refuse) throw refuse; };
+  const actions = channelActions.channelActions({
+    api: { restartChannel: send('restart'), stopChannel: send('stop'), transitionToVOD: send('vod'), restoreToLive: send('restore') },
+    confirm: async o => { log.push(['ask', o.title]); return agree; },
+    notify: (...a) => log.push(a), changed: () => log.push(['changed']),
+    channel: () => infoOf(LIVE), cleanup: () => 'on_expire',
   });
-  assert.deepEqual(plain(asked[1]), {
-    title: '再試一次把「體育台」轉成 VOD？',
-    body: ['會用已錄下的片段再試一次。之後可以從「更多」還原成直播。'],
-    confirmLabel: '重試',
+  const run = async action => { log.length = 0; await actions[action]('ch1'); return plain(log); };
+  for (const [action, name, title, done, failed] of [
+    ['restart', 'restart', '重啟「體育台」？', '已重啟', '重啟失敗'],
+    ['stop', 'stop', '停止「體育台」？', '已停止', '停止失敗'],
+    ['vod', 'vod', '把「體育台」轉成 VOD？', '已開始轉成 VOD', '轉成 VOD 失敗'],
+    ['restore-live', 'restore', '把「體育台」還原成直播？', '已還原成直播', '還原成直播失敗'],
+  ]) {
+    agree = false;
+    assert.deepEqual(await run(action), [['ask', title]], `${action}: declining sends nothing and says nothing`);
+    agree = true; refuse = null;
+    assert.deepEqual(await run(action), [['ask', title], [name, 'ch1'], [done, 'ok'], ['changed']], action);
+    refuse = Object.assign(new Error('boom'), { code: 'internal_error' });
+    assert.deepEqual(await run(action), [['ask', title], [name, 'ch1'], [`${failed}。`, 'err', { detail: 'boom' }]], `${action} refused`);
+  }
+  for (const [code, text] of [['wrong_mode', /不能做這個操作/], ['export_active', /匯出/], ['channel_not_running', /沒有在執行/]]) {
+    refuse = Object.assign(new Error('server words'), { code, status: 409 });
+    const [message, kind, { detail }] = (await run('stop')).at(-1);
+    assert.deepEqual([kind, detail], ['err', ''], `${code} has text of its own`);
+    assert.match(message, /^停止失敗：/);
+    assert.match(message, text, code);
+  }
+});
+
+test('a button of the list runs its action on what the last poll said', async () => {
+  const asked = [], sent = [];
+  const send = name => async id => { sent.push([name, id]); };
+  const h = rowsPage({
+    api: { restartChannel: send('restart'), stopChannel: send('stop'), transitionToVOD: send('vod'), restoreToLive: send('restore') },
+    confirm: async o => { asked.push(o); return true; },
   });
-  h.ctx.confirmAction = async () => true;
-  await h.ctx.transitionToVOD('ch1');
-  assert.deepEqual(sent, ['ch1']);
+  const press = async action => {
+    const btn = { dataset: { action }, closest: () => ({ dataset: { channelId: 'v' } }) };
+    h.list.dispatch('click', { target: { closest: () => btn } });
+    await new Promise(r => setImmediate(r));
+  };
+  const vod = { v: infoOf({ ...VOD, history: { mode: 'window' } }, { is_vod: true }) };
+  h.poll(vod, { history_default: DEF_ALL, cleanup: 'disabled' });
+  for (const action of ['restart', 'stop', 'vod', 'restore-live']) await press(action);
+  assert.deepEqual(sent, [['restart', 'v'], ['stop', 'v'], ['vod', 'v'], ['restore', 'v']]);
+  assert.match(asked[0].body[0], /已錄下的 VOD/);
+  assert.deepEqual(h.said, [['已重啟', 'ok'], ['已停止', 'ok'], ['已開始轉成 VOD', 'ok'], ['已還原成直播', 'ok']]);
+  assert.equal(h.refreshes(), 4, 'the list is read again at once after each');
+  assert.equal(asked[3].destructive, false, 'a window deletes nothing under cleanup disabled');
+  h.poll({ v: infoOf(NOT_RUNNING, { is_vod: true, title: '新名' }) });
+  await press('restart');
+  assert.equal(asked[4].title, '啟動「新名」？', 'the newest poll, not the one before');
+  h.poll(vod, { history_default: DEF_ALL, cleanup: 'on_expire' });
+  await press('restore-live');
+  assert.equal(asked[5].destructive, true);
+  h.poll({});
+  assert.equal(h.items.channelFor('v'), null, 'an emptied list keeps no channel');
 });
 
 test('a purge that left data behind says so without a failure lead and keeps the dialog open', async () => {
@@ -2584,13 +2627,12 @@ test('a purge that left data behind says so without a failure lead and keeps the
   assert.equal(fmt.failureText('無法刪除頻道', { message: 'm', code: 'channel_not_found' }).text, '無法刪除頻道：找不到這個頻道，可能已經被刪除。',
     'every other delete failure keeps its lead');
 
-  const h = formsDom();
+  const h = formsDom({ deleteChannel: async () => { throw Object.assign(new Error('server words'), { code: 'purge_incomplete', status: 500 }); } });
   let changed = 0;
   h.ctx.configure({ message: (...args) => h.messages.push(args), changed: () => { changed++; } });
   const box = Object.assign(fakeEl(), { hidden: true });
   h.node('deleteForm').querySelector = sel => (sel === '[data-form-error]' ? box : null);
   h.node('deletePurge').checked = true;
-  h.ctx.api.deleteChannel = async () => { throw Object.assign(new Error('server words'), { code: 'purge_incomplete', status: 500 }); };
   h.ctx.deleteChannel('c');
   await h.submit('deleteForm');
   assert.equal(box.hidden, false);
@@ -2600,7 +2642,8 @@ test('a purge that left data behind says so without a failure lead and keeps the
 });
 
 test('after a purge that left data behind the delete dialog offers only to close', async () => {
-  const h = formsDom();
+  let deleting;
+  const h = formsDom({ config: { title: '體育台' }, deleteChannel: () => deleting() });
   let changed = 0;
   h.ctx.configure({ message: (...args) => h.messages.push(args), changed: () => { changed++; } });
   const box = Object.assign(fakeEl(), { hidden: true });
@@ -2609,12 +2652,13 @@ test('after a purge that left data behind the delete dialog offers only to close
   const cancel = h.node('deleteCancel');
   const overlay = h.node('deleteOverlay');
   const closeClick = { closest: sel => (sel === '[data-action="close-delete"]' ? cancel : null) };
-  const fail = code => { h.ctx.api.deleteChannel = async () => { throw Object.assign(new Error('server words'), { code, status: 500 }); }; };
+  const fail = code => { deleting = async () => { throw Object.assign(new Error('server words'), { code, status: 500 }); }; };
 
   // Another failure leaves the form as it is.
   fail('export_active');
   h.node('deletePurge').checked = true;
   h.ctx.deleteChannel('a');
+  assert.equal(h.node('deleteTitle').textContent, '體育台', 'the dialog names the channel it deletes');
   await h.submit('deleteForm');
   assert.match(box.textContent, /^無法刪除頻道：/);
   assert.deepEqual(parts.map(p => p.hidden), [false, false, false]);
@@ -2636,7 +2680,7 @@ test('after a purge that left data behind the delete dialog offers only to close
   assert.equal(overlay.classList.contains('open'), true);
   assert.equal(changed, 2, 'the list refreshes for both failures');
   let sent = 0;
-  h.ctx.api.deleteChannel = async () => { sent++; };
+  deleting = async () => { sent++; };
   await h.submit('deleteForm');
   assert.equal(overlay.classList.contains('open'), true);
   h.page.click(closeClick);
@@ -2687,80 +2731,18 @@ test('errors and Export reasons say what the operator can do', () => {
   ]) assert.equal(fmt.exportErrorText({ code }).text, text, `failure ${code}`);
 });
 
-test('a refused stop says why in the words of its error code', async () => {
-  for (const [code, text] of [
-    ['wrong_mode', /不能做這個操作/], ['export_active', /匯出/], ['channel_not_running', /沒有在執行/],
-  ]) {
-    const h = formsDom();
-    h.ctx.configFor = () => ({ title: 'x' });
-    h.ctx.api.stopChannel = async () => { throw Object.assign(new Error('server words'), { code, status: 409 }); };
-    await h.ctx.stopChannel('ch1');
-    const [message, kind] = h.messages.at(-1);
-    assert.equal(kind, 'err');
-    assert.match(message, /^停止失敗：/);
-    assert.match(message, text, code);
-    assert.ok(!message.includes('server words'), `${code} has text of its own`);
-  }
-});
-
 test('saving an edit of a stopped channel does not say it was restarted or applied live', async () => {
   for (const [stopped, want] of [
     [true, '已儲存（頻道仍然停止，按「啟動」才會開始執行）'],
     [false, '已儲存（即時套用，未中斷）'],
   ]) {
-    const h = formsDom({ config: { source_type: 'hls', key_mode: 'passthrough', source_url: 'https://origin.example/x.m3u8' } });
-    h.setStopped(stopped);
+    const h = formsDom({ channel: { status: { running: !stopped, stopped } }, config: { source_type: 'hls', key_mode: 'passthrough', source_url: 'https://origin.example/x.m3u8' } });
     h.ctx.openEdit('a');
     const saved = h.submit('editForm');
     h.calls[0].resolve({ id: 'a', restarted: false });
     await saved;
     assert.deepEqual(h.messages.at(-1), [want, 'ok']);
   }
-});
-
-test('confirmations name the channel by title, and a restore says what its resolved history does', async () => {
-  const h = formsDom();
-  const asked = [];
-  h.ctx.confirmAction = async o => { asked.push(o); return false; };
-  h.ctx.configFor = () => ({ title: '體育台' });
-  let called = 0;
-  h.ctx.api.restartChannel = async () => { called++; };
-  h.ctx.api.restoreToLive = h.ctx.api.restartChannel;
-  h.ctx.api.transitionToVOD = h.ctx.api.restartChannel;
-  h.setHistory({ mode: 'window' });
-  h.setMode('live'); // a running channel: restart, not start
-  await h.ctx.restartChannel('ch1');
-  await h.ctx.restoreToLive('ch1');
-  await h.ctx.transitionToVOD('ch1');
-  assert.equal(called, 0, 'a declined confirmation sends nothing');
-  assert.equal(asked[0].title, '重啟「體育台」？');
-  assert.equal(asked[0].confirmLabel, '重啟');
-  assert.equal(asked[1].title, '把「體育台」還原成直播？');
-  asked.length = 0;
-
-  // The mode is the resolved one the status reports, not the config's own
-  // setting, which is empty for a channel that inherits the gateway's.
-  h.ctx.configFor = () => ({ title: '' });
-  const restore = async history => { h.setHistory(history); await h.ctx.restoreToLive('ch1'); return asked.pop(); };
-
-  const all = await restore({ mode: 'all' });
-  assert.equal(all.title, '把「ch1」還原成直播？', 'no title: the ID');
-  assert.deepEqual([all.warning, all.destructive], ['', false], 'a keep-all channel keeps its history');
-  assert.deepEqual(plain(all.body), ['頻道會重新開始擷取直播，已錄下的片段不會刪除。']);
-  const none = await restore(null);
-  assert.deepEqual(plain([none.warning, none.destructive, none.body]), ['', false, plain(all.body)], 'a status without history reads as today');
-
-  const limited = await restore({ mode: 'limited', max_age_seconds: 3600 });
-  assert.equal(limited.destructive, true);
-  assert.equal(limited.warning, '這個頻道設定為「有上限」：還原後約一分鐘內，超過上限的舊片段就會被刪除，無法復原。');
-  assert.deepEqual(plain(limited.body), ['頻道會重新開始擷取直播。'], 'no promise that recordings are kept');
-
-  // Before the disk answer the page does not know store.cleanup and asks as
-  // under on_expire; the answers per mode and cleanup are in their own test.
-  const win = await restore({ mode: 'window' });
-  assert.deepEqual(plain(win.body), ['頻道會重新開始擷取直播。'], 'no promise that recordings are kept');
-  assert.equal(win.warning, '還原後，頻道一存入新片段，直播視窗以外的舊片段就會被刪除，無法復原。');
-  assert.doesNotMatch(win.warning, /保留所有片段/, 'the retired checkbox is not named');
 });
 
 // ── History ─────────────────────────────────────────────────────────────────
@@ -2818,7 +2800,7 @@ test('the history limits are shown and sent for limited alone', () => {
 test('the edit form fills and shows the history fields, and only a changed history restarts', () => {
   const h = formsDom({
     config: { title: 'T', history: 'limited', history_max_age: '168h' },
-    restartFields: ['history', 'history_max_age', 'history_max_bytes'],
+    channel: { restart_fields: ['history', 'history_max_age', 'history_max_bytes'] },
   });
   const form = h.node('editForm'), limits = h.node('editHistoryLimits'), note = h.node('editRestartNote');
   h.ctx.openEdit('a');
@@ -2836,7 +2818,7 @@ test('the edit form fills and shows the history fields, and only a changed histo
   assert.match(note.textContent, /保留多少歷史.*已變更/);
   h.ctx.closeEdit();
 
-  const inherits = formsDom({ config: { title: 'T' }, restartFields: ['history'] });
+  const inherits = formsDom({ config: { title: 'T' }, channel: { restart_fields: ['history'] } });
   inherits.ctx.openEdit('a');
   assert.equal(inherits.node('editForm').elements.history.value, '');
   assert.equal(inherits.node('editHistoryLimits').hidden, true);
@@ -2991,15 +2973,14 @@ test('historyConfirm says when a VOD edit takes effect', () => {
 });
 
 // An edit form on a channel whose config is cfg, with the gateway's answers in.
-function editHistory({ cfg, def = DEF_ALL, cleanup = 'on_expire', mode = 'live', answer = true }) {
+function editHistory({ cfg, status, def = DEF_ALL, cleanup = 'on_expire', answer = true }) {
+  const asked = [];
   const h = formsDom({
+    channel: { status }, confirm: async o => { asked.push(o); return answer; },
     config: { title: '體育台', source_url: 'https://o.example/x.mpd', ...cfg },
     FormData: class { constructor(f) { this.f = f; } entries() { return Object.entries(this.f.elements).filter(([, e]) => !e.disabled && typeof e.value === 'string').map(([k, e]) => [k, e.value]); } },
   });
-  const asked = [];
-  h.ctx.confirmAction = async o => { asked.push(o); return answer; };
   h.ctx.setHistoryDefault(named('historyDefault', def), cleanup);
-  h.setMode(mode);
   h.ctx.openEdit('a');
   const form = h.node('editForm');
   // Choosing a history runs the select's change handler, which enables the limits it shows.
@@ -3057,9 +3038,11 @@ test('a save asks nothing when no more is deleted, and nothing for a new channel
   disabled.h.calls[0].resolve({}); await p;
 
   // The add form is not asked: a new channel has nothing to delete (R5).
-  const h = formsDom({ FormData: class { entries() { return [['title', 't'], ['history', 'limited'], ['history_max_age', '1h']]; } } });
   const asked = [];
-  h.ctx.confirmAction = async o => { asked.push(o); return false; };
+  const h = formsDom({
+    FormData: class { entries() { return [['title', 't'], ['history', 'limited'], ['history_max_age', '1h']]; } },
+    confirm: async o => { asked.push(o); return false; },
+  });
   h.ctx.setHistoryDefault(named('historyDefault', DEF_ALL), 'on_expire');
   h.ctx.openAdd();
   const add = h.submit('addForm');
@@ -3068,40 +3051,17 @@ test('a save asks nothing when no more is deleted, and nothing for a new channel
 });
 
 test('a VOD edit asks with the wording of a restore, a live one with the live wording', async () => {
-  const vod = editHistory({ cfg: { history: 'all' }, mode: 'vod', answer: false });
-  vod.set('history', 'window');
-  await vod.save();
-  assert.deepEqual(plain(vod.asked[0].body), ['「保留多少歷史」改為「只保留直播視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除直播視窗以外的舊片段。']);
-  const live = editHistory({ cfg: { history: 'all' }, mode: 'live', answer: false });
+  // Stopped or running: a stopped channel has no mode, its config says it is a VOD.
+  for (const status of [{ running: true, mode: 'vod' }, { running: false, stopped: true }]) {
+    const vod = editHistory({ cfg: { history: 'all', is_vod: true }, status, answer: false });
+    vod.set('history', 'window');
+    await vod.save();
+    assert.deepEqual(plain(vod.asked[0].body), ['「保留多少歷史」改為「只保留直播視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除直播視窗以外的舊片段。']);
+  }
+  const live = editHistory({ cfg: { history: 'all' }, status: { running: true, mode: 'live' }, answer: false });
   live.set('history', 'window');
   await live.save();
   assert.deepEqual(plain(live.asked[0].body), [WINDOW_BODY]);
-});
-
-test('restoring to live asks as the channel runs: a window deletes only under on_expire', async () => {
-  const ask = async (history, cleanup) => {
-    const h = formsDom();
-    const asked = [];
-    h.ctx.confirmAction = async o => { asked.push(o); return false; };
-    h.ctx.configFor = () => ({ title: '體育台' });
-    h.ctx.setHistoryDefault(named('historyDefault', DEF_ALL), cleanup);
-    h.setHistory(history);
-    await h.ctx.restoreToLive('ch1');
-    return plain(asked[0]);
-  };
-  const KEPT = ['頻道會重新開始擷取直播，已錄下的片段不會刪除。'], PLAIN = ['頻道會重新開始擷取直播。'];
-  const shape = d => [d.body, d.warning, d.destructive];
-  const WIN_WARNING = '還原後，頻道一存入新片段，直播視窗以外的舊片段就會被刪除，無法復原。';
-  const LIM_WARNING = '這個頻道設定為「有上限」：還原後約一分鐘內，超過上限的舊片段就會被刪除，無法復原。';
-  for (const cleanup of ['disabled', 'on_expire']) {
-    assert.deepEqual(shape(await ask({ mode: 'all' }, cleanup)), [KEPT, '', false], `all, ${cleanup}`);
-    assert.deepEqual(shape(await ask({ mode: 'limited', max_age_seconds: 3600 }, cleanup)), [PLAIN, LIM_WARNING, true], `limited, ${cleanup}`);
-  }
-  assert.deepEqual(shape(await ask({ mode: 'window' }, 'on_expire')), [PLAIN, WIN_WARNING, true], 'window deletes under on_expire');
-  assert.deepEqual(shape(await ask({ mode: 'window' }, 'disabled')), [KEPT, '', false], 'window under disabled reads as all');
-  const d = await ask({ mode: 'window' }, 'on_expire');
-  assert.equal(d.title, '把「體育台」還原成直播？');
-  assert.equal(d.confirmLabel, '還原成直播');
 });
 
 test('the detail says what a limited channel has trimmed, and when it is over its limit', () => {
@@ -3309,7 +3269,7 @@ test('the restart note compares the history as the server does: parsed, and agai
   const note = (cfg, edit, def = DEF_ALL) => {
     const h = formsDom({
       config: { title: 'T', ...cfg },
-      restartFields: ['history', 'history_max_age', 'history_max_bytes'],
+      channel: { restart_fields: ['history', 'history_max_age', 'history_max_bytes'] },
     });
     h.ctx.setHistoryDefault(named('historyDefault', def), 'disabled');
     h.ctx.openEdit('a');
@@ -4284,13 +4244,13 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
         listExports: async () => [],
         getDisk: signal => { seen.disk = signal; return diskCall(); },
       },
-      './item-view.mjs': itemViewModule,
-      './items.js': { fillError: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a) },
+      './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a) },
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop },
       './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop },
-      './dialog.js': { initDialog: noop },
+      './dialog.js': { confirmAction: noop, initDialog: noop },
       './disk.js': { renderDisk: d => disks.push(d) },
       './toast.js': { announce: text => said.push(text), clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
     },
@@ -4616,7 +4576,7 @@ test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
 // items.js and main.js on one fake document, with the real templates of
 // index.html. A target for a click has a closest() that answers for the
 // selectors it is asked: a button or a link, or nothing.
-function rowsPage() {
+function rowsPage({ api = {}, confirm = async () => true } = {}) {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const tpls = itemTemplates(html);
   const els = {};
@@ -4645,18 +4605,19 @@ function rowsPage() {
   buttons.dirs = Object.fromEntries(buttons.map(b => [b.dataset.sort, fakeEl('span')]));
   header.querySelectorAll = () => buttons;
   const noop = () => {};
-  let opts = null;
+  let opts = null, polls = 0;
+  const said = [];
   harness('admin/js/main.js', {
     document,
     imports: {
-      './api.js': {}, './item-view.mjs': itemViewModule, './items.js': items,
-      './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
-      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './dialog.js': { initDialog: noop }, './disk.js': { renderDisk: noop },
-      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+      './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
+      './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
+      './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
+      './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: (...a) => said.push(a) },
     },
   });
-  const poll = channels => opts.render({ channels: plain(channels), exports: [], disk: null });
+  const poll = (channels, disk = null) => opts.render({ channels: plain(channels), exports: [], disk });
   const root = id => list.children.find(c => c.dataset.channelId === id);
   const ref = (id, name) => root(id).querySelectorAll().find(r => r.dataset.f === name);
   const order = () => list.children.map(c => c.dataset.channelId ?? `[${c.dataset.group}]`);
@@ -4666,7 +4627,7 @@ function rowsPage() {
   const isOpen = id => ({ expanded: ref(id, 'toggle').attrs['aria-expanded'], detailHidden: ref(id, 'detail').hidden, cls: root(id).classList.contains('open'), state: items.isOpen(id) });
   const chip = filter => node('filters').dispatch('click', { target: { closest: () => ({ dataset: { filter } }) } });
   const search = text => { node('search').value = text; node('search').dispatch('input'); };
-  return { document, items, list, node, header, buttons, poll, root, ref, order, click, isOpen, chip, search, target };
+  return { said, refreshes: () => polls, document, items, list, node, header, buttons, poll, root, ref, order, click, isOpen, chip, search, target };
 }
 
 const liveCh = (title, rate, extra = {}) => ({ config: { title }, status: { running: true, mode: 'live', actions: ['restart', 'stop'], progress: { segments_per_sec: rate, bytes_per_sec: rate * 1000, bytes_stored: rate * 10 }, ...extra } });

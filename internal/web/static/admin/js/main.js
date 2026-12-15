@@ -2,16 +2,20 @@
 
 import * as api from './api.js';
 import { summarize } from './item-view.mjs';
-import { fillError, initColumns, patchText, renderItems } from './items.js';
+import { channelFor, fillError, initColumns, patchText, renderItems } from './items.js';
 import { chromeView, createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
+import { channelActions } from './channel-actions.mjs';
 import * as forms from './forms.js';
 import * as exportsUI from './exports.js';
 import { initMenus } from './menu.js';
-import { initDialog } from './dialog.js';
+import { confirmAction, initDialog } from './dialog.js';
 import { renderDisk } from './disk.js';
 import { announce, clearMsg, clearMsgIf, showMsg } from './toast.js';
 
 // ── poll loop ───────────────────────────────────────────────────────────────
+
+/** The gateway's store.cleanup, '' until the disk's first answer. */
+let cleanup = '';
 
 /** The outage notice on screen, so recovery clears that one and no other. */
 let outageText = null;
@@ -33,7 +37,10 @@ const poller = createPoller({
     renderItems(document.getElementById('channelList'), channels || {}, exports);
     exportsUI.renderExports(exports, channels || {});
     renderDisk(disk);
-    if (disk && disk.history_default) forms.setHistoryDefault(disk.history_default, disk.cleanup);
+    if (disk && disk.history_default) {
+      cleanup = disk.cleanup;
+      forms.setHistoryDefault(disk.history_default, cleanup);
+    }
     renderSummary(summarize(channels || {}));
     renderChrome(channels ? Object.keys(channels).length : null);
     applyFilter();
@@ -222,11 +229,11 @@ function setGateway(ok) {
 
 const ACTIONS = {
   edit: forms.openEdit,
-  restart: forms.restartChannel,
-  stop: forms.stopChannel,
   delete: forms.deleteChannel,
-  vod: forms.transitionToVOD,
-  'restore-live': forms.restoreToLive,
+  // restart, stop, vod and restore-live, which ask first.
+  ...channelActions({
+    api, confirm: confirmAction, notify: showMsg, changed: refreshNow, channel: channelFor, cleanup: () => cleanup,
+  }),
   export: exportsUI.openExport,
   // These two sit on a row of an Exports list, which names its Export by id.
   'export-cancel': exportsUI.cancelExport,

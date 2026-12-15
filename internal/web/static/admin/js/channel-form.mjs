@@ -266,11 +266,24 @@ const DELETE_WARNING = '刪除後無法復原。直播視窗內的片段、金�
 const SAVE_AND_DELETE = '儲存並刪除';
 
 /**
+ * What a live channel under a resolved history mode deletes, and when; null
+ * when it deletes nothing. A limited channel's first trimming pass runs about
+ * a minute after it starts; a window deletes what falls out of it when the
+ * channel stores its next segment, only under store.cleanup on_expire.
+ * cleanup is that setting, disabled or on_expire; anything else is taken for
+ * on_expire, the safe side.
+ */
+export function historyDeletes(mode, cleanup) {
+  if (mode === 'limited') return { when: '約一分鐘內', what: '超過上限的舊片段' };
+  if (mode === 'window' && cleanup !== 'disabled') return { when: '一存入新片段', what: '直播視窗以外的舊片段' };
+  return null;
+}
+
+/**
  * The dialog an edit of the history setting calls for, or null when none is
  * due. old and next are {history, history_max_age, history_max_bytes} (the
  * config as loaded and the form); def is the gateway's default, cleanup its
- * store.cleanup (disabled or on_expire; anything else is asked about as
- * on_expire, the safe side). name is the channel's name for the title; vod says
+ * store.cleanup. name is the channel's name for the title; vod says
  * the channel is a VOD, where the setting is stored and takes effect when it
  * is restored to live.
  *
@@ -282,15 +295,10 @@ const SAVE_AND_DELETE = '儲存並刪除';
  */
 export function historyConfirm(old, next, def, cleanup, { name = '', vod = false } = {}) {
   const before = resolveHistory(old, def), after = resolveHistory(next, def);
-  if (!before || !after) return null;
-  // When the deletion comes: a limited channel's first trimming pass runs
-  // about a minute after it starts, and a window under on_expire deletes its
-  // surplus when the channel stores its next segment. A VOD does neither
-  // until it is restored to live.
-  const later = kind => {
-    const when = kind === 'window' ? '一存入新片段就會刪除' : '約一分鐘內就會刪除';
-    return vod ? `這個設定會在頻道還原成直播後生效，之後${when}` : `頻道重新啟動後，${when}`;
-  };
+  const deletes = before && after && historyDeletes(after.mode, cleanup);
+  if (!deletes) return null;
+  // A VOD deletes nothing until it is restored to live.
+  const then = `${vod ? '這個設定會在頻道還原成直播後生效，之後' : '頻道重新啟動後，'}${deletes.when}就會刪除`;
   const dialog = (body, warning = DELETE_WARNING) => ({
     title: `儲存「${name}」並刪除舊片段？`,
     body: [body],
@@ -299,16 +307,14 @@ export function historyConfirm(old, next, def, cleanup, { name = '', vod = false
     destructive: true,
   });
   if (after.mode === 'limited') {
-    if (before.mode !== 'limited') return dialog(`「保留多少歷史」改為「有上限」：${later('limited')}超過上限的舊片段。`);
+    if (before.mode !== 'limited') return dialog(`「保留多少歷史」改為「有上限」：${then}${deletes.what}。`);
     if (tighter(before.age, after.age) || tighter(before.bytes, after.bytes)) {
-      return dialog(`降低上限：${later('limited')}超過新上限的舊片段。`);
+      return dialog(`降低上限：${then}超過新上限的舊片段。`);
     }
     return null;
   }
-  if (after.mode === 'window' && before.mode !== 'window' && cleanup !== 'disabled') {
-    return dialog(`「保留多少歷史」改為「只保留直播視窗」：${later('window')}直播視窗以外的舊片段。`, '刪除後無法復原。金鑰與 Export 不會刪除。');
-  }
-  return null;
+  if (before.mode === 'window') return null;
+  return dialog(`「保留多少歷史」改為「只保留直播視窗」：${then}${deletes.what}。`, '刪除後無法復原。金鑰與 Export 不會刪除。');
 }
 
 /**

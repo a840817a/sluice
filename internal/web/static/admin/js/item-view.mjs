@@ -6,6 +6,7 @@
 // view leaves out, or a property a ref leaves out, keeps whatever the row and
 // the detail already show.
 
+import { actionLabel } from './channel-actions.mjs';
 import * as fmt from './format.mjs';
 
 /** Public player URL for a channel. */
@@ -198,9 +199,10 @@ export function sortGroups(groups, data, sort) {
  * solid. An export is a choice, and sits with the other buttons of the detail.
  */
 function primaryAction(status, degraded) {
-  if (!status.running) return canDo(status, 'restart') ? { action: 'restart', label: '啟動', remedy: true } : null;
-  if (status.mode === 'vod_failed' && canDo(status, 'transition_to_vod')) return { action: 'vod', label: '重試', remedy: true };
-  if (degraded && canDo(status, 'restart')) return { action: 'restart', label: '重啟', remedy: true };
+  const remedy = action => ({ action, label: actionLabel(action, status), remedy: true });
+  if (!status.running) return canDo(status, 'restart') ? remedy('restart') : null;
+  if (status.mode === 'vod_failed' && canDo(status, 'transition_to_vod')) return remedy('vod');
+  if (degraded && canDo(status, 'restart')) return remedy('restart');
   if (canDo(status, 'export')) return { action: 'export', label: '匯出', remedy: false };
   return null;
 }

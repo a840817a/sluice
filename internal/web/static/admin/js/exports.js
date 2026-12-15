@@ -8,7 +8,7 @@
 // list of Exports whose channel is gone.
 
 import * as api from './api.js';
-import { configFor, fillError, renderExportRows } from './items.js';
+import { channelFor, fillError, renderExportRows } from './items.js';
 import { confirmAction } from './dialog.js';
 import { allowHolesRowVisible, createExportDrawer, exportActions, groupExports, sizeView } from './export-drawer.mjs';
 import * as fmt from './format.mjs';
@@ -75,12 +75,13 @@ const drawer = createExportDrawer({
 });
 
 export function openExport(id) {
-  if (!configFor(id)) {
+  const channel = channelFor(id);
+  if (!channel) {
     showMsg('找不到這個頻道，請重新載入頁面。', 'err');
     return;
   }
   drawn = undefined;
-  $('exportTitle').textContent = (configFor(id).title) || id;
+  $('exportTitle').textContent = channel.config.title || id;
   $('exportVideo').replaceChildren();
   $('exportAudio').replaceChildren();
   $('exportPeriod').replaceChildren();
