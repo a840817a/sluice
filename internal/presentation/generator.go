@@ -145,8 +145,9 @@ func (g *Generator) DRM(ch Channel) (playReady, widevine bool) {
 // when nothing is published yet. HLS carries no MPD, so the structure comes
 // from the discovered variants and the timeline from the segment index.
 //
-// Demuxed audio renditions become a separate audio AdaptationSet, so the DASH
-// output carries audio too (not just the video track).
+// Demuxed audio renditions become audio AdaptationSets of their own, one per
+// language or other content (manifest.HLSAudioSets), so the DASH output
+// carries audio too (not just the video track).
 func (g *Generator) describeHLSTracks(ch Channel, snap index.Snapshot) *imdp.ParsedMPD {
 	return manifest.DescribeHLSTracks(ch.Tracks.Variants, snap, manifest.HLSTrackOptions{
 		ASID:      hlsingest.VideoASID,

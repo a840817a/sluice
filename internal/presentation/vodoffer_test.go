@@ -204,41 +204,56 @@ func TestVODDRMIgnoresAQualityLeftOut(t *testing.T) {
 	}
 }
 
-// The audio renditions of an fMP4 HLS source share one AdaptationSet, so a
-// DASH player picks among them by itself: its manifest leaves a short one
-// out. The HLS master names it, and the warning says what is true of each.
-func TestVODOfAnHLSSourceListsAShortRenditionOnlyInItsMaster(t *testing.T) {
-	ch, snap := unevenVOD(t,
-		unevenTrack{period: "0", as: hlsingest.VideoASID, mediaType: index.MediaVideo, rep: "v0", first: 1, last: 20},
-		unevenTrack{period: "0", as: hlsingest.AudioASID, mediaType: index.MediaAudio, rep: "a0", first: 1, last: 20},
-		unevenTrack{period: "0", as: hlsingest.AudioASID, mediaType: index.MediaAudio, rep: "a1", first: 1, last: 5})
-	ch.IsHLSSource = true
-	ch.Tracks = Tracks{Ready: true, ServesHLS: true, ServesDASH: true,
-		Variants:   []hlsdesc.Variant{{RepID: "v0", Bandwidth: 1, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "aud"}},
-		Renditions: []hlsdesc.Rendition{{RepID: "a0", GroupID: "aud", Name: "en"}, {RepID: "a1", GroupID: "aud", Name: "es"}}}
-	g := &Generator{}
-	dash, err := g.DASH(ch, snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := string(dash); strings.Contains(s, `"a1"`) || !strings.Contains(s, `"a0"`) {
-		t.Errorf("DASH manifest: want a0 alone:\n%s", s)
-	}
-	master, err := g.Master(ch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := string(master); !strings.Contains(s, "a0.m3u8") || !strings.Contains(s, "a1.m3u8") {
-		t.Errorf("HLS master: want a0 and a1:\n%s", s)
-	}
-	want := []string{`audio Representation "a1" ends 30s before period "0" does: left out of the DASH manifest, and with this track an HLS player can stop there`}
-	if got := g.VODPlaybackWarnings(ch, snap); !slices.Equal(got, want) {
-		t.Errorf("warnings:\n got %q\nwant %q", got, want)
-	}
-	// A channel that serves no HLS has nowhere else to offer it.
-	ch.IsHLSSource, ch.Tracks.ServesHLS = false, false
-	want = []string{`audio Representation "a1" ends 30s before period "0" does: left out of the VOD`}
-	if got := vodUneven(ch, snap); !slices.Equal(got, want) {
-		t.Errorf("without HLS output:\n got %q\nwant %q", got, want)
+// A short audio rendition of an fMP4 HLS source is offered where a viewer
+// chooses it: in DASH as a set of its own unless it is another quality of a
+// whole one, and in the HLS master always. The warning says what is true.
+func TestVODOfAnHLSSourceOffersAShortLanguageButNotAShortQuality(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		short        hlsdesc.Rendition
+		inDASH       bool
+		meets, noHLS string
+	}{
+		{"a language of its own", hlsdesc.Rendition{RepID: "a1", GroupID: "aud", Name: "es", Language: "es"}, true,
+			"with this track a player can stop there", "with this track a player can stop there"},
+		{"another quality of the whole one", hlsdesc.Rendition{RepID: "a1", GroupID: "hi", Name: "en", Language: "en"}, false,
+			"left out of the DASH manifest, and with this track an HLS player can stop there", "left out of the VOD"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, snap := unevenVOD(t,
+				unevenTrack{period: "0", as: hlsingest.VideoASID, mediaType: index.MediaVideo, rep: "v0", first: 1, last: 20},
+				unevenTrack{period: "0", as: hlsingest.VideoASID, mediaType: index.MediaVideo, rep: "v1", first: 1, last: 20},
+				unevenTrack{period: "0", as: hlsingest.AudioASID, mediaType: index.MediaAudio, rep: "a0", first: 1, last: 20},
+				unevenTrack{period: "0", as: hlsingest.AudioASID, mediaType: index.MediaAudio, rep: "a1", first: 1, last: 5})
+			ch.IsHLSSource = true
+			ch.Tracks = Tracks{Ready: true, ServesHLS: true, ServesDASH: true,
+				Variants: []hlsdesc.Variant{{RepID: "v0", Bandwidth: 1, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "aud"},
+					{RepID: "v1", Bandwidth: 2, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "hi"}},
+				Renditions: []hlsdesc.Rendition{{RepID: "a0", GroupID: "aud", Name: "en", Language: "en"}, tc.short}}
+			g := &Generator{}
+			dash, err := g.DASH(ch, snap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := string(dash); strings.Contains(s, `"a1"`) != tc.inDASH || !strings.Contains(s, `"a0"`) {
+				t.Errorf("DASH manifest: want a0, and a1 listed = %v:\n%s", tc.inDASH, s)
+			}
+			master, err := g.Master(ch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := string(master); !strings.Contains(s, "a0.m3u8") || !strings.Contains(s, "a1.m3u8") {
+				t.Errorf("HLS master: want a0 and a1:\n%s", s)
+			}
+			line := `audio Representation "a1" ends 30s before period "0" does: `
+			if got := g.VODPlaybackWarnings(ch, snap); !slices.Equal(got, []string{line + tc.meets}) {
+				t.Errorf("warnings:\n got %q\nwant %q", got, line+tc.meets)
+			}
+			// A channel that serves no HLS has nowhere else to offer it.
+			ch.Tracks.ServesHLS = false
+			if got := vodUneven(ch, snap); !slices.Equal(got, []string{line + tc.noHLS}) {
+				t.Errorf("without HLS output:\n got %q\nwant %q", got, line+tc.noHLS)
+			}
+		})
 	}
 }

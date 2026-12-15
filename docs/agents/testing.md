@@ -203,7 +203,13 @@ itself, so no stub is needed here.
 - Only an fMP4 HLS source gets DASH output; a TS HLS channel answers 404 for
   `manifest.mpd`. To check cross output, make the origin with
   `-hls_segment_type fmp4` and point a `shaka.Player` on `/player/<id>` at
-  `/v1/channels/<id>/manifest.mpd`.
+  `/v1/channels/<id>/manifest.mpd`. Its audio renditions become one
+  AdaptationSet per content (`manifest.HLSAudioSets`), which all share the
+  index's AdaptationSet ID: group them by that function, not by the ID.
+- Shaka 5.3.7 starts on the first audio listed, not on the one with role
+  `main` or `DEFAULT=YES`: its default `preferredAudio` accepts any track of
+  at most two channels or no stated count, so it never looks for the main
+  one. Test the starting language with a source whose default is not first.
 - Subtitles: `mp4dash` writes only a sidecar `.vtt`, so a segmented `wvtt`
   track has to be built by hand. Shaka 5 has no `setTextTrackVisibility`;
   check `video.textTracks[i].activeCues` instead.
