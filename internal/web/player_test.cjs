@@ -4237,6 +4237,21 @@ test('the Quality preference and the audio choice both hold, in every order', as
   }
 });
 
+test('a load that ends corrects the audio, then the height, and the text last', async t => {
+  const h = await audioHarness(t, { stored: JSON.stringify({ audio: JA_AUDIO }), pinned: 54, text: subtitleTracks(), flags: { ignoresPreferredAudio: true } });
+  const order = [];
+  for (const [method, what] of [['selectAudioTrack', 'audio'], ['selectVariantTrack', 'height'], ['selectTextTrack', 'text']]) {
+    const real = h.player[method].bind(h.player);
+    h.player[method] = (...args) => { order.push(what); return real(...args); };
+  }
+  await h.playback.start();
+  assert.deepEqual([...new Set(order)], ['audio', 'height', 'text']);
+  order.length = 0;
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([...new Set(order)], ['audio', 'height', 'text']);
+});
+
 test('the audio choice survives a reload on a storage that throws, or none, and tracks that cannot be read leave the text menu alone', async t => {
   const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('full'); }, removeItem() { throw new Error('blocked'); } };
   for (const storage of [broken, null]) {
