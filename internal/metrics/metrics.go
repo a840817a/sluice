@@ -84,12 +84,12 @@ var (
 		Buckets: prometheus.DefBuckets,
 	})
 
-	// ChannelDiskBytes is the size of a configured channel's directory, as
+	// ChannelDiskBytes is what a configured channel holds on disk, as
 	// the last walk and the segments written and removed since measured it.
 	// kind is "data" for everything but the Exports, "exports" for them.
 	ChannelDiskBytes = auto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "sluice_channel_disk_bytes",
-		Help: "Bytes a channel's directory holds on disk, by kind (data or exports).",
+		Help: "Bytes a channel holds on disk, by kind (data or exports).",
 	}, []string{"channel", "kind"})
 
 	// DataDirFreeBytes is what an unprivileged writer can still allocate on
