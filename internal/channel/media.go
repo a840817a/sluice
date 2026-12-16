@@ -7,7 +7,9 @@ import (
 	"github.com/a840817a/sluice/internal/pipeline"
 )
 
-// mediaGate is the one way to get exclusive use of a channel's stored media.
+// mediaGate gives exclusive use of a channel's stored media to the steps that
+// can also run after its ingest has ended. (The history trimmer runs only
+// while the processor does, and takes the processor's goroutine directly.)
 // Whoever holds it is the only writer: the VOD transition from its rebuild to
 // its local artifacts, the final phase of a conversion, a VOD fetching the
 // segments it withheld (fetchBack), and an export reading a directory a

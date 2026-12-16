@@ -328,10 +328,6 @@ func (m *Manager) SetOnVODReady(fn func(channelID string)) {
 	m.mu.Unlock()
 }
 
-// startEnabled starts every enabled channel in the store. A channel that fails to start, or
-// whose stored ID is not a valid channel ID — the store file can be edited by
-// hand — is logged and skipped, so one bad channel does not keep the others
-// down.
 // Boot brings the Manager up: it settles the Exports a crash or a stop
 // left behind, then starts every enabled channel. Recovery comes first,
 // before any channel starts: it clears the temp files and settles the state
@@ -349,6 +345,10 @@ func (m *Manager) Boot(ctx context.Context) {
 	m.startEnabled(ctx)
 }
 
+// startEnabled starts every enabled channel in the store. A channel that fails
+// to start, or whose stored ID is not a valid channel ID — the store file can
+// be edited by hand — is logged and skipped, so one bad channel does not keep
+// the others down.
 func (m *Manager) startEnabled(ctx context.Context) {
 	for id, cfg := range m.store.List() {
 		if !cfg.Enabled {

@@ -1151,6 +1151,29 @@ test('create form sends content keys as a list, only for dash decrypt', () => {
   assert.equal('content_keys' in submit('hls', 'decrypt', 'k1:v1'), false);
 });
 
+// A role the form looks up by id has to be in the template, and a role of the
+// template to have an id: forms.js passes over some it does not find.
+test('every data-role of the channel fields has its id, and the form writes the key mode description to the one the role gets', () => {
+  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const roles = [...tpl.matchAll(/data-role="([\w-]+)"/g)].map(m => m[1]);
+  assert.deepEqual([...roles].sort(), Object.keys(channelForm.fieldIds('add')).sort());
+  const h = formsDom();
+  h.node('addForm').elements.key_mode.value = 'decrypt';
+  h.ctx.applyVisibility('add');
+  const id = channelForm.fieldIds('add')['key-mode-desc'];
+  assert.ok(h.node(id), `the form does not know ${id}`);
+  assert.equal(h.node(id).textContent, channelForm.keyModeDescription('decrypt'));
+  assert.notEqual(h.node(id).textContent, '');
+});
+
+// The add-keys form is read by selector: without its box, a refused key says nothing.
+test('the add-keys form of a channel has the box for its error and the field for the keys', () => {
+  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelItemTpl');
+  const form = tpl.match(/<form[^>]*\bdata-keys-form\b[^>]*>([\s\S]*?)<\/form>/)[1];
+  assert.match(form, /data-f="keysError"/);
+  assert.match(form, /<textarea name="content_keys"/);
+});
+
 test('add-keys form posts the lines and shows the server error on the detail', async () => {
   const h = formsDom();
   const box = { textContent: '', hidden: true };
