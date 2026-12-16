@@ -494,14 +494,6 @@ func (rs *RepresentationState) recordPublished(seg SegmentState) {
 	}
 }
 
-// SegNoRange returns the lowest and highest segment numbers this
-// representation has ever published, and false if it has published none.
-func (rs *RepresentationState) SegNoRange() (first, last uint64, ok bool) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	return rs.first, rs.last, rs.seen
-}
-
 // Discontinuities returns, in ascending order, the number of every segment
 // this representation has ever published that begins with an origin
 // discontinuity. A restart recomputes them from what is on disk.

@@ -78,8 +78,7 @@ func (ci *ChannelIndex) Snapshot() Snapshot {
 // SegNo, or nil when the snapshot has no such representation.
 //
 // A representation that exists with nothing published is indistinguishable from
-// an absent one here, which every current caller wants; use HasRep when the
-// difference matters.
+// an absent one here, which every caller wants.
 //
 // The returned slice belongs to the snapshot. Do not reorder or write to it.
 func (s Snapshot) Published(periodID, asID, repID string) []SegmentState {
@@ -116,13 +115,6 @@ func (s Snapshot) Without(leaveOut map[RepRef]bool) Snapshot {
 	}
 	s.reps = reps
 	return s
-}
-
-// HasRep reports whether the snapshot contains this representation at all,
-// which is distinct from it containing one with zero published segments.
-func (s Snapshot) HasRep(periodID, asID, repID string) bool {
-	_, ok := s.reps[repKey{periodID: periodID, asID: asID, repID: repID}]
-	return ok
 }
 
 // ForEachRep calls fn for every representation, in a stable order. Unlike the

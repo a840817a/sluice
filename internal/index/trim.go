@@ -14,7 +14,7 @@ import "math"
 // no timing included, are let go (LetGo), so a DASH watcher does not fetch
 // them back. The representation stays in the index when it is left empty, and
 // the lifetime ranges and discontinuities its playlists are numbered by
-// (SegNoRange, Discontinuities) never shrink.
+// never shrink.
 //
 // It also records, per period, where the retained history now starts
 // (RetainedSince): the earliest start, over the period's representations, of
