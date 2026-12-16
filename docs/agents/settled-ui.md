@@ -32,6 +32,8 @@ The interface is in Traditional Chinese. These terms are fixed:
 - `gateway` is lower case. "Export" and 技術細節 stay as they are.
 - An error is one line in Chinese, with the server's own words smaller under
   技術細節. Codes without a text of their own, such as `internal`, stay so.
+- The text about a VOD does not mention its source: a DASH decrypt VOD can still
+  fetch from it.
 
 ## Admin page
 
@@ -50,13 +52,15 @@ The interface is in Traditional Chinese. These terms are fixed:
 - The add drawer keeps its draft when closed. Checkboxes stay checkboxes, and a
   field with two options is a segmented control. There is no validation in the
   browser.
-- The history select has no "gateway default" choice: it preselects what the
-  default amounts to.
+- The history select preselects what the gateway default amounts to. It offers
+  「依 gateway 預設」 only while the page does not know the default.
 - With an HLS source the license headers are hidden and the stored ones kept.
 - `overlay.js` owns drawers and dialogs. The page behind is `inert`, and Escape
   or a click on the backdrop closes only the top one. The Export drawer opens
   with the focus on its close button, not on the video select, where Enter
   started an Export.
+- After a delete that left files behind (`purge_incomplete`) the dialog shows the
+  message and a single 關閉. A channel that is not running has no 播放 link.
 - A missing template element throws instead of drawing nothing.
 
 ## Player page
@@ -72,18 +76,23 @@ The interface is in Traditional Chinese. These terms are fixed:
 - Selecting a text track and then none at load (`primeText`) works around HLS
   text in Shaka 5.3.7. It is not dead code.
 - The digit keys seek on live channels too. Shift with ← or → moves 60 s; J, L,
-  the buttons, taps and the Media Session move 10 s.
+  the buttons and taps move 10 s, and so does the Media Session except on live.
 - The controls hide 3 s after playback starts. They are disabled until a channel
   has loaded and after a fatal error, except for mute, volume and fullscreen.
 - After a source outage the page waits with the spinner and does not reload: a
   reload plays the last seconds again.
-- A failed load shows one of four sentences by kind, without a retry button for
-  Shaka errors 6000, 6001, 6002 and 6012.
-- Menus stay inside the player and scroll. They may cover the progress bar.
+- A failed load shows one of five sentences by kind (`loadFailure`), without a
+  retry button for Shaka errors 6000, 6001, 6002 and 6012.
+- Menus stay inside the player and scroll. They may cover the progress bar, and
+  are fitted on open and on resize only.
+- `zh-Hans` and `zh-Hant` match by their base language when a subtitle preference
+  is applied. The menu does not repeat a role that the label already names.
+- An ended VOD turns the play button into 重播. The colours over the video stay
+  apart from the admin page's.
 
 ## Tests of the front end
 
 - Plain `node --test` with the hand-written DOM in
-  `internal/web/domharness.cjs`. jsdom was rejected: the repository has no npm
-  packages.
+  `internal/web/domharness.cjs`. jsdom was rejected, to add no npm packages
+  for it.
 - `page.js` stays one file.

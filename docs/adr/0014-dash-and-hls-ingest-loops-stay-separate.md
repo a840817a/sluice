@@ -6,6 +6,6 @@ We chose to share lower modules instead, and fixes have gone there: the queue's 
 
 ## Consequences
 
-- A rule that both watchers need goes into a shared lower module or helper (the queue, the index, `fetch`, a key-fetch helper), never into a common loop. This ADR does not stop such helpers.
+- A rule that both watchers need goes into a shared lower module or helper (the queue, the index, `fetch`, a key-fetch helper), never into a common loop. This ADR does not stop such helpers. Three were studied on 2026-12-06 and left out, because the two sides mean different things by them: a shared broker offer, shared text for HTTP statuses, and shared first-poll handling. Mapping to `StatusError` on both sides would also show DASH source URLs in the admin page.
 - The "possible later" features do not need a shared loop: HLS multi-CDN failover (ADR-0002) is HLS discovery plus the protocol-neutral `SegmentTask.FallbackURLs`, and ClearKey (ADR-0010) is key fetching for the decrypt registry.
 - Reopen this if a third source protocol is accepted, if one of the shared rules above has to be fixed in both watchers again, or if HLS planning becomes a pure function the way DASH's `planMPD` is.

@@ -12,49 +12,47 @@ decision changes.
 
 ## Rejected refactors
 
-- **A shared DASH/HLS ingest loop** (ADR-0014) and **a generic lifecycle
-  controller** (ADR-0015) were studied again on 2026-12-06 and rejected again.
-  So were the smaller helpers ADR-0014 could suggest (a shared broker offer,
-  HTTP status text, first-poll handling): their semantics differ, and mapping
-  to `StatusError` would show DASH source URLs in the admin page.
-- **Trimming withheld records by what the index let go.** It would regress
-  Representations whose init was refused.
-- **One module for the live window.** The window rules stay with each reader.
-- **Letting the ingest-time record win over `tfdt`.** VOD timing would be less
-  accurate.
-- **HLS planning as a pure step outside `enqueueNew`.** It needs the watcher's
-  shared lock between detecting and classifying, and would reopen ADR-0014.
-- **Comparing Export's MPEG-TS codec parameters by field.** The checks stay
-  byte comparisons, unless `tsdemux` starts writing `btrt`.
-- **A `LetGo` check for HLS like the one DASH has.** HLS does not need it; a
-  test with 130 segments showed so.
-- **Splitting `dashdecrypt/registry.go`.**
-- **Captured payloads, or a regular expression over Go source, to keep names
-  equal in Go and JavaScript.** `internal/httpapi/testdata/admin-names.json` is
-  checked in and guarded by a Go test; production code gets no list for it.
+The large ones are ADR-0014 (a shared ingest loop) and ADR-0015 (a generic
+lifecycle controller). These are smaller:
+
+| Proposal | Why not |
+|---|---|
+| Trim withheld records by what the index let go | Regresses Representations whose init was refused |
+| One module for the live window | Decided against; each reader keeps its own rules. No reason was recorded |
+| Let the ingest-time record win over `tfdt` | VOD timing would be less accurate |
+| HLS planning as a pure step outside `enqueueNew` | It needs the watcher's shared lock between detecting and classifying, and would reopen ADR-0014 |
+| Compare the codec parameters of Export's MPEG-TS by field | The byte comparison is enough unless `tsdemux` starts writing `btrt` |
+| A `LetGo` check for HLS like the one DASH has | Not needed: a test with 130 segments showed so |
+| Split `dashdecrypt/registry.go` | Decided against; no reason was recorded |
+| Captured payloads, or a regular expression over Go source, to keep names equal in Go and JavaScript | `internal/httpapi/testdata/admin-names.json` is checked in and guarded by a Go test. Production code gets no list for it |
 
 ## Kept on purpose
 
-- `Manager.Stop`, `SetSpaceFunc` and `RefreshSpace` have no production caller:
-  they are test helpers. An operator's stop is `Manager.StopChannel`.
-- `SetOnVODReady` is an optional observer, and `vodOutcome` a seam for tests.
-- The history trimmer walks the directory when it starts: the walk covers files
-  deleted by hand while the channel was stopped (ADR-0017).
-- The version guard in `hlsingest/state.go`, the `(syncErr, err)` results and
-  the atomic writers in the stores, and dropping an unreadable withheld entry
-  with a warning.
-- The admin login's failure delay and log line.
-- A runtime is always complete: `Manager.start` sets its source, progress,
-  broker and lifecycle context, so nothing nil-checks them. Do not add such
-  checks as defensive code; tests use `completeRuntime` or `startForTest`.
+Code that looks removable:
+
+| What | Why it stays |
+|---|---|
+| `Manager.Stop`, `SetSpaceFunc`, `RefreshSpace` | Test helpers, without a production caller. An operator's stop is `Manager.StopChannel` |
+| `SetOnVODReady`, `vodOutcome` | An optional observer, and a seam for tests |
+| The history trimmer's walk when it starts | Files can be deleted by hand while a channel is stopped (ADR-0017) |
+| The version guard in `hlsingest/state.go` | A file with another layout is discarded, not misread |
+| `(syncErr, err)` in `channel/store.go` | A change that is written but may not survive a crash is not a failed change |
+| Dropping an unreadable withheld entry with a warning | The AdaptationSet's decision must still load, or its next segments would be stored as ciphertext beside clear ones |
+| The admin login's failure delay and log line | Slows down guessing |
+| The copies of small helpers (`copyFile`, `seq`) in tests | Decided to leave them. No reason was recorded |
+
+The reverse also holds: a runtime is always complete, because `Manager.start`
+sets its source, progress, broker and lifecycle context. Do not add nil checks
+for them as defensive code; tests use `completeRuntime` or `startForTest`.
 
 ## Channels and ingest
 
 - Finite work is not dropped when the queue is full, and pending work drains
   before a VOD is published.
 - When `channels.json` cannot be written, the configuration in memory does not
-  change. The fsync of a media checkpoint cannot be cancelled and is capped at
-  60 s. Persisting a live key is best effort.
+  change. The media checkpoint of a VOD transition ignores cancellation; the
+  source checkpoint, which may fetch keys, is capped at 60 s. Persisting a live
+  key is best effort.
 - A static origin that turns live again is promoted by `superviseSource` only,
   when a run returns. A restored channel that waited once shows live until the
   re-read has listed the source.
@@ -75,16 +73,15 @@ decision changes.
   presentation time offset.
 - A Period has one `presentationTimeOffset` anchor. Audio and video set it and
   text follows it.
-- The live cut after a hole (`liveCutWait`) waits per audio or video
-  AdaptationSet, not per Representation. Text does not hold it, and neither
-  does a Representation without timing. A hole that fills late stays as it is.
-- Audio and video start together, after a wait of at most 10 s, for DASH
-  manifests only.
+- What a manifest leaves out so that a player can play through is ADR-0020. A
+  hole that fills after a player has passed it stays as it is: Shaka skips that
+  one segment.
 - A dynamic manifest lists a track that has nothing stored with an empty
   `SegmentTimeline`, although dash.js 5.3.0 refuses it, and leaves the
   Representation out when a sibling in its set is stored.
-- MPEG-TS VODs are not cut to where the tracks overlap. An HLS VOD whose
-  default audio is short ends with it when no other audio was ever chosen.
+- An HLS VOD whose default audio is short ends with it for a viewer who never
+  chose another audio.
+- An existing `local.mpd` changes only when its VOD is published again.
 - A channel configuration is served for a Period only when every served audio
   Representation has one: otherwise Shaka's default choice moves to another
   track, such as a commentary. `CHANNELS` in the HLS master follows the same
@@ -96,8 +93,9 @@ decision changes.
   first Label is tried, and names are not made unique.
 - The HLS master lists the default audio first, because Shaka starts on the
   first one listed.
-- `EssentialProperty` is carried, except for the `urlparam` schemes. No
-  AdaptationSet id is written, so players do not link trick-play tracks.
+- `EssentialProperty` is carried, except for the `urlparam` and `pattern`
+  schemes, which are about requests to the origin. No AdaptationSet id is
+  written, so players do not link trick-play tracks.
 - The PlayReady `pssh` of the manifest and of the served init are rewritten
   alike, because dash.js compares them byte by byte: never change only one. The
   `pssh` in media segments (`moof`) is not rewritten.
@@ -131,8 +129,8 @@ Not rejected, and not worth building yet:
   segments at both ends; media time that goes back inside a Period; a
   `presentationTimeOffset` that moves with the live window.
 - `$Bandwidth$` in a DASH template.
-- FairPlay and SAMPLE-AES, failover between the CDNs of an HLS source, and
-  fetching ClearKey keys.
+- FairPlay, SAMPLE-AES and failover between CDNs (ADR-0002), ClearKey key
+  fetching (ADR-0010).
 - A `state` field in the channel status, which comes with webhooks.
 - One resolver for public channel requests, which comes with access control for
   playback.
