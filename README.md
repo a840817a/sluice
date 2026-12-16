@@ -21,6 +21,8 @@ A DASH and HLS live stream gateway that ingests from an origin, caches segments 
 - **State persistence** — Channel state, HLS source description, segment timing, and AES keys survive restarts
 - **Graceful shutdown** — HTTP drain completes before ingest workers stop
 
+The admin UI and the player are in Traditional Chinese only, for now. The API, the logs and the guides are in English.
+
 ## Architecture
 
 ```
@@ -57,7 +59,6 @@ The gateway is distributed as a container image, so a host needs nothing
 installed — no Go toolchain, no source checkout, no build step.
 
 ```bash
-docker login ghcr.io          # or: podman login ghcr.io
 docker run -d --name sluice \
   -p 8080:8080 \
   -v "$PWD/data:/data" \
@@ -164,7 +165,7 @@ disk in time. [Storage](docs/guide/storage.md) says how to bound it.
 
 ```bash
 # What CI runs: the Node front-end tests, build, vet, gofmt, the race-enabled Go tests,
-# and the deploy settings test
+# the deploy settings test and the third-party notices check
 make verify
 
 # Images (ENGINE=podman for Podman)
@@ -193,3 +194,11 @@ go test ./internal/queue/...
 | `go.yaml.in/yaml/v4` | Configuration file parsing |
 
 HLS playlist parsing and generation are implemented in-tree (`internal/hlssrc`, `internal/hlsout`) with no third-party dependency.
+
+## Contributing
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem privately, as [SECURITY.md](SECURITY.md) says.
+
+## License
+
+[Apache License 2.0](LICENSE). The licenses of the software that Sluice contains are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt); the container image has both under `/licenses`.

@@ -18,11 +18,11 @@ SLUICE_GID  ?= 0
 export SLUICE_UID
 export SLUICE_GID
 
-.PHONY: help build test verify image image-debug image-multiarch \
+.PHONY: help build test verify notices image image-debug image-multiarch \
         up up-tls down logs clean
 
 help:
-	@echo 'Go:        build test verify'
+	@echo 'Go:        build test verify notices'
 	@echo 'Image:     image image-debug image-multiarch     (ENGINE=docker|podman)'
 	@echo 'Run:       up up-tls down logs'
 	@echo 'Podman:    ./deploy/install-quadlet.sh   (systemd service)'
@@ -38,7 +38,8 @@ test:
 	go test -race ./...
 
 # The Go checks, front-end regressions and the deploy scripts' settings
-# resolution (scripts/test-deploy-settings.sh). gofmt is checked, not applied: a
+# resolution (scripts/test-deploy-settings.sh), and whether
+# THIRD_PARTY_NOTICES.txt is up to date. gofmt is checked, not applied: a
 # target that rewrites files cannot also be the thing CI fails on.
 verify:
 	node --test internal/web/*_test.cjs
@@ -48,6 +49,11 @@ verify:
 	if [ -n "$$out" ]; then echo "gofmt needs to run on:"; echo "$$out"; exit 1; fi
 	go test -race -count=1 ./...
 	bash scripts/test-deploy-settings.sh
+	bash scripts/third-party-notices.sh --check
+
+# The licences of what the binary contains. Run it after a dependency changes.
+notices:
+	bash scripts/third-party-notices.sh
 
 # --- Images ---------------------------------------------------------------
 
