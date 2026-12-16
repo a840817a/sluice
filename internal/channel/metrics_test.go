@@ -331,8 +331,8 @@ func TestStatesListEveryMode(t *testing.T) {
 // that read the store first and the runtimes later could see the old Enabled
 // and the new, empty runtimes: not running and not stopped either, which is a
 // failed start, and the state series not_running. The loop runs the two
-// steps of a stop and of a start as StopChannel and start do, and four
-// readers check every answer.
+// steps of a stop and of a start as StopChannel and start do, and readers of
+// the one channel, of all of them and of the metrics check every answer.
 func TestAStopIsNeverSeenHalfDone(t *testing.T) {
 	m := newTestManager(t, configForTest(t))
 	cfg := Config{SourceURL: "http://127.0.0.1:1/x.mpd", Enabled: true}
@@ -340,8 +340,18 @@ func TestAStopIsNeverSeenHalfDone(t *testing.T) {
 	register(t, m, "c", cfg, rt)
 
 	var done atomic.Bool
-	var reads, bad atomic.Int64
+	var reads, bad, scrapes, badScrapes atomic.Int64
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for !done.Load() {
+			scrapes.Add(1)
+			if scrape(t, m)[key("sluice_channel_state", "channel=c", "state="+stateNotRunning)] != 0 {
+				badScrapes.Add(1)
+			}
+		}
+	}()
 	for i := range 4 {
 		wg.Add(1)
 		go func() {
@@ -385,5 +395,8 @@ func TestAStopIsNeverSeenHalfDone(t *testing.T) {
 	if bad.Load() > 0 {
 		t.Errorf("%d of %d status reads saw a channel neither running nor stopped", bad.Load(), reads.Load())
 	}
-	t.Logf("%d reads", reads.Load())
+	if badScrapes.Load() > 0 {
+		t.Errorf("%d of %d scrapes saw the channel %s", badScrapes.Load(), scrapes.Load(), stateNotRunning)
+	}
+	t.Logf("%d reads, %d scrapes", reads.Load(), scrapes.Load())
 }
