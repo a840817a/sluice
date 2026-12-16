@@ -76,6 +76,8 @@ func TestPublicChannelRoutesAnswerAChannelNotRunningAlike(t *testing.T) {
 	}
 	checked := 0
 	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// OPTIONS is the CORS preflight, answered 204 for any ID before a
+		// handler runs, so it says nothing of the channel.
 		if method == http.MethodOptions || strings.HasPrefix(route, "/admin/") || !strings.Contains(route, "{channelID}") {
 			return nil
 		}
