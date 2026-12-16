@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -80,7 +81,7 @@ type Runner struct {
 	cat  *catalogue
 	hold Hold
 
-	// FreeFunc returns the free bytes of the data directory. Tests replace it.
+	// FreeFunc returns the free bytes of the export directory. Tests replace it.
 	FreeFunc func() (uint64, error)
 	// Changed, when set, is told the channel whose Exports' files an Export
 	// just finished, failed or was deleted from changed. It must not block.
@@ -99,34 +100,63 @@ type Runner struct {
 	wg      sync.WaitGroup
 }
 
-// NewRunner creates a Runner over the data directory. Call Recover before
+// NewRunner creates a Runner over the export directory. Call Recover before
 // the first Start.
-func NewRunner(dataDir string, hold Hold) *Runner {
+func NewRunner(exportDir string, hold Hold) *Runner {
 	ctx, stop := context.WithCancel(context.Background())
 	r := &Runner{
-		cat: newCatalogue(dataDir), hold: hold,
+		cat: newCatalogue(exportDir), hold: hold,
 		rootCtx: ctx, stop: stop, wake: make(chan struct{}, 1),
 	}
-	r.FreeFunc = func() (uint64, error) { return store.FreeBytes(dataDir) }
+	r.FreeFunc = func() (uint64, error) { return store.FreeBytes(exportDir) }
 	return r
 }
 
-// Free returns the free bytes of the data directory, or an error when that
+// Free returns the free bytes of the export directory, or an error when that
 // cannot be known.
 func (r *Runner) Free() (uint64, error) { return r.FreeFunc() }
 
-var filenameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+// filenameUnsafe is what some filesystem refuses in a name, and what cannot be
+// seen in one: control and format characters, line and paragraph separators.
+var filenameUnsafe = regexp.MustCompile(`[/\\:*?"<>|\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{FFFD}]+`)
 
-// SafeFilename makes s usable as the name in a Content-Disposition header.
-func SafeFilename(s string) string {
-	s = strings.Trim(filenameUnsafe.ReplaceAllString(s, "_"), "._")
-	if s == "" {
-		s = "export"
+// maxTitleBytes bounds the title's part of a file name. Filesystems take 255
+// bytes, and the rest of the name and a temp file's suffix come on top.
+const maxTitleBytes = 150
+
+// filename names an Export's file, on disk and as a download: the channel's
+// title when it was made, or its ID when it has none, and the start of the
+// Export's ID, which tells the Exports of one channel apart.
+func filename(title, channelID, id string) string {
+	name := safeTitle(title)
+	if name == "" {
+		name = channelID
 	}
-	if len(s) > 100 {
-		s = s[:100]
+	return name + "-" + id[:8] + filenameExt
+}
+
+const filenameExt = ".mp4"
+
+func safeTitle(s string) string {
+	s = filenameUnsafe.ReplaceAllString(strings.ToValidUTF8(s, "_"), "_")
+	// A leading dot hides a file, and a leading dash reads as an option.
+	const edges = " ._-"
+	s = strings.Trim(s, edges)
+	if len(s) > maxTitleBytes {
+		cut := maxTitleBytes
+		for !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = strings.TrimRight(s[:cut], edges)
 	}
 	return s
+}
+
+// validFilename reports whether name, read from stored metadata, is one
+// filename could have given: a plain name of an Export's file.
+func validFilename(name string) bool {
+	stem, ok := strings.CutSuffix(name, filenameExt)
+	return ok && stem != "" && !strings.HasPrefix(stem, ".") && utf8.ValidString(stem) && !filenameUnsafe.MatchString(stem)
 }
 
 // ValidID reports whether id has the shape of a job ID, which is also what
@@ -144,15 +174,15 @@ func (r *Runner) Start(channelID string, v View, sel Selection) (Job, error) {
 	if !p.Eligible {
 		return Job{}, &RejectedError{Preflight: p}
 	}
-	return r.enqueue(channelID, p.Selection, p.EstimatedBytes)
+	return r.enqueue(channelID, v.Title, p.Selection, p.EstimatedBytes)
 }
 
-// enqueue adds a job for channelID and wakes the worker.
-func (r *Runner) enqueue(channelID string, sel Selection, estimated int64) (Job, error) {
+// enqueue adds a job for channelID, titled title, and wakes the worker.
+func (r *Runner) enqueue(channelID, title string, sel Selection, estimated int64) (Job, error) {
 	id := uuid.New().String()
 	j := Job{
 		ID: id, ChannelID: channelID, State: StateQueued, Selection: sel,
-		Filename:       SafeFilename(channelID) + "-" + id[:8] + ".mp4",
+		Filename:       filename(title, channelID, id),
 		EstimatedBytes: estimated, CreatedAt: time.Now().UTC(),
 	}
 	r.cat.mu.Lock()
@@ -161,7 +191,7 @@ func (r *Runner) enqueue(channelID string, sel Selection, estimated int64) (Job,
 		return Job{}, ErrClosed
 	}
 	r.cat.mu.Unlock()
-	if err := r.cat.persist(j); err != nil {
+	if err := r.cat.persistNew(j); err != nil {
 		return Job{}, fmt.Errorf("write export metadata: %w", err)
 	}
 	e := &entry{job: j}

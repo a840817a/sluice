@@ -99,8 +99,12 @@ type StoreConfig struct {
 	// DataDir is the root of stored media and channel state. A segment lives at
 	// {data_dir}/{channel}/periods/{period}/{type}_{as}/{rep}/{segNo}{ext}
 	// (store.RepLocation).
-	DataDir string      `yaml:"data_dir"`
-	Cleanup CleanupMode `yaml:"cleanup"` // default: "disabled"; any other value fails Load
+	DataDir string `yaml:"data_dir"`
+	// ExportDir is the root of the Exports, one directory per channel. It
+	// must lie apart from DataDir (store.CheckDirs), whose top-level
+	// directories are channels.
+	ExportDir string      `yaml:"export_dir"`
+	Cleanup   CleanupMode `yaml:"cleanup"` // default: "disabled"; any other value fails Load
 	// LowSpace says when the gateway reacts to little free space under
 	// DataDir.
 	LowSpace LowSpaceConfig `yaml:"low_space"`
@@ -207,6 +211,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Store.DataDir == "" {
 		c.Store.DataDir = "./data"
+	}
+	if c.Store.ExportDir == "" {
+		c.Store.ExportDir = "./exports"
 	}
 	if c.Store.Cleanup == "" {
 		c.Store.Cleanup = CleanupDisabled

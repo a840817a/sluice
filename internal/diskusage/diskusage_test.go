@@ -33,17 +33,18 @@ func write(t *testing.T, root, path string, n int) {
 // which IDs are configured.
 type fixture struct {
 	dir      string
+	exports  string
 	channels map[string]bool
 	tracker  *Tracker
 }
 
 func newFixture(t *testing.T, channels ...string) *fixture {
 	t.Helper()
-	f := &fixture{dir: t.TempDir(), channels: map[string]bool{}}
+	f := &fixture{dir: t.TempDir(), exports: t.TempDir(), channels: map[string]bool{}}
 	for _, id := range channels {
 		f.channels[id] = true
 	}
-	f.tracker = New(f.dir, func() []string {
+	f.tracker = New(f.dir, f.exports, func() []string {
 		var ids []string
 		for id := range f.channels {
 			ids = append(ids, id)
@@ -62,19 +63,19 @@ func (f *fixture) figures(t *testing.T, name string) Figures {
 	return got
 }
 
-// A walk counts the length of every regular file under the directory: the
-// exports/ directory's as Export, all the rest, whatever its name and however
-// deep, as Data. A symlink is not followed.
+// A walk counts the length of every regular file under the two directories of a
+// name, however deep: the export directory's as Export, the data directory's as
+// Data, whatever it is called. A symlink is not followed.
 func TestWalkSumsFileLengths(t *testing.T) {
 	f := newFixture(t, "c")
 	write(t, f.dir, "c/periods/0/video_0/v/1.m4s", 100)
 	write(t, f.dir, "c/periods/0/video_0/v/.tmp-123", 7)
 	write(t, f.dir, "c/.hidden", 3)
 	write(t, f.dir, "c/.decrypt-staging/video_0/deep/seg", 11)
-	write(t, f.dir, "c/exports.txt", 13)
-	write(t, f.dir, "c/exports/a.mp4", 1000)
-	write(t, f.dir, "c/exports/a.json", 5)
-	write(t, f.dir, "c/exports/nested/z", 2)
+	write(t, f.dir, "c/exports/old.mp4", 13)
+	write(t, f.exports, "c/a.mp4", 1000)
+	write(t, f.exports, "c/a.json", 5)
+	write(t, f.exports, "c/nested/z", 2)
 	write(t, f.dir, "outside/big", 5000)
 	if err := os.Symlink(filepath.Join(f.dir, "outside", "big"), filepath.Join(f.dir, "c", "link")); err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func TestReportSeparatesLeftoversFromChannels(t *testing.T) {
 	f := newFixture(t, "c", "nodir")
 	write(t, f.dir, "c/periods/x", 100)
 	write(t, f.dir, "zz-old/periods/x", 40)
-	write(t, f.dir, "aa-old/exports/e.mp4", 60)
+	write(t, f.exports, "aa-old/e.mp4", 60)
 	write(t, f.dir, "channels.json", 999) // a file, not a directory
 	f.tracker.WalkAll()
 
@@ -191,7 +192,7 @@ func TestReportWithNoLeftoversAndUnknownSpace(t *testing.T) {
 func TestDeletedChannelBecomesALeftoverOfItsExports(t *testing.T) {
 	f := newFixture(t, "c")
 	write(t, f.dir, "c/periods/x", 100)
-	write(t, f.dir, "c/exports/e.mp4", 60)
+	write(t, f.exports, "c/e.mp4", 60)
 	f.tracker.WalkAll()
 
 	delete(f.channels, "c")
@@ -244,7 +245,7 @@ func series(t *testing.T, channel string) int {
 func TestChannelGaugesFollowTheChannel(t *testing.T) {
 	f := newFixture(t, "gauge-c")
 	write(t, f.dir, "gauge-c/periods/x", 100)
-	write(t, f.dir, "gauge-c/exports/e", 60)
+	write(t, f.exports, "gauge-c/e", 60)
 	write(t, f.dir, "gauge-left/x", 5)
 	if got := series(t, "gauge-c"); got != 0 {
 		t.Fatalf("%d series before any walk", got)

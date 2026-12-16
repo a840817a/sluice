@@ -23,8 +23,8 @@ func TestRunnerCountsHowExportsEnd(t *testing.T) {
 	g := newGate()
 	t.Cleanup(g.open)
 	r.WrapWriter = g.wrap
-	first, _ := r.enqueue("c", sel("v", "a"), 1)
-	second, _ := r.enqueue("c", sel("v", "a"), 1)
+	first, _ := r.enqueue("c", "", sel("v", "a"), 1)
+	second, _ := r.enqueue("c", "", sel("v", "a"), 1)
 	<-g.started
 	if q, run := r.ActiveCounts(); q != 1 || run != 1 {
 		t.Errorf("ActiveCounts = %d queued, %d running, want 1 and 1", q, run)
@@ -49,7 +49,7 @@ func TestRunnerCountsHowExportsEnd(t *testing.T) {
 		return &FailError{Failure{Code: CodeInternal}}
 	})
 	t.Cleanup(failing.Close)
-	j, err := failing.enqueue("c", sel("v"), 0)
+	j, err := failing.enqueue("c", "", sel("v"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

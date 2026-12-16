@@ -203,11 +203,11 @@ func protectedFiles(t *testing.T, dataDir, id string, periods ...string) (check 
 	t.Helper()
 	ch := store.ChannelDir(dataDir, id)
 	files := map[string][]byte{
-		filepath.Join(ch, "keys.json"):                  []byte(`{"keys":"k"}`),
-		filepath.Join(ch, store.OriginMPDFileName):      []byte("<MPD/>"),
-		filepath.Join(ch, "hls-source.json"):            []byte(`{"variants":[]}`),
-		filepath.Join(ch, "exports", "e1", "out.mp4"):   []byte("export"),
-		filepath.Join(ch, "exports", "e1", "meta.json"): []byte(`{}`),
+		filepath.Join(ch, "keys.json"):                     []byte(`{"keys":"k"}`),
+		filepath.Join(ch, store.OriginMPDFileName):         []byte("<MPD/>"),
+		filepath.Join(ch, "hls-source.json"):               []byte(`{"variants":[]}`),
+		filepath.Join(exportsOf(dataDir, id), "out.mp4"):   []byte("export"),
+		filepath.Join(exportsOf(dataDir, id), "meta.json"): []byte(`{}`),
 	}
 	for _, p := range periods {
 		files[store.PeriodOriginMPDPath(dataDir, id, p)] = []byte("<MPD period/>")

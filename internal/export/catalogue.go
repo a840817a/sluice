@@ -17,10 +17,6 @@ import (
 	"github.com/a840817a/sluice/internal/store"
 )
 
-// DirName is the directory inside a channel's directory that holds its
-// Exports.
-const DirName = "exports"
-
 type entry struct {
 	job   Job // guarded by catalogue.mu
 	done  atomic.Int64
@@ -32,7 +28,7 @@ type entry struct {
 	finished bool // write stored the completed state
 }
 
-// catalogue is a data directory's Exports: where each one's files are, the
+// catalogue is an export directory's Exports: where each one's files are, the
 // durable copy of its metadata, which Export is each channel's latest, and
 // which Exports are orphaned.
 //
@@ -45,7 +41,10 @@ type entry struct {
 // queue state, so a job's state and its place in the queue change together)
 // and is never held across a file write.
 type catalogue struct {
-	dataDir string
+	// root is the export directory. It holds one directory per channel, named
+	// by the channel's ID, with each Export's file and its metadata,
+	// {id}.json.
+	root string
 
 	// persistMu is the write lock. Every write of a listed job takes its
 	// snapshot of the Job inside it, so the last write to disk reflects
@@ -58,16 +57,16 @@ type catalogue struct {
 	latest map[string]*entry
 }
 
-func newCatalogue(dataDir string) *catalogue {
-	return &catalogue{dataDir: dataDir, jobs: map[string]*entry{}, latest: map[string]*entry{}}
+func newCatalogue(root string) *catalogue {
+	return &catalogue{root: root, jobs: map[string]*entry{}, latest: map[string]*entry{}}
 }
 
 func (c *catalogue) dir(channelID string) string {
-	return filepath.Join(store.ChannelDir(c.dataDir, channelID), DirName)
+	return filepath.Join(c.root, channelID)
 }
 
 func (c *catalogue) metaPath(j Job) string { return filepath.Join(c.dir(j.ChannelID), j.ID+".json") }
-func (c *catalogue) filePath(j Job) string { return filepath.Join(c.dir(j.ChannelID), j.ID+".mp4") }
+func (c *catalogue) filePath(j Job) string { return filepath.Join(c.dir(j.ChannelID), j.Filename) }
 func (c *catalogue) tempPath(j Job) string { return c.filePath(j) + ".tmp" }
 
 // persist writes j's metadata durably, unfenced: for a job not listed yet.
@@ -78,6 +77,14 @@ func (c *catalogue) persist(j Job) error {
 		return err
 	}
 	return store.WriteDurable(c.metaPath(j), data, 0o600)
+}
+
+// persistNew is persist for a job about to be listed. It holds persistMu, so
+// that remove cannot take the channel's directory away under the write.
+func (c *catalogue) persistNew(j Job) error {
+	c.persistMu.Lock()
+	defer c.persistMu.Unlock()
+	return c.persist(j)
 }
 
 // addLocked lists e as the newest job of its channel, and so its latest.
@@ -221,8 +228,9 @@ func (c *catalogue) latestOf(channelID string) (Job, bool) {
 	return c.snapshot(e), true
 }
 
-// remove unlists an ended Export and removes its files. It holds persistMu
-// throughout, so no metadata write of the Export lands after its removal.
+// remove unlists an ended Export and removes its files, and the channel's
+// directory with the last of them. It holds persistMu throughout, so no
+// metadata write of the Export lands after its removal.
 func (c *catalogue) remove(id string) error {
 	c.persistMu.Lock()
 	defer c.persistMu.Unlock()
@@ -248,6 +256,9 @@ func (c *catalogue) remove(id string) error {
 			errs = append(errs, err)
 		}
 	}
+	// Refused while another Export has a file there. A running one has its
+	// metadata there before anything else, so it never loses the directory.
+	_ = os.Remove(c.dir(j.ChannelID))
 	return errors.Join(errs...)
 }
 
@@ -294,7 +305,7 @@ func (c *catalogue) file(id string) (string, Job, error) {
 // recover sweeps what a crash or a stop left (see Runner.Recover) and lists
 // the Exports on disk in place of those listed.
 func (c *catalogue) recover(exists func(channelID string) bool) error {
-	entries, err := os.ReadDir(c.dataDir)
+	entries, err := os.ReadDir(c.root)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -307,7 +318,7 @@ func (c *catalogue) recover(exists func(channelID string) bool) error {
 		if !d.IsDir() {
 			continue
 		}
-		dir := filepath.Join(c.dataDir, d.Name(), DirName)
+		dir := filepath.Join(c.root, d.Name())
 		files, err := os.ReadDir(dir)
 		if err != nil {
 			continue
@@ -336,6 +347,11 @@ func (c *catalogue) recover(exists func(channelID string) bool) error {
 			}
 			j.ChannelID = d.Name()
 			j.Progress = nil
+			// The name is a path here, so one this package would not have
+			// given is not followed.
+			if !validFilename(j.Filename) {
+				j.Filename = filename("", j.ChannelID, j.ID)
+			}
 			changed := false
 			switch j.State {
 			case StateQueued, StateRunning:

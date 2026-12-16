@@ -87,7 +87,7 @@ func within(t *testing.T, d time.Duration, what string, fn func()) {
 	}
 }
 
-func exportsOf(dataDir, id string) string { return filepath.Join(dataDir, id, "exports") }
+func exportsOf(dataDir, id string) string { return filepath.Join(exportDirOf(dataDir), id) }
 
 func leftovers(t *testing.T, dir string) []string {
 	t.Helper()
@@ -124,7 +124,7 @@ func TestExportStartsAndFinishesAndStaysInStatus(t *testing.T) {
 	if listed := m.Channels()["c"].Status.Export; listed == nil || listed.ID != job.ID {
 		t.Fatalf("the channel list must carry it too: %+v", listed)
 	}
-	if _, err := os.Stat(filepath.Join(exportsOf(dataDir, "c"), job.ID+".mp4")); err != nil {
+	if _, err := os.Stat(filepath.Join(exportsOf(dataDir, "c"), job.Filename)); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.exports.List("c"); len(got) != 1 {

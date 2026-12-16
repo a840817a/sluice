@@ -92,7 +92,7 @@ func vodChannel(t *testing.T, id string, seed func(dataDir string)) (*Manager, *
 		seed(dataDir)
 	}
 	m := newTestManager(t, gocfg.Config{
-		Store:  gocfg.StoreConfig{DataDir: dataDir},
+		Store:  gocfg.StoreConfig{DataDir: dataDir, ExportDir: exportDirOf(dataDir)},
 		Worker: gocfg.WorkerConfig{FetchWorkers: 1},
 	})
 	t.Cleanup(m.StopAll)
@@ -105,9 +105,13 @@ func vodChannel(t *testing.T, id string, seed func(dataDir string)) (*Manager, *
 	return m, rt, dataDir
 }
 
+// exportDirOf is the export directory that goes with a test's data directory:
+// beside it, as the gateway insists.
+func exportDirOf(dataDir string) string { return dataDir + "-exports" }
+
 func gocfgFor(dataDir string) gocfg.Config {
 	return gocfg.Config{
-		Store:  gocfg.StoreConfig{DataDir: dataDir},
+		Store:  gocfg.StoreConfig{DataDir: dataDir, ExportDir: exportDirOf(dataDir)},
 		Worker: gocfg.WorkerConfig{FetchWorkers: 1},
 	}
 }

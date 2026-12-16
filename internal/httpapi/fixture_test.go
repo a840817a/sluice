@@ -76,6 +76,10 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 	return bootFixture(t, opts, true)
 }
 
+// exportDirOf is the export directory that goes with a test's data directory:
+// beside it, as the gateway insists.
+func exportDirOf(dataDir string) string { return dataDir + "-exports" }
+
 func bootFixture(t *testing.T, opts []fixtureOption, seed bool) *fixture {
 	t.Helper()
 	s := fixtureSetup{cfg: config.Config{
@@ -89,6 +93,7 @@ func bootFixture(t *testing.T, opts []fixtureOption, seed bool) *fixture {
 		o(&s)
 	}
 	dataDir := s.cfg.Store.DataDir
+	s.cfg.Store.ExportDir = exportDirOf(dataDir)
 	if seed && len(s.stored) > 0 {
 		if err := os.MkdirAll(dataDir, 0o755); err != nil {
 			t.Fatal(err)

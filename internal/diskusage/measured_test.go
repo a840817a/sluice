@@ -31,7 +31,7 @@ func TestWalkCountsStagingBytes(t *testing.T) {
 	// Names that only look like it.
 	write(t, f.dir, "c/periods/0/.decrypt-staging/1.m4s", 5)
 	write(t, f.dir, "c/.decrypt-staging-old", 3)
-	write(t, f.dir, "c/exports/.decrypt-staging/x", 2)
+	write(t, f.exports, "c/.decrypt-staging/x", 2)
 	write(t, f.dir, "plain/periods/0/video_0/v/1.m4s", 40)
 
 	f.tracker.Walk("c")

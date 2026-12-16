@@ -307,8 +307,8 @@ func NewManager(gwCfg gocfg.Config, chStore *Store) *Manager {
 		startFailures:  make(map[string]StartFailure),
 		operationLocks: make(map[string]*channelOperationLock),
 	}
-	m.exports = export.NewRunner(gwCfg.Store.DataDir, m.holdForExport)
-	m.usage = diskusage.New(gwCfg.Store.DataDir, m.channelIDs, m.hasChannel, store.Space)
+	m.exports = export.NewRunner(gwCfg.Store.ExportDir, m.holdForExport)
+	m.usage = diskusage.New(gwCfg.Store.DataDir, gwCfg.Store.ExportDir, m.channelIDs, m.hasChannel, store.Space)
 	m.lowSpace = newLowSpaceHold(gwCfg.Store.LowSpace.WarnBytes, gwCfg.Store.LowSpace.StopBytes)
 	m.metrics = prometheus.NewRegistry()
 	m.metrics.MustRegister(channelCollector{m.collectMetrics})

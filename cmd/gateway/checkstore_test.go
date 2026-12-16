@@ -39,10 +39,10 @@ func TestCheckStoreFlag(t *testing.T) {
 	// No admin password anywhere: not in the config, not in the environment.
 	// That is the state of a host being bootstrapped, and the check must still
 	// answer the question it was asked.
-	run := func(t *testing.T, dataDir string) (string, error) {
+	run := func(t *testing.T, dataDir, exportDir string) (string, error) {
 		t.Helper()
 		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-		cfg := "server:\n  addr: \":8080\"\nstore:\n  data_dir: " + dataDir + "\n"
+		cfg := "server:\n  addr: \":8080\"\nstore:\n  data_dir: " + dataDir + "\n  export_dir: " + exportDir + "\n"
 		if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
@@ -53,7 +53,7 @@ func TestCheckStoreFlag(t *testing.T) {
 	}
 
 	t.Run("writable directory exits zero", func(t *testing.T) {
-		out, err := run(t, t.TempDir())
+		out, err := run(t, t.TempDir(), t.TempDir())
 		if err != nil {
 			t.Fatalf("exit %v on a writable directory, want 0\n%s", err, out)
 		}
@@ -66,7 +66,7 @@ func TestCheckStoreFlag(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(dataDir, 0o755) })
 
-		out, err := run(t, dataDir)
+		out, err := run(t, dataDir, t.TempDir())
 		if err == nil {
 			t.Fatalf("exit 0 on an unwritable directory, want non-zero\n%s", out)
 		}
@@ -78,6 +78,21 @@ func TestCheckStoreFlag(t *testing.T) {
 		}
 		if strings.Contains(strings.ToLower(out), "password") {
 			t.Errorf("check-store failed on the password policy instead of the data directory: %s", out)
+		}
+	})
+	t.Run("unwritable export directory exits non-zero", func(t *testing.T) {
+		exportDir := t.TempDir()
+		if err := os.Chmod(exportDir, 0o555); err != nil {
+			t.Fatalf("chmod: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(exportDir, 0o755) })
+
+		out, err := run(t, t.TempDir(), exportDir)
+		if err == nil {
+			t.Fatalf("exit 0 on an unwritable export directory, want non-zero\n%s", out)
+		}
+		if !strings.Contains(out, "store.export_dir") || !strings.Contains(out, exportDir) {
+			t.Errorf("output does not name the export directory: %s", out)
 		}
 	})
 }

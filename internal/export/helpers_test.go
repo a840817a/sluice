@@ -116,11 +116,15 @@ func hasCode(rs []Reason, code string) bool {
 	return false
 }
 
+// exportRoot is the export directory that goes with a test's data directory:
+// beside it, as the gateway insists.
+func exportRoot(dataDir string) string { return dataDir + "-exports" }
+
 // directRunner makes a Runner whose hold hands the job view() without the
 // channel's locks: what the channel adapter does minus the locking.
 func directRunner(t *testing.T, dataDir string, view func() View) *Runner {
 	t.Helper()
-	r := NewRunner(dataDir, func(ctx context.Context, _ Job, run func(context.Context, View) error) error {
+	r := NewRunner(exportRoot(dataDir), func(ctx context.Context, _ Job, run func(context.Context, View) error) error {
 		return run(ctx, view())
 	})
 	t.Cleanup(r.Close)

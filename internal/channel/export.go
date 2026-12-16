@@ -17,6 +17,7 @@ func (m *Manager) exportView(rt *channelRuntime) export.View {
 	}
 	sv := rt.Serving()
 	v.Running = true
+	v.Title = sv.Config.Title
 	// The VOD index and no other: the live one holds a window of the media.
 	v.Index = rt.VODIndex()
 	v.VOD = sv.Mode == ModeVOD && v.Index != nil

@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 
-	"github.com/a840817a/sluice/internal/export"
 	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/a840817a/sluice/internal/store"
 )
@@ -316,45 +314,11 @@ func (m *Manager) Delete(id string, opts DeleteOptions) error {
 	if opts.PurgeData {
 		// Still under the operation lock, so a Create of the same ID waits
 		// until the directory is gone and cannot resume from half of it.
-		if err := purgeChannelData(store.ChannelDir(m.gwCfg.Store.DataDir, id)); err != nil {
+		// Stop has joined every goroutine that writes there. The Exports
+		// are not in it and stay.
+		if err := os.RemoveAll(store.ChannelDir(m.gwCfg.Store.DataDir, id)); err != nil {
 			return fmt.Errorf("%w: %w", ErrPurgeIncomplete, err)
 		}
-	}
-	return nil
-}
-
-// purgeChannelData removes everything in a channel's directory except its
-// Exports. Stop has joined every goroutine that writes there; the Export
-// runner, which may still be recording a canceled job, writes only inside
-// the kept directory.
-func purgeChannelData(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	var errs []error
-	kept := false
-	for _, e := range entries {
-		if e.Name() == export.DirName && e.IsDir() {
-			kept = true
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if err := errors.Join(errs...); err != nil {
-		return err
-	}
-	if kept {
-		return nil
-	}
-	// Leave no empty directory behind when there were no Exports to keep.
-	if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
-		return err
 	}
 	return nil
 }

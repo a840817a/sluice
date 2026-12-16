@@ -55,7 +55,7 @@ func decryptView(v View, ks cenc.KeySet) View {
 func runExport(t *testing.T, dir string, v View, s Selection) (Job, []byte) {
 	t.Helper()
 	r := directRunner(t, dir, func() View { return v })
-	job, err := r.enqueue("c", s, 1)
+	job, err := r.enqueue("c", "", s, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func assertNoProtection(t *testing.T, data []byte, f *mp4muxtest.File, entries .
 	}
 }
 
-// hashTree hashes every file under dir/c except the exports, names included.
+// hashTree hashes every file under dir/c, names included.
 func hashTree(t *testing.T, dir string) string {
 	t.Helper()
 	h := sha256.New()
@@ -145,9 +145,6 @@ func hashTree(t *testing.T, dir string) string {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, path)
-		if strings.HasPrefix(rel, filepath.Join("c", "exports")) {
-			return nil
-		}
 		fmt.Fprintf(h, "%s\n", rel)
 		if !d.IsDir() {
 			b, err := os.ReadFile(path)

@@ -58,7 +58,7 @@ func segmentBytesOnDisk(t *testing.T, dir string) int64 {
 func usageProcessor(t *testing.T, ret index.Retention) (*Processor, *diskusage.Tracker, string) {
 	t.Helper()
 	dir := t.TempDir()
-	tracker := diskusage.New(dir, func() []string { return []string{"ch"} },
+	tracker := diskusage.New(dir, t.TempDir(), func() []string { return []string{"ch"} },
 		func(id string) bool { return id == "ch" }, nil)
 	tracker.Walk("ch")
 	p := NewProcessor(config.Config{Store: config.StoreConfig{DataDir: dir}}, "ch",

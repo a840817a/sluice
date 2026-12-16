@@ -140,7 +140,7 @@ func (a *AdminServer) handleExportFile(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "video/mp4")
 	h.Set("ETag", `"`+job.ID+`"`)
-	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": export.SafeFilename(job.Filename)}))
+	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": job.Filename}))
 	h.Set("Cache-Control", "private, no-store")
 	http.ServeContent(w, r, job.Filename, fi.ModTime(), f)
 }

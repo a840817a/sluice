@@ -153,11 +153,11 @@ func main() {
 	// service that restarts forever. httpapi.NewGateway performs the same check, so a
 	// gateway started any other way still refuses.
 	if *checkStore {
-		if err := store.CheckWritable(cfg.Store.DataDir); err != nil {
-			slog.Error("data directory check failed", "err", err)
+		if err := store.CheckDirs(cfg.Store.DataDir, cfg.Store.ExportDir); err != nil {
+			slog.Error("storage check failed", "err", err)
 			os.Exit(1)
 		}
-		slog.Info("data directory is writable", "dir", cfg.Store.DataDir)
+		slog.Info("storage is writable", "data_dir", cfg.Store.DataDir, "export_dir", cfg.Store.ExportDir)
 		return
 	}
 
