@@ -2,7 +2,7 @@
 # Install and start Sluice as a Podman + systemd service.
 #
 #   ./deploy/install-quadlet.sh                 # ghcr.io/a840817a/sluice:latest
-#   ./deploy/install-quadlet.sh 0.3.0           # a pinned tag
+#   ./deploy/install-quadlet.sh 0.4.0           # a pinned tag
 #   SLUICE_DIR=/srv/sluice ./deploy/install-quadlet.sh
 #
 # Re-running it upgrades rather than reinstalls: the state directory and a

@@ -39,9 +39,9 @@ Wants=network-online.target
 
 [Container]
 # Pin a version. Rolling back is then a one-line edit and a restart rather than
-# a rebuild. ":0.3" would follow patch releases; ":latest" follows every release
+# a rebuild. ":0.4" would follow patch releases; ":latest" follows every release
 # and is a poor fit for a host you want to be predictable.
-Image=ghcr.io/a840817a/sluice:0.3.0
+Image=ghcr.io/a840817a/sluice:0.4.0
 ContainerName=sluice
 
 # The package inherits the repository's visibility. If it is private, Podman
