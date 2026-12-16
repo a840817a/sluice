@@ -67,4 +67,4 @@ The five canonical triage roles, each label string equal to its name. See `docs/
 
 ### Domain docs
 
-Single-context: `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: `CONTEXT.md` and `docs/adr/`; see `docs/agents/domain.md`. Operator docs: one page per topic in `docs/guide/`, linked from `README.md`.

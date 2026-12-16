@@ -35,25 +35,25 @@ func registeredNames() []string {
 
 var tableRow = regexp.MustCompile("(?m)^\\| `(sluice_[a-z_]+)` \\|")
 
-// The README's table lists exactly the metrics the gateway exports.
-func TestREADMETableListsEveryMetric(t *testing.T) {
+// The table in docs/guide/monitoring.md lists exactly the metrics the gateway exports.
+func TestDocumentedTableListsEveryMetric(t *testing.T) {
 	var documented []string
-	for _, m := range tableRow.FindAllStringSubmatch(read(t, "../../README.md"), -1) {
+	for _, m := range tableRow.FindAllStringSubmatch(read(t, "../../docs/guide/monitoring.md"), -1) {
 		documented = append(documented, m[1])
 	}
 	slices.Sort(documented)
 	if dup := slices.Compact(slices.Clone(documented)); len(dup) != len(documented) {
-		t.Errorf("the README table lists a metric twice: %v", documented)
+		t.Errorf("the documented table lists a metric twice: %v", documented)
 	}
 	exported := registeredNames()
 	for _, n := range exported {
 		if !slices.Contains(documented, n) {
-			t.Errorf("%s is exported and not in the README table", n)
+			t.Errorf("%s is exported and not in the documented table", n)
 		}
 	}
 	for _, n := range documented {
 		if !slices.Contains(exported, n) {
-			t.Errorf("%s is in the README table and not exported", n)
+			t.Errorf("%s is in the documented table and not exported", n)
 		}
 	}
 	if len(exported) < 20 {

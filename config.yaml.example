@@ -35,10 +35,13 @@ server:
 admin:
   # 後台管理介面的登入帳號密碼（登入頁使用；腳本也可用 HTTP Basic Auth）
   username: "admin"
+  # 留空時預設為 "admin"，但監聽非 loopback 位址時會拒絕以預設密碼啟動
   password: "changeme"
 
 origin:
-  # 來源輪詢間隔（dynamic MPD / HLS live playlist；static 來源忽略）
+  # 來源沒有 minimumUpdatePeriod 時的替代值：live MPD 多久重新讀取一次，
+  # 以及擷取期間輸出的 manifest.mpd 的 minimumUpdatePeriod。
+  # HLS playlist 的重新讀取間隔依 target duration，不用此值。
   poll_interval: "2s"
   # 送往來源的認證 header（選填）：每個取得影片的請求都會帶，
   # 包括 MPD / playlist / segment / init / AES key，不分 host（ADR-0009）。

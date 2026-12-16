@@ -90,12 +90,14 @@ seconds. What the gateway serves for them:
   `Label`, `contentType`, the `wvtt` and `stpp` codecs and the timelines, and
   each audio Representation's `AudioChannelConfiguration`. `audioSamplingRate`
   is dropped. Its
-  `master.m3u8` lists the three audio tracks (`NAME` is the language, so the
-  commentary has the same NAME as the main track) and no subtitles.
+  `master.m3u8` lists the three audio tracks (`NAME` is the AdaptationSet's
+  `Label`, so the commentary is "English commentary") with their `CHANNELS`, and
+  no subtitles.
 - HLS source, `master.m3u8`: audio and subtitle renditions with `NAME`,
   `LANGUAGE`, `DEFAULT`, `FORCED`; `AUTOSELECT` only on a `DEFAULT` rendition.
-  Its `manifest.mpd` has the video and audio sets without `lang` or `Role`, and
-  no text set.
+  Its `manifest.mpd` has the video set and one audio set per language, each with
+  `lang`, a `Label` (the rendition's NAME) and an `AudioChannelConfiguration`,
+  and `Role` main on the default one; no text set.
 
 ## What Shaka Player 5.3.7 (the vendored build) does with them
 

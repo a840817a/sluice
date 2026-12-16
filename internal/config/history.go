@@ -75,8 +75,8 @@ func ParseHistory(prefix string, h HistoryConfig) (HistoryConfig, error) {
 			modeKey, h.History, HistoryAll, HistoryLimited, HistoryWindow)
 	}
 	// A limit is parsed under every mode, so that a mistyped one is not
-	// hidden by the mode. One that parses to zero is not given: README and
-	// config.yaml.example say 0 means no limit.
+	// hidden by the mode. One that parses to zero is not given: docs/guide
+	// and config.yaml.example say 0 means no limit.
 	if h.MaxAge != "" {
 		d, err := time.ParseDuration(h.MaxAge)
 		if err != nil {
