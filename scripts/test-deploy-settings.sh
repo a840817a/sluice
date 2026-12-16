@@ -41,7 +41,7 @@ run_case() {
 	ROOTLESS=false
 	SLUICE_DIR_DEFAULT=/srv/sluice
 	IMAGE_REPO_DEFAULT="ghcr.io/a840817a/sluice"
-	ARG_TAG="" ARG_IMAGE_REPO="" ARG_HTTP_PORT="" ARG_SLUICE_DIR="" ARG_DATA_DIR=""
+	ARG_TAG="" ARG_IMAGE_REPO="" ARG_HTTP_PORT="" ARG_SLUICE_DIR="" ARG_DATA_DIR="" ARG_EXPORT_DIR=""
 	# Per-case overrides, e.g. ARG_TAG=latest
 	while [ $# -gt 0 ]; do
 		case "$1" in *=*) eval "$1" ;; esac
@@ -49,8 +49,8 @@ run_case() {
 	done
 	# shellcheck disable=SC1090
 	. "$SCRATCH/resolve.sh" >/dev/null
-	printf '%-42s image=%-38s port=%-6s data=%s sluice=%s\n' \
-		"$name" "$IMAGE" "$HTTP_PORT" "$DATA_DIR" "$SLUICE_DIR"
+	printf '%-42s image=%-38s port=%-6s data=%s exports=%s sluice=%s\n' \
+		"$name" "$IMAGE" "$HTTP_PORT" "$DATA_DIR" "$EXPORT_DIR" "$SLUICE_DIR"
 	rm -rf "$tmp"
 }
 
@@ -74,6 +74,7 @@ run_case "fresh install" ""
 expect image "$IMAGE" "ghcr.io/a840817a/sluice:latest"
 expect port "$HTTP_PORT" "8080"
 expect data "$DATA_DIR" "/srv/sluice/data"
+expect exports "$EXPORT_DIR" "/srv/sluice/exports"
 expect sluice "$SLUICE_DIR" "/srv/sluice"
 
 echo "--- B: custom install, bare re-run -> everything preserved"
@@ -82,6 +83,29 @@ expect image "$IMAGE" "ghcr.io/a840817a/sluice:0.1.0"
 expect port "$HTTP_PORT" "9000"
 expect data "$DATA_DIR" "/mnt/big/data"
 expect sluice "$SLUICE_DIR" "/opt/sluice"
+
+echo "--- B2: a unit from before /exports existed -> default beside .env, data kept"
+expect exports "$EXPORT_DIR" "/opt/sluice/exports"
+
+TWO_VOLUMES='[Container]
+Image=ghcr.io/a840817a/sluice:0.1.0
+PublishPort=9000:8080
+Volume=/mnt/big/data:/data:Z
+Volume=/mnt/other/exports:/exports:Z
+EnvironmentFile=/opt/sluice/.env'
+
+echo "--- B3: both volumes installed -> each kept, whatever their order or suffix"
+run_case "bare re-run over both volumes" "$TWO_VOLUMES"
+expect data "$DATA_DIR" "/mnt/big/data"
+expect exports "$EXPORT_DIR" "/mnt/other/exports"
+run_case "exports first, no :Z" "$(printf '%s\n' 'Image=ghcr.io/a840817a/sluice:latest' 'PublishPort=8080:8080' 'Volume=/mnt/data:x/exports:/exports' 'Volume=/mnt/big/data:/data' 'EnvironmentFile=/srv/sluice/.env')"
+expect data "$DATA_DIR" "/mnt/big/data"
+expect exports "$EXPORT_DIR" "/mnt/data:x/exports"
+
+echo "--- B4: the export directory named, data preserved"
+run_case "SLUICE_EXPORT_DIR=/mnt/new" "$TWO_VOLUMES" ARG_EXPORT_DIR=/mnt/new
+expect exports "$EXPORT_DIR" "/mnt/new"
+expect data "$DATA_DIR" "/mnt/big/data"
 
 echo "--- C: explicit 'latest' moves the pin, rest preserved"
 run_case "bootstrap.sh latest" "$CUSTOM" ARG_TAG=latest

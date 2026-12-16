@@ -1,6 +1,9 @@
 # Runtime segment cache and channel state (created by the gateway at startup).
 /data/
 
+# Exported videos (created by the gateway at startup).
+/exports/
+
 # Local scratch: built binaries, ad-hoc configs, capture dumps.
 /tmp/
 

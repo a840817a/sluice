@@ -160,7 +160,11 @@ fi
 
 head_ "Read-only root filesystem"
 # UNVERIFIED #4: whether Podman needs tmpfs mounts Docker did not.
-podman run -d --name "$CTR" --read-only "${USERNS[@]}" -v "$MOUNT" \
+mkdir -p "$WORK/exports"
+chmod 0775 "$WORK/exports"
+EXPORT_MOUNT="$WORK/exports:/exports"
+[ "$SELINUX" = "true" ] && EXPORT_MOUNT="$EXPORT_MOUNT:Z"
+podman run -d --name "$CTR" --read-only "${USERNS[@]}" -v "$MOUNT" -v "$EXPORT_MOUNT" \
 	-e SLUICE_ADMIN_PASSWORD=verify-only "$IMAGE" >/dev/null 2>&1
 sleep 3
 podman exec "$CTR" /sluice -config /etc/sluice/config.yaml -healthcheck >/dev/null 2>&1 \

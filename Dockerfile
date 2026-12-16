@@ -36,15 +36,15 @@ ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/sluice ./cmd/gateway
 
-# The runtime image has no shell, so /data cannot be created there. Build it
-# here with group 0 and g+rwX rather than a fixed uid: Docker's uid 65532,
+# The runtime image has no shell, so /data and /exports cannot be created there.
+# Build them here with group 0 and g+rwX rather than a fixed uid: Docker's uid 65532,
 # rootless Podman's mapped subuid, and arbitrary-uid runtimes all keep gid 0,
-# so every one of them can write to a volume seeded from this directory.
+# so every one of them can write to a volume seeded from these directories.
 #
 # The mode is set on the COPY, not here: a chmod in this stage does not survive
 # the copy, which silently yields 0755 and breaks the group-write half of the
 # scheme. Owner-write still works, so the mistake passes an ordinary test.
-RUN mkdir -p /out/data
+RUN mkdir -p /out/data /out/exports
 
 # --- debug: same image with a shell --------------------------------------
 #
@@ -54,6 +54,7 @@ FROM alpine:3.24 AS debug
 RUN apk add --no-cache ca-certificates
 COPY --from=builder /out/sluice /sluice
 COPY --from=builder --chown=65532:0 --chmod=0775 /out/data /data
+COPY --from=builder --chown=65532:0 --chmod=0775 /out/exports /exports
 COPY deploy/config.container.yaml /etc/sluice/config.yaml
 USER 65532:0
 EXPOSE 8080 8443
@@ -72,7 +73,7 @@ CMD ["-config", "/etc/sluice/config.yaml"]
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 # The base declares USER "65532" with no group, so the primary gid comes from
 # its /etc/passwd and is 65532 — *not* 0. Without this line the gid-0 ownership
-# on /data below buys nothing: the process matches only the owner bits, so a
+# on /data and /exports below buys nothing: the process matches only the owner bits, so a
 # bind mount owned by anyone else (a root-owned directory under rootful Podman,
 # your own directory under Docker for Linux) is unwritable.
 #
@@ -81,6 +82,7 @@ FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 USER 65532:0
 COPY --from=builder /out/sluice /sluice
 COPY --from=builder --chown=65532:0 --chmod=0775 /out/data /data
+COPY --from=builder --chown=65532:0 --chmod=0775 /out/exports /exports
 COPY deploy/config.container.yaml /etc/sluice/config.yaml
 EXPOSE 8080 8443
 # The runtime image has no curl or wget, so the gateway probes itself. See
