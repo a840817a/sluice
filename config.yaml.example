@@ -39,7 +39,9 @@ admin:
   password: "changeme"
 
 origin:
-  # live MPD 沒有 minimumUpdatePeriod 時，多久重新讀取一次（HLS 與 static 來源不使用）
+  # 來源沒有 minimumUpdatePeriod 時的替代值：live MPD 多久重新讀取一次，
+  # 以及擷取期間輸出的 manifest.mpd 的 minimumUpdatePeriod。
+  # HLS playlist 的重新讀取間隔依 target duration，不用此值。
   poll_interval: "2s"
   # 送往來源的認證 header（選填）：每個取得影片的請求都會帶，
   # 包括 MPD / playlist / segment / init / AES key，不分 host（ADR-0009）。

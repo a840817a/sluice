@@ -73,8 +73,8 @@ restart it to apply. `.../{channelID}/status` answers the `status` part alone.
 
 A refused request answers `{"error": "...", "code": "..."}`: `error` is for people and `code` is
 stable for scripts. `field` (and `item`, its position in a list) names the setting at fault, and a
-refused Export adds `reasons` and `holes`. A change sent by a page of another site is refused with a
-plain-text 403.
+refused Export adds `reasons` and `holes`. A change sent by a web page of another origin (host or
+port) is refused with a plain-text 403.
 
 ## Create a channel
 

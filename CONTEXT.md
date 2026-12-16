@@ -73,7 +73,7 @@ A gap in the segment numbers a Representation holds. A live DASH manifest waits 
 _Avoid_: Discontinuity (the origin's own mark), drop
 
 **Live window**:
-The newest stretch of a live channel's media, as long as the gateway's window depth. A channel whose History is `window` serves only this. A trim never reaches into it, nor into the safe-edge buffer before it.
+The newest stretch of a live channel's media that players are offered, as long as the gateway's window depth. In a DASH manifest it ends a safe-edge buffer short of the newest media. A trim takes neither.
 _Avoid_: DVR window, buffer
 
 **Timeline**:

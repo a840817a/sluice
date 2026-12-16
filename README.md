@@ -148,7 +148,7 @@ disk in time. [Storage](docs/guide/storage.md) says how to bound it.
 - Admin endpoints require a login: a session cookie from `/admin/login`
   (HttpOnly, SameSite=Strict, Secure when the gateway serves TLS itself) or
   HTTP Basic credentials. Admin requests that change state are refused when
-  their `Origin` is another site. A failed login is logged with the client
+  their `Origin` is another host or port. A failed login is logged with the client
   address and answered after a one-second delay
 - The gateway **refuses to start** with the built-in `admin` password on any
   address that is not loopback. Distributing an image means nobody is forced to

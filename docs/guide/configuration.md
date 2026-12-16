@@ -31,6 +31,11 @@ environment: { SSL_CERT_FILE: /etc/sluice/ca.pem }
 
 ## Reference
 
+`origin.poll_interval` stands in for a `minimumUpdatePeriod` the source does not state. It is how
+often such a live MPD is read again, and the `minimumUpdatePeriod` of the `manifest.mpd` the gateway
+serves while a channel ingests, which for an HLS or static source is always this value. HLS
+playlists are read again by their target duration instead.
+
 ```yaml
 server:
   addr: ":8080"                    # Listening address
@@ -46,7 +51,7 @@ admin:
   password: "admin"                # Built-in default, refused on any address that is not loopback: set your own
 
 origin:
-  poll_interval: "2s"              # How often a live MPD without a minimumUpdatePeriod is read again; HLS sources do not use it
+  poll_interval: "2s"              # Used when a source states no minimumUpdatePeriod; see above
   auth_header: "Authorization"     # Optional; sent on every video request (ADR-0009)
   auth_value: "Bearer <token>"
 
