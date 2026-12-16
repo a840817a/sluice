@@ -106,8 +106,8 @@ when either limit says so:
   periods) adds up to `history_max_age` or more. Each Representation is counted by its own
   segment durations, back from its own newest segment, not by one clock shared by the
   tracks.
-- **Bytes:** the channel's `disk.data_bytes` (see [Disk use](api.md#disk-use); every file but
-  the Exports, less the decrypt conversion's staging directory) is over
+- **Bytes:** the channel's `disk.data_bytes` (see [Disk use](api.md#disk-use); every file in
+  its directory under `data_dir`, less the decrypt conversion's staging directory) is over
   `history_max_bytes`. That figure is the last walk of the directory, moved by every segment
   stored and deleted since (a walk takes off what was deleted while it ran). The byte limit
   waits for a new walk when the channel starts, and after files were removed without being
@@ -129,7 +129,7 @@ is no older than the oldest listed period's (an MPD from a lagging edge may omit
 current period); any other period the origin no longer lists is removed whole: its
 segments, inits, sidecars and then its empty directories. Nothing else in the
 channel directory is touched: `origin.mpd` (the channel's and each period's),
-`decrypt.json`, `keys.json`, `hls-source.json`, the Exports and the VOD's files stay.
+`decrypt.json`, `keys.json`, `hls-source.json` and the VOD's files stay.
 
 A `limited` channel is served as an `all` one is: the DASH manifest advertises a 24-hour
 time-shift depth and the HLS playlists list everything stored. The manifest lists only
