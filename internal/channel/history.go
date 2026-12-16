@@ -143,6 +143,12 @@ func (m *Manager) newHistoryTrimmer(rt *channelRuntime) *historyTrimmer {
 	if rt.decrypt != nil {
 		h.trimmed = rt.decrypt.Trimmed
 	}
+	if rt.history.MaxBytesValue > 0 {
+		// Files deleted by hand while the channel was stopped are in no meter,
+		// and the tracker's figure outlives the runtime: the byte rule waits
+		// for a walk begun from here, or it would trim for bytes already gone.
+		h.askWalk()
+	}
 	if age := rt.history.MaxAgeDuration; age > 0 && age < floor {
 		slog.Warn("history_max_age is shorter than the live window span; the span applies instead",
 			"id", rt.ID, "max_age", age, "window_span", floor)

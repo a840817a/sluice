@@ -122,50 +122,32 @@ func TestHistoryByteRuleAtTheLimitAsksNoWalk(t *testing.T) {
 }
 
 // The rebuild's sweep of temp files is reported lost, so a figure whose walk
-// counted them is right again once the channel has started: the restarted
-// trimmer uses it at once, asks for no walk, and deletes nothing on account of
-// files that are gone.
-func TestHistoryByteRuleUsesTheFigureThroughARestart(t *testing.T) {
+// counted them follows as soon as the channel has started.
+func TestRestartReportsTheTempFilesItSweeps(t *testing.T) {
 	gw := trimGateway(t)
 	dir := gw.Store.DataDir
 	for _, r := range dashTrimReps {
-		writeTrimSegments(t, dir, "ch", "p0", r, 0, 299, 2, trimBase.Add(-time.Hour))
+		writeTrimSegments(t, dir, "ch", "p0", r, 0, 9, 2, trimBase.Add(-time.Hour))
 	}
-	probe := newTestManager(t, gw)
-	probe.usage.Walk("ch")
-	whole := mediaBytes(t, probe)
-	// Room for the origin MPD the accept saves.
-	limit := whole + 8192
+	m := newTestManager(t, gw)
+	t.Cleanup(m.StopAll)
+	m.usage.Walk("ch")
+	whole := mediaBytes(t, m)
 	const tempSize = 100_000
 	killed := filepath.Join(dashTrimReps[0].loc(dir, "ch", "p0").Dir(), ".tmp-killed")
 	if err := os.WriteFile(killed, make([]byte, tempSize), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestManager(t, gw)
-	t.Cleanup(m.StopAll)
 	m.usage.Walk("ch")
 	if got := mediaBytes(t, m); got != whole+tempSize {
 		t.Fatalf("the walk found %d, want the temp file counted: %d", got, whole+tempSize)
 	}
-	rt := trimTestChannel(t, m, "ch", limitedDASH("", strconv.FormatInt(limit, 10)+"B"))
+	trimTestChannel(t, m, "ch", limitedDASH("1h", ""))
 	if _, err := os.Stat(killed); !os.IsNotExist(err) {
 		t.Fatalf("the rebuild left the temp file: %v", err)
 	}
 	if got := mediaBytes(t, m); got != whole {
 		t.Errorf("the figure is %d after the sweep, want %d", got, whole)
-	}
-	acceptMPD(t, rt, "p0")
-	t.Cleanup(protectedFiles(t, dir, "ch", "p0"))
-	mustPass(t, rt)
-	assertHeld(t, rt, dir, span(0, 299))
-	if f, walked := m.usage.Measured("ch"); !walked || f.Overlapped {
-		t.Errorf("walked %v, overlapped %v: the restart asked for a walk it does not need", walked, f.Overlapped)
-	}
-	// Over the limit, the same figure is acted on at once.
-	m.usage.Meter("ch").Gained(tempSize)
-	mustPass(t, rt)
-	if rt.trimmer.counters().files == 0 {
-		t.Error("over the limit, the first pass after a restart deleted nothing")
 	}
 }
 
@@ -681,4 +663,41 @@ func TestVODRebuildReportsTheTempFilesItSweeps(t *testing.T) {
 	if got := mediaBytes(t, m); got != before {
 		t.Errorf("the figure is %d after a republish, want %d", got, before)
 	}
+}
+
+// Files deleted by hand while the channel was stopped are in no meter, so the
+// figure a restart finds still counts them. The byte rule waits for a walk of
+// its own rather than trim media for bytes that are already gone.
+func TestHistoryByteRuleRestartWaitsForAWalkOfItsOwn(t *testing.T) {
+	gw := trimGateway(t)
+	dir := gw.Store.DataDir
+	for _, r := range dashTrimReps {
+		writeTrimSegments(t, dir, "ch", "p0", r, 0, 299, 2, trimBase.Add(-time.Hour))
+	}
+	m := newTestManager(t, gw)
+	t.Cleanup(m.StopAll)
+	m.usage.Walk("ch")
+	whole := mediaBytes(t, m)
+	var gone int64
+	for _, r := range dashTrimReps {
+		loc := r.loc(dir, "ch", "p0")
+		for n := uint64(0); n < 100; n++ {
+			if err := os.Remove(loc.SegmentPath(n, r.ext)); err != nil {
+				t.Fatal(err)
+			}
+			gone += int64(r.size)
+		}
+	}
+	// What is left fits; what the figure still says does not.
+	limit := whole - gone + 8192
+	if limit >= whole {
+		t.Fatalf("the limit %d does not separate %d from %d", limit, whole-gone, whole)
+	}
+	rt := trimTestChannel(t, m, "ch", limitedDASH("", strconv.FormatInt(limit, 10)+"B"))
+	acceptMPD(t, rt, "p0")
+	mustPass(t, rt)
+	assertHeld(t, rt, dir, span(100, 299))
+	m.usage.Walk("ch")
+	mustPass(t, rt)
+	assertHeld(t, rt, dir, span(100, 299))
 }
