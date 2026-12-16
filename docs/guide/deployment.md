@@ -8,7 +8,7 @@ Settings are in [Configuration](configuration.md), and what the disk needs in
 ## Podman
 
 ```bash
-./deploy/install-quadlet.sh          # or: ./deploy/install-quadlet.sh 0.3.0
+./deploy/install-quadlet.sh          # or: ./deploy/install-quadlet.sh 0.4.0
 ```
 
 Installs [`deploy/sluice.container`](../../deploy/sluice.container) as a systemd

@@ -79,7 +79,7 @@ reading `sluice.container`, so nothing has to be cloned. **If you change
 `sluice.container`, change the heredoc in `bootstrap.sh` too** — nothing enforces
 that, so it is worth diffing the directive names when either one moves.
 
-Defaults to `:latest`; pass a tag (`bash -s -- 0.3.0`) to pin. Re-running it is
+Defaults to `:latest`; pass a tag (`bash -s -- 0.4.0`) to pin. Re-running it is
 the upgrade path for a moving tag: Podman's default pull policy is `missing`, so
 `systemctl restart` alone keeps starting the image already on disk.
 

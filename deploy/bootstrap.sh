@@ -2,7 +2,7 @@
 # Install and start Sluice under Podman + systemd on a host with no checkout.
 #
 #   curl -fsSL <raw-url>/deploy/bootstrap.sh | sudo bash
-#   curl -fsSL <raw-url>/deploy/bootstrap.sh | sudo bash -s -- 0.3.0
+#   curl -fsSL <raw-url>/deploy/bootstrap.sh | sudo bash -s -- 0.4.0
 #   sudo SLUICE_DIR=/srv/sluice SLUICE_ADMIN_PASSWORD=... bash bootstrap.sh
 #
 # Re-running it upgrades a host rather than reinstalling one: the settings in
