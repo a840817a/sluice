@@ -70,6 +70,15 @@ func writeRenderError(w http.ResponseWriter, err error, failure string) {
 	}
 }
 
+// channelExists says whether the channel is still configured. A request of a
+// viewer can outlive its channel: a failure it meets after the delete is not
+// counted, or the series would outlive the channel too, and a new channel of
+// the same ID would start with it.
+func (s *Server) channelExists(id string) bool {
+	_, ok := s.manager.Channel(id)
+	return ok
+}
+
 // handleLicense returns a handler that proxies DRM license requests to the
 // license server URL configured for this channel. drmType is "playready" or
 // "widevine".
@@ -110,7 +119,11 @@ func (s *Server) handleLicense(drmType string) http.HandlerFunc {
 		}
 
 		proxy := license.NewProxy(licenseServerURL, ch.HeaderMap(cfg.LicenseHeaders), cfg.ForwardClientIP)
-		proxy.OnError = func() { metrics.LicenseProxyErrors.WithLabelValues(channelID, drmType).Inc() }
+		proxy.OnError = func() {
+			if s.channelExists(channelID) {
+				metrics.LicenseProxyErrors.WithLabelValues(channelID, drmType).Inc()
+			}
+		}
 		proxy.Handler()(w, r)
 	}
 }

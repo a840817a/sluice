@@ -10,8 +10,18 @@ import (
 
 // recorder registers on the default registry and remembers the name of every
 // family it was given, so a test can list what the gateway exports even for
-// a vector that has no series yet.
-type recorder struct{ names []string }
+// a vector that has no series yet, and every vector, so ForgetChannel reaches
+// each family with a channel label.
+type recorder struct {
+	names []string
+	vecs  []partialDeleter
+}
+
+// partialDeleter is what every *Vec of client_golang offers. A vector without
+// the labels asked for deletes nothing.
+type partialDeleter interface {
+	DeletePartialMatch(prometheus.Labels) int
+}
 
 func (r *recorder) Register(c prometheus.Collector) error {
 	r.note(c)
@@ -34,6 +44,9 @@ func (r *recorder) note(c prometheus.Collector) {
 	go func() { c.Describe(descs); close(descs) }()
 	for d := range descs {
 		r.names = append(r.names, descName(d))
+	}
+	if v, ok := c.(partialDeleter); ok {
+		r.vecs = append(r.vecs, v)
 	}
 }
 
@@ -176,18 +189,15 @@ func init() {
 	}
 }
 
-// ForgetChannel removes the series of a deleted channel from the metrics this
-// package keeps for it, once nothing of the channel's runtime can count any
-// more. The per-channel series read at scrape time need no removal: they are
-// made from the channels that exist, and the queue depth and disk gauges are
-// removed where they are set.
+// ForgetChannel removes the series of a deleted channel from every vector
+// this package declares with a channel label, once nothing of the channel's
+// runtime can count any more. The per-channel series read at scrape time
+// need no removal: they are made from the channels that exist.
 func ForgetChannel(id string) {
 	labels := prometheus.Labels{"channel": id}
-	SegmentsFetched.DeletePartialMatch(labels)
-	SegmentsPublished.DeletePartialMatch(labels)
-	KeyProxyErrors.DeletePartialMatch(labels)
-	LicenseProxyErrors.DeletePartialMatch(labels)
-	KeyWarmErrors.DeletePartialMatch(labels)
+	for _, v := range registered.vecs {
+		v.DeletePartialMatch(labels)
+	}
 }
 
 // ExportActiveStates are the values of the state label of
