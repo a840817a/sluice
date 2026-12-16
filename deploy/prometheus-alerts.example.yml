@@ -3,8 +3,8 @@
 # without a segment is a property of its origin, so the gateway does not
 # decide it. Check a copy with `promtool check rules`.
 #
-# Every rule is written over the metrics listed in the README's "Prometheus
-# Metrics" table. The comment above each one says what to look at when it
+# Every rule is written over the metrics listed in docs/guide/monitoring.md.
+# The comment above each one says what to look at when it
 # fires; `channel` is the channel ID in the admin page.
 groups:
   - name: sluice-channels

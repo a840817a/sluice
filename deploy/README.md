@@ -8,7 +8,7 @@ Three launchers share one image and one `.env`; the last two rows are the config
 | `sluice.container` | Podman + systemd (Quadlet) | Verified: the unit runs rootless under systemd (see below) |
 | `bootstrap.sh` | Podman + systemd (Quadlet) | Same install on a host with no checkout; carries the unit inline |
 | `config.container.yaml` | both | Baked into the image; not deployed by hand |
-| `prometheus-alerts.example.yml` | Prometheus | Example alert rules over `/metrics`; copy and tune, see the README's "Prometheus Metrics" |
+| `prometheus-alerts.example.yml` | Prometheus | Example alert rules over `/metrics`; copy and tune, see [Monitoring](../docs/guide/monitoring.md) |
 
 ## Podman: verified 2026-08-24
 

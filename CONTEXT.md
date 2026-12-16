@@ -64,6 +64,18 @@ _Avoid_: AS (outside code), track group
 A segment's position within its representation, taken from the HLS media sequence or the DASH `$Number$`.
 _Avoid_: Sequence, index
 
+**Committed, published**:
+A segment is committed once it is stored, and published once players are offered it. A DASH segment waits between the two until the audio and video beside it are there; one of an HLS source does not wait for the other tracks.
+_Avoid_: Ready, available
+
+**Hole**:
+A gap in the segment numbers a Representation holds. A live DASH manifest waits briefly at one before it goes on without what is missing, and a VOD ends playback at the first one in its audio or video.
+_Avoid_: Discontinuity (the origin's own mark), drop
+
+**Live window**:
+The newest stretch of a live channel's media, as long as the gateway's window depth. A channel whose History is `window` serves only this. A trim never reaches into it, nor into the safe-edge buffer before it.
+_Avoid_: DVR window, buffer
+
 **Timeline**:
 One representation's periods in time order, each with the lowest and highest segment numbers it has ever published there and the origin discontinuities among them, kept after those segments leave the live window or are trimmed.
 
@@ -92,6 +104,10 @@ A Stopped channel (below) has no mode, since it has no runtime.
 **Stopped channel**:
 A channel the operator took offline: it has no runtime, so ingest, retention, refetch and conversion end and every public endpoint answers as for a channel that is not there, while its configuration and files stay and it is still listed. The operator's intent is stored as the channel's `Enabled` setting, so it stays stopped across a gateway restart, and an edit does not start it; the restart action does. A channel that is not running although its `Enabled` is true failed to start, and is not stopped.
 _Avoid_: Paused, disabled, offline (as a noun for the state)
+
+**VOD warning**:
+A line in the channel status that names a step of the VOD transition that failed, or something stored or declared by the source that the VOD does not play. It goes away when what it names is no longer so.
+_Avoid_: Error, VOD failed (the mode)
 
 **Ingest hold**:
 A gateway-wide stop to fetching and writing segments while the data directory's filesystem is below the stop threshold, ended when free space is back to twice that threshold. It is not a channel mode, and a held channel is not a Stopped channel: it is still Live or Static ingesting, its stored content plays, and the hold itself deletes nothing. The VOD transition, a decrypt conversion and Export are not held.
