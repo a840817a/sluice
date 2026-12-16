@@ -125,9 +125,11 @@ import `static/player/playback.mjs` and exercise its complete lifecycle through
 extract lifecycle functions from HTML or replace the recovery implementation.
 After adding a test, break the protected behavior, confirm it fails, and restore.
 Quality preference rules are tested through `createQuality` in
-`static/player/quality.mjs`, with the fake `Player` and a Map-backed storage;
-the hand-check stub below must also serve `/player-assets/player/quality.mjs`
-(it is already under the same static directory).
+`static/player/quality.mjs`, with the fake `Player` and a Map-backed storage.
+Track preference rules are tested the same way through `createTrackPreference`
+in `static/player/trackpref.mjs` (`prefHarness`); what playback adds (when a
+load ends, the order with quality, the events) goes through `createPlayback`.
+The hand-check stub below must serve every `.mjs` under `/player-assets/player/`.
 
 `player_test.cjs` fakes Shaka with `Player`. For audio tests
 `avStream(player)` makes it keep audio tracks and variants as one model, as
