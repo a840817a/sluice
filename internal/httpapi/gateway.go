@@ -44,7 +44,7 @@ type Gateway struct {
 // outlives NewGateway. Cancelling it stops ingest, so callers that keep serving
 // must keep it alive for the process lifetime.
 func NewGateway(ctx context.Context, cfg config.Config, opts GatewayOptions) (*Gateway, error) {
-	// --- Data directory ---
+	// --- Data and export directories ---
 	//
 	// Before anything opens it. A data directory the process cannot write is a
 	// deployment mistake that nothing downstream reports in time: the channel
@@ -53,7 +53,7 @@ func NewGateway(ctx context.Context, cfg config.Config, opts GatewayOptions) (*G
 	// write instead — with an error that names a path deep inside the store
 	// rather than the mount that caused it. Refusing here trades a running but
 	// useless gateway for a startup failure that says what is wrong.
-	if err := store.CheckWritable(cfg.Store.DataDir); err != nil {
+	if err := store.CheckDirs(cfg.Store.DataDir, cfg.Store.ExportDir); err != nil {
 		return nil, err
 	}
 

@@ -95,14 +95,14 @@ echo "image    $IMAGE"
 echo "state    $SLUICE_DIR"
 echo "unit     $UNIT_FILE"
 
-mkdir -p "$SLUICE_DIR/data" "$UNIT_DIR"
+mkdir -p "$SLUICE_DIR/data" "$SLUICE_DIR/exports" "$UNIT_DIR"
 
-# Rootful runs the container as uid 65532 group 0 against a directory this
-# script just created as root, so group-write is what makes it writable.
+# Rootful runs the container as uid 65532 group 0 against directories this
+# script just created as root, so group-write is what makes them writable.
 # Rootless does not need it: keep-id maps the caller onto 65532, and the
-# directory keeps belonging to them.
+# directories keep belonging to them.
 if [ "$ROOTLESS" != "true" ]; then
-	chmod 0775 "$SLUICE_DIR/data"
+	chmod 0775 "$SLUICE_DIR/data" "$SLUICE_DIR/exports"
 fi
 
 # --- .env -----------------------------------------------------------------

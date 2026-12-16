@@ -61,6 +61,7 @@ docker login ghcr.io          # or: podman login ghcr.io
 docker run -d --name sluice \
   -p 8080:8080 \
   -v "$PWD/data:/data" \
+  -v "$PWD/exports:/exports" \
   -e SLUICE_ADMIN_PASSWORD=pick-something \
   ghcr.io/a840817a/sluice:latest
 ```

@@ -700,7 +700,7 @@ func TestExportMPEGTSCodecChangeFailsTheJob(t *testing.T) {
 		t.Fatalf("job = %+v %+v", j, j.Error)
 	}
 	// It fails while indexing, before any of the file is written.
-	files, _ := filepath.Glob(filepath.Join(store.ChannelDir(dir, "c"), "exports", "*.mp4*"))
+	files, _ := filepath.Glob(filepath.Join(exportsDir(dir), "*.mp4*"))
 	if len(files) != 0 {
 		t.Fatalf("a failed job left %v", files)
 	}

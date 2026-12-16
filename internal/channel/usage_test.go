@@ -19,10 +19,15 @@ import (
 	"github.com/a840817a/sluice/internal/store"
 )
 
-// dirBytes sums the regular files under dir, counting the ones under its
-// exports/ directory apart; it is the test's own measurement, independent of
-// the tracker's.
-func dirBytes(t *testing.T, dir string) (data, exports int64) {
+// channelBytes sums the regular files of channel id in the data directory and
+// in the export directory; it is the test's own measurement, independent of the
+// tracker's.
+func channelBytes(t *testing.T, dataDir, id string) (data, exports int64) {
+	t.Helper()
+	return dirBytes(t, store.ChannelDir(dataDir, id)), dirBytes(t, exportsOf(dataDir, id))
+}
+
+func dirBytes(t *testing.T, dir string) (total int64) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -41,17 +46,13 @@ func dirBytes(t *testing.T, dir string) (data, exports int64) {
 		if err != nil {
 			return err
 		}
-		if rel, _ := filepath.Rel(dir, path); filepath.Dir(rel) == export.DirName || filepath.HasPrefix(rel, export.DirName+string(filepath.Separator)) {
-			exports += info.Size()
-		} else {
-			data += info.Size()
-		}
+		total += info.Size()
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return data, exports
+	return total
 }
 
 // eventuallyUsage polls until cond holds. The tracker walks on its own
@@ -84,7 +85,7 @@ func TestStatusReportsDiskAfterTheFirstWalk(t *testing.T) {
 
 	m.usage.WalkAll()
 
-	wantData, wantExports := dirBytes(t, filepath.Join(dataDir, "c"))
+	wantData, wantExports := channelBytes(t, dataDir, "c")
 	if wantData == 0 {
 		t.Fatal("the fixture channel holds no data")
 	}
@@ -110,7 +111,6 @@ func TestExportsAndPurgeAskForAWalk(t *testing.T) {
 	m, _, dataDir := bigVOD(t, 1)
 	m.usage.Start(context.Background())
 	t.Cleanup(m.usage.Stop)
-	chDir := filepath.Join(dataDir, "c")
 	eventuallyUsage(t, "the first walk", func() bool { _, ok := figuresOf(m, "c"); return ok })
 
 	job, err := m.StartExport("c", fullSel)
@@ -121,10 +121,10 @@ func TestExportsAndPurgeAskForAWalk(t *testing.T) {
 	if job.SizeBytes == 0 {
 		t.Fatal("the export is empty")
 	}
-	// The Export's metadata file is under exports/ too.
-	_, wantExports := dirBytes(t, chDir)
+	// The Export's metadata file is counted too.
+	_, wantExports := channelBytes(t, dataDir, "c")
 	if wantExports <= job.SizeBytes {
-		t.Fatalf("exports/ holds %d bytes, want the file's %d and its metadata", wantExports, job.SizeBytes)
+		t.Fatalf("the exports hold %d bytes, want the file's %d and its metadata", wantExports, job.SizeBytes)
 	}
 	eventuallyUsage(t, "a walk after the export finished", func() bool {
 		f, _ := figuresOf(m, "c")
@@ -135,9 +135,9 @@ func TestExportsAndPurgeAskForAWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Deleting the channel marks its Exports' metadata, so their size moved.
-	data, wantExports := dirBytes(t, chDir)
+	data, wantExports := channelBytes(t, dataDir, "c")
 	if data != 0 || wantExports == 0 {
-		t.Fatalf("after the purge the directory holds data %d exports %d, want 0 and the Exports", data, wantExports)
+		t.Fatalf("after the purge the channel holds data %d exports %d, want 0 and the Exports", data, wantExports)
 	}
 	eventuallyUsage(t, "a walk after the purge", func() bool {
 		rep := m.DiskUsage()
@@ -157,7 +157,7 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk on fire") }
 
-// A failed Export asks for a walk too: whatever is in exports/ by then is
+// A failed Export asks for a walk too: whatever its Exports hold by then is
 // measured.
 func TestFailedExportAsksForAWalk(t *testing.T) {
 	m, _, dataDir := bigVOD(t, 1)
@@ -165,7 +165,7 @@ func TestFailedExportAsksForAWalk(t *testing.T) {
 	t.Cleanup(m.usage.Stop)
 	eventuallyUsage(t, "the first walk", func() bool { _, ok := figuresOf(m, "c"); return ok })
 
-	exports := filepath.Join(dataDir, "c", export.DirName)
+	exports := exportsOf(dataDir, "c")
 	if err := os.MkdirAll(exports, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestFailedExportAsksForAWalk(t *testing.T) {
 	waitJob(t, m, job.ID, export.StateFailed)
 	eventuallyUsage(t, "a walk after the export failed", func() bool {
 		f, _ := figuresOf(m, "c")
-		_, want := dirBytes(t, filepath.Join(dataDir, "c"))
+		_, want := channelBytes(t, dataDir, "c")
 		return want >= 77 && f.Export == want
 	})
 }
@@ -206,7 +206,7 @@ func TestVODTransitionAsksForAWalk(t *testing.T) {
 
 	eventuallyUsage(t, "the walk the transition asks for", func() bool {
 		f, _ := figuresOf(m, "ch")
-		data, _ := dirBytes(t, store.ChannelDir(dataDir, "ch"))
+		data := dirBytes(t, store.ChannelDir(dataDir, "ch"))
 		return data > 0 && f.Data == data
 	})
 }

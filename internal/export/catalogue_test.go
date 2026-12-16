@@ -12,7 +12,7 @@ import (
 func TestDeleteBetweenDetachMarkAndWriteStaysDeleted(t *testing.T) {
 	dir := t.TempDir()
 	c := newCatalogue(dir)
-	j := Job{ID: "00000000-0000-4000-8000-000000000001", ChannelID: "c", State: StateCompleted, Selection: sel("v"), CreatedAt: time.Now()}
+	j := Job{ID: "00000000-0000-4000-8000-000000000001", ChannelID: "c", State: StateCompleted, Filename: "c-00000000.mp4", Selection: sel("v"), CreatedAt: time.Now()}
 	if err := c.persist(j); err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,6 @@
-// Package diskusage measures how many bytes each top-level directory of the
-// data directory holds, and how much room the filesystem under it has left.
+// Package diskusage measures how many bytes the gateway keeps for each channel,
+// in its top-level directory of the data directory and in that of the export
+// directory, and how much room the filesystem under the data directory has left.
 //
 // A walk is the measurement. Between walks the figures follow the segments
 // the gateway writes and removes, so a channel's number moves as it ingests
@@ -19,7 +20,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/a840817a/sluice/internal/export"
 	"github.com/a840817a/sluice/internal/metrics"
 	"github.com/a840817a/sluice/internal/store"
 )
@@ -37,9 +37,9 @@ const (
 // path. An error means the space is unknown.
 type SpaceFunc func(path string) (free, total uint64, err error)
 
-// Figures is what one directory holds, in file length rather than allocated
-// blocks. Export is what is under its exports/ directory; Data is everything
-// else, including temp files and staging directories.
+// Figures is what the directories of one name hold, in file length rather than
+// allocated blocks: Data the one in the data directory, temp files and staging
+// directories included, and Export the one in the export directory.
 type Figures struct {
 	Data, Export int64
 }
@@ -68,8 +68,8 @@ type Measured struct {
 	Staging int64
 }
 
-// Leftover is a top-level directory of the data directory that is not the
-// directory of a configured channel.
+// Leftover is a name with a top-level directory in the data directory or the
+// export directory that is not a configured channel's.
 type Leftover struct {
 	Name string
 	Figures
@@ -84,10 +84,11 @@ type Report struct {
 	Leftovers []Leftover
 }
 
-// Tracker holds the figures of every top-level directory of a data directory.
-// It is safe for concurrent use.
+// Tracker holds the figures of every top-level directory of a data directory
+// and an export directory. The two directories of one name, a channel's ID, are
+// measured together. It is safe for concurrent use.
 type Tracker struct {
-	dataDir string
+	dataDir, exportDir string
 	// configured lists the channel IDs; isChannel says whether one id is
 	// configured. A configured channel with no directory yet holds 0/0.
 	configured func() []string
@@ -134,11 +135,12 @@ type entry struct {
 	channel bool
 }
 
-// New returns a Tracker over dataDir. It measures nothing until Start runs it
+// New returns a Tracker over dataDir and exportDir. It measures nothing until Start runs it
 // or a caller walks.
-func New(dataDir string, configured func() []string, isChannel func(string) bool, space SpaceFunc) *Tracker {
+func New(dataDir, exportDir string, configured func() []string, isChannel func(string) bool, space SpaceFunc) *Tracker {
 	return &Tracker{
 		dataDir:    dataDir,
+		exportDir:  exportDir,
 		configured: configured,
 		isChannel:  isChannel,
 		space:      space,
@@ -246,13 +248,15 @@ func (t *Tracker) runSpace(ctx context.Context) {
 	}
 }
 
-// WalkAll measures every top-level directory of the data directory and every
+// WalkAll measures every top-level directory of the two directories and every
 // configured channel, one after the other. A directory that is gone drops out.
 func (t *Tracker) WalkAll() { t.walkAll(context.Background()) }
 
 func (t *Tracker) walkAll(ctx context.Context) {
 	names := map[string]struct{}{}
-	if entries, err := os.ReadDir(t.dataDir); err == nil {
+	for _, root := range []string{t.dataDir, t.exportDir} {
+		// What cannot be read adds no names; what was known stays in dirs.
+		entries, _ := os.ReadDir(root)
 		for _, e := range entries {
 			if e.IsDir() {
 				names[e.Name()] = struct{}{}
@@ -292,9 +296,9 @@ func (t *Tracker) walkNames(ctx context.Context, names map[string]struct{}) {
 	t.refreshSpace()
 }
 
-// Walk measures one top-level directory and replaces its figures with the
-// result. A configured channel whose directory does not exist holds 0/0; any
-// other directory that does not exist drops out.
+// Walk measures the directories of one name and replaces its figures with the
+// result. A configured channel with neither directory holds 0/0; any other name
+// with neither drops out.
 func (t *Tracker) Walk(name string) { t.walk(context.Background(), name) }
 
 // walk is Walk, abandoned when ctx ends: half a sum is not a measurement, so
@@ -316,14 +320,19 @@ func (t *Tracker) walk(ctx context.Context, name string) bool {
 	if hook != nil {
 		hook(name)
 	}
-	fig, staging, exists, err := measure(ctx, filepath.Join(t.dataDir, name))
+	data, staging, hasData, err := measure(ctx, filepath.Join(t.dataDir, name))
 	if err != nil {
 		return false
 	}
+	exports, _, hasExports, err := measure(ctx, filepath.Join(t.exportDir, name))
+	if err != nil {
+		return false
+	}
+	fig := Figures{Data: data, Export: exports}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	channel := t.isChannel(name)
-	if !exists && !channel {
+	if !hasData && !hasExports && !channel {
 		delete(t.dirs, name)
 	} else {
 		e := t.entryLocked(name)
@@ -488,15 +497,14 @@ func (t *Tracker) refreshSpace() {
 }
 
 // measure sums the regular files under dir, and reports how many of the bytes
-// in Data lie under its decrypt staging directory. A symlink is not followed,
+// lie under its decrypt staging directory. A symlink is not followed,
 // and a file or directory that vanishes mid-walk is skipped. exists is false
 // when dir is not a directory. The only error is ctx's, when it ends before
 // the sum is complete.
-func measure(ctx context.Context, dir string) (f Figures, staging int64, exists bool, err error) {
+func measure(ctx context.Context, dir string) (total, staging int64, exists bool, err error) {
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return Figures{}, 0, false, nil
+		return 0, 0, false, nil
 	}
-	exports := export.DirName + string(filepath.Separator)
 	stagingDir := store.StagingDirName + string(filepath.Separator)
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -519,18 +527,14 @@ func measure(ctx context.Context, dir string) (f Figures, staging int64, exists 
 		if err != nil {
 			return nil
 		}
-		if strings.HasPrefix(rel, exports) {
-			f.Export += info.Size()
-		} else {
-			f.Data += info.Size()
-			if strings.HasPrefix(rel, stagingDir) {
-				staging += info.Size()
-			}
+		total += info.Size()
+		if strings.HasPrefix(rel, stagingDir) {
+			staging += info.Size()
 		}
 		return nil
 	})
 	if err != nil {
-		return Figures{}, 0, false, err
+		return 0, 0, false, err
 	}
-	return f, staging, true, nil
+	return total, staging, true, nil
 }

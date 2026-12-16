@@ -637,7 +637,7 @@ function startFailureView(set, status) {
 }
 
 /**
- * What the channel's directory holds on disk, its Exports apart. Unlike 已存
+ * What the channel holds on disk, its Exports apart. Unlike 已存
  * (bytes written since the channel last started) it counts what is there now,
  * and it is absent from the status until the first measurement has finished:
  * that says 計算中, never 0. Exports are named only when there are some.

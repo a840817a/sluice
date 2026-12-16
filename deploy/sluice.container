@@ -79,6 +79,10 @@ UserNS=keep-id:uid=65532,gid=65532
 # Verified the hard way: without it, rootful Podman fails to write segments.
 Volume=%h/sluice/data:/data:Z
 
+# Exported videos, apart from the segments: point this at another disk if you
+# like, but not inside the directory above. The same permissions apply.
+Volume=%h/sluice/exports:/exports:Z
+
 # Per-host values: the admin password, and the address for a self-signed
 # certificate if TLS is enabled here. The same file compose reads, so there is
 # one configuration contract rather than two.
@@ -91,7 +95,7 @@ EnvironmentFile=%h/sluice/.env
 #Secret=sluice-admin-password,type=mount,target=/run/secrets/admin-password
 #Environment=SLUICE_ADMIN_PASSWORD_FILE=/run/secrets/admin-password
 
-# Nothing writes outside /data — no code in this repo touches /tmp — so the root
+# Nothing writes outside /data and /exports — no code in this repo touches /tmp — so the root
 # filesystem can stay read-only.
 # verify: whether Podman needs any additional tmpfs that Docker did not.
 ReadOnly=true

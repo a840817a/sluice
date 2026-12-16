@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -155,6 +156,44 @@ func TestExportEndToEnd(t *testing.T) {
 	}
 }
 
+// An Export is named after its channel's title, the same on disk, in its own
+// directory tree, as in the download. The name is settled when it is made, so
+// renaming the channel later, or a restart, does not move it.
+func TestExportIsNamedAfterTheChannelTitle(t *testing.T) {
+	f := newExportFixture(t)
+	rename := func(title string) {
+		t.Helper()
+		cfg, _ := f.store.Get("c")
+		cfg.Title = title
+		if w := f.admin(http.MethodPut, "/admin/api/channels/c", cfg); w.Code != http.StatusOK {
+			t.Fatalf("rename = %d %s", w.Code, w.Body.String())
+		}
+	}
+	rename("晚間新聞 1/2")
+	job := completedExport(t, f)
+	want := "晚間新聞 1_2-" + job.ID[:8] + ".mp4"
+	if job.Filename != want {
+		t.Fatalf("filename = %q, want %q", job.Filename, want)
+	}
+	rename("別的名字")
+	f = f.reboot()
+
+	if fi, err := os.Stat(filepath.Join(exportDirOf(f.DataDir), "c", want)); err != nil || fi.Size() != job.SizeBytes {
+		t.Fatalf("the file on disk: %v, %v", fi, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.DataDir, "c", "exports")); !os.IsNotExist(err) {
+		t.Errorf("the data directory holds exports: %v", err)
+	}
+	w := f.admin(http.MethodGet, "/admin/api/exports/"+job.ID+"/file", nil)
+	if w.Code != http.StatusOK || int64(w.Body.Len()) != job.SizeBytes {
+		t.Fatalf("download = %d, %d bytes", w.Code, w.Body.Len())
+	}
+	_, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
+	if err != nil || params["filename"] != want {
+		t.Errorf("download name = %q, %v; want %q", params["filename"], err, want)
+	}
+}
+
 // completedExport queues the default Export of channel c and waits for it.
 func completedExport(t *testing.T, f *fixture) export.Job {
 	t.Helper()
@@ -175,7 +214,7 @@ func completedExport(t *testing.T, f *fixture) export.Job {
 func TestDownloadOfAnExportWhoseFileIsGoneMakesItFailed(t *testing.T) {
 	f := newExportFixture(t)
 	job := completedExport(t, f)
-	if err := os.Remove(filepath.Join(f.DataDir, "c", "exports", job.ID+".mp4")); err != nil {
+	if err := os.Remove(filepath.Join(exportDirOf(f.DataDir), "c", job.Filename)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -278,11 +317,11 @@ func TestExportDownloadOutlivesWriteTimeout(t *testing.T) {
 	// when the gateway starts again.
 	const id = "00000000-0000-4000-8000-0000000000aa"
 	const size = 96 << 20
-	dir := filepath.Join(f.DataDir, "c", "exports")
+	dir := filepath.Join(exportDirOf(f.DataDir), "c")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.Create(filepath.Join(dir, id+".mp4"))
+	file, err := os.Create(filepath.Join(dir, "c-big.mp4"))
 	if err != nil {
 		t.Fatal(err)
 	}

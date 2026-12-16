@@ -155,7 +155,7 @@ type Preflight struct {
 	// EstimatedBytes is the size the selected segments add up to, an upper
 	// bound of the file.
 	EstimatedBytes int64 `json:"estimated_bytes"`
-	// FreeBytes is the free space of the data directory; zero when unknown.
+	// FreeBytes is the free space of the export directory; zero when unknown.
 	FreeBytes uint64 `json:"free_bytes,omitempty"`
 
 	plan *buildPlan
@@ -174,14 +174,14 @@ type Failure struct {
 	Reasons []Reason `json:"reasons,omitempty"`
 }
 
-// Job is one Export, as persisted in exports/{id}.json and as the API
+// Job is one Export, as persisted in {id}.json beside its file and as the API
 // reports it.
 type Job struct {
 	ID        string    `json:"id"`
 	ChannelID string    `json:"channel_id"`
 	State     string    `json:"state"`
 	Selection Selection `json:"selection"`
-	// Filename is the name the download suggests.
+	// Filename is the name of the Export's file, on disk and as a download.
 	Filename       string     `json:"filename"`
 	EstimatedBytes int64      `json:"estimated_bytes"`
 	SizeBytes      int64      `json:"size_bytes,omitempty"`

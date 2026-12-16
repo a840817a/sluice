@@ -22,6 +22,8 @@ import (
 type View struct {
 	// Running is false when the channel has no runtime.
 	Running bool
+	// Title is the channel's title, which names the file. Optional.
+	Title string
 	// VOD is true when the channel is in VOD mode with its full-history
 	// index; Index is that index, never the live one.
 	VOD   bool
@@ -42,7 +44,7 @@ type View struct {
 	// store (keys.json). It must not contact the origin. Nil means the
 	// channel holds none.
 	HLSKey func(uri string) ([]byte, error)
-	// Free returns the free bytes of the data directory. Optional; nil or an
+	// Free returns the free bytes of the export directory. Optional; nil or an
 	// error leaves the disk unchecked.
 	Free func() (uint64, error)
 	// ReadFile reads a stored file; os.ReadFile when nil.

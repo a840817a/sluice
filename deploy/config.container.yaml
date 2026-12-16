@@ -15,6 +15,9 @@ store:
   # Matches the /data volume declared by the image. On a host this defaults to
   # ./data, which would put segments inside the read-only root filesystem.
   data_dir: /data
+  # The /exports volume, for the same reason. Exported videos have a volume of
+  # their own so that they can live on another disk than the segments.
+  export_dir: /exports
 
 server:
   # Container-internal port. Publish it wherever you like; the gateway emits

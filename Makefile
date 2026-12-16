@@ -11,7 +11,7 @@ PLATFORMS   ?= linux/amd64,linux/arm64
 BUILDER     ?= sluice-builder
 
 # Docker for Linux needs the process to run as the owner of the bind-mounted
-# ./data; Docker Desktop for macOS maps ownership and does not. Passing the
+# ./data and ./exports; Docker Desktop for macOS maps ownership and does not. Passing the
 # host uid is harmless on macOS, so it is unconditional rather than guessed.
 SLUICE_UID  ?= $(shell id -u)
 SLUICE_GID  ?= 0
@@ -73,7 +73,17 @@ endif
 
 # --- Run ------------------------------------------------------------------
 
+# Create the default bind mounts before the engine does: Docker for Linux would
+# make a missing one owned by root, and the gateway refuses to start when it
+# cannot write to it. One that is mounted from elsewhere is left to its owner.
+MOUNT_DIRS = \
+	for m in DATA_MOUNT:data EXPORT_MOUNT:exports; do \
+		var=$${m%%:*}; \
+		if [ -z "`printenv $$var`" ] && ! grep -q "^$$var=." .env; then mkdir -p "$${m\#*:}"; fi; \
+	done
+
 up: .env
+	@$(MOUNT_DIRS)
 	$(ENGINE) compose up -d
 
 # HTTPS with a self-signed certificate, for testing DRM from another device:
@@ -82,6 +92,7 @@ up: .env
 # The address is resolved on the host because that is the only place the answer
 # is right — a container sees its own bridge address, not this machine's.
 up-tls: .env
+	@$(MOUNT_DIRS)
 	@ip="$(HOST_IP)"; \
 	if [ -z "$$ip" ]; then ip=`./scripts/host-ip.sh` || exit 1; fi; \
 	echo "self-signed certificate will cover $$ip"; \
@@ -102,14 +113,15 @@ logs:
 	@echo '    $$EDITOR .env      # SLUICE_ADMIN_PASSWORD must not be empty'
 	@exit 1
 
-# -v removes named volumes. With the default bind mount (./data) that costs
-# nothing, but DATA_MOUNT pointing at a named volume makes this delete every
-# segment the gateway holds — and "clean" reads like build output, not like
+# -v removes named volumes. With the default bind mounts (./data, ./exports)
+# that costs nothing, but DATA_MOUNT or EXPORT_MOUNT pointing at a named volume
+# makes this delete every segment or exported video the gateway holds — and "clean" reads like build output, not like
 # that. Ask first in the one case where it matters.
 clean:
-	@if [ -n "$(DATA_MOUNT)" ] && [ "$(CONFIRM)" != "1" ]; then \
-		echo 'DATA_MOUNT=$(DATA_MOUNT) is set, so `compose down -v` would delete that'; \
-		echo 'volume and every segment in it.'; \
+	@if [ -n "$(DATA_MOUNT)$(EXPORT_MOUNT)" ] && [ "$(CONFIRM)" != "1" ]; then \
+		echo 'DATA_MOUNT=$(DATA_MOUNT) EXPORT_MOUNT=$(EXPORT_MOUNT)'; \
+		echo 'is set, so `compose down -v` would delete a volume named there and'; \
+		echo 'every segment or exported video in it.'; \
 		echo; \
 		echo '    make down                 # stop, keep the data'; \
 		echo '    make clean CONFIRM=1      # delete it, if that is what you meant'; \

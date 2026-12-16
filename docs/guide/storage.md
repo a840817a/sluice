@@ -204,7 +204,18 @@ transition; nothing outside Representation directories is swept.
                     └── {segNo}.m4s            # Media segments (.m4s | .ts | .vtt)
 ```
 
-Exports are written beside the periods, in `{channelID}/exports/{exportID}.mp4` with an `{exportID}.json` next to each (see [Export](export.md)).
+Exports are not in there. They have a directory of their own, `store.export_dir` (default
+`./exports`), which can be on another disk (see [Export](export.md#files-and-jobs)):
+
+```
+{export_dir}/
+└── {channelID}/
+    ├── {title}-{first 8 characters of the Export ID}.mp4
+    └── {exportID}.json                        # What the Export is and how it ended
+```
+
+Low free space, above, is about the filesystem under `data_dir` only. An Export checks the
+filesystem under `export_dir` before it starts.
 
 `{periodID}` and `{repID}` are written as is when they consist only of letters, digits,
 `.`, `_` and `-`. Any other ID — including the empty ID of a DASH period with no `id`

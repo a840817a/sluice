@@ -62,7 +62,7 @@ four of the assumptions it now guards were wrong the first time it ran.
 
 Does everything below and starts the service. It refuses to continue until
 `SLUICE_ADMIN_PASSWORD` is set, and it adapts to the host: `chmod 0775` on the
-data directory for rootful, the `UserNS=keep-id` line dropped there because
+data and export directories for rootful, the `UserNS=keep-id` line dropped there because
 rootful Podman rejects it, and `:Z` removed where SELinux is off.
 
 **Not yet run end to end.** Written from the steps that were performed by hand
@@ -84,10 +84,10 @@ the upgrade path for a moving tag: Podman's default pull policy is `missing`, so
 `systemctl restart` alone keeps starting the image already on disk.
 
 Before installing anything it runs the gateway's own writability check inside
-the real image, against the real mount, user namespace and SELinux label:
+the real image, against the real mounts, user namespace and SELinux label:
 
 ```bash
-podman run --rm --read-only -v "$DATA_DIR:/data:Z" \
+podman run --rm --read-only -v "$DATA_DIR:/data:Z" -v "$EXPORT_DIR:/exports:Z" \
     --userns=keep-id:uid=65532,gid=65532 \
     $IMAGE -config /etc/sluice/config.yaml -check-store
 ```
@@ -95,13 +95,13 @@ podman run --rm --read-only -v "$DATA_DIR:/data:Z" \
 (`--userns` on rootless only, and `:Z` on SELinux only — the script adds each
 where the host needs it, exactly as it does for the unit.)
 
-If `/data` is not writable it prints the directory's uid/gid/mode next to the
+If `/data` or `/exports` is not writable it prints the directory's uid/gid/mode next to the
 uid/gid the process runs as, and stops without installing the unit. That timing
 is the point: the unit is `Restart=always`, so installing first would leave a
 service crash-looping and enabled at boot over a fault that was already
 knowable.
 
-It is the same `store.CheckWritable` the gateway calls at startup, so there is
+It is the same `store.CheckDirs` the gateway calls at startup, so there is
 one definition of "writable" rather than a shell reimplementation that drifts
 from it — and the check covers every cause at once: a mode or owner the process
 does not match, an image that declares `USER` with no group (before 0.1.1, the
@@ -150,19 +150,19 @@ at all.
 ### By hand
 
 ```bash
-mkdir -p ~/sluice/data
+mkdir -p ~/sluice/data ~/sluice/exports
 cp ../.env.example ~/sluice/.env      # set SLUICE_ADMIN_PASSWORD; it starts empty
 ```
 
-The container runs as uid 65532, group 0, so the data directory has to be
+The container runs as uid 65532, group 0, so both directories have to be
 writable by that:
 
 ```bash
-# Rootful (the directory is root-owned, so its group is already 0):
-chmod 0775 ~/sluice/data
+# Rootful (the directories are root-owned, so their group is already 0):
+chmod 0775 ~/sluice/data ~/sluice/exports
 
 # Rootless: nothing to do — UserNS=keep-id in the unit maps you onto 65532,
-# and the directory stays owned by you.
+# and the directories stay owned by you.
 ```
 
 Skipping this on a rootful host used to produce a permission error from deep

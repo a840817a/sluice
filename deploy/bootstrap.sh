@@ -30,6 +30,7 @@ ARG_IMAGE_REPO="${IMAGE:-}"
 ARG_HTTP_PORT="${SLUICE_HTTP_PORT:-}"
 ARG_SLUICE_DIR="${SLUICE_DIR:-}"
 ARG_DATA_DIR="${SLUICE_DATA_DIR:-}"
+ARG_EXPORT_DIR="${SLUICE_EXPORT_DIR:-}"
 
 IMAGE_REPO_DEFAULT="ghcr.io/a840817a/sluice"
 
@@ -94,7 +95,6 @@ image_repo() {
 }
 
 INSTALLED_IMAGE=$(unit_field Image)
-INSTALLED_VOLUME=$(unit_field Volume)
 INSTALLED_ENVFILE=$(unit_field EnvironmentFile)
 
 # PublishPort is "[<bind address>:]<host port>:<container port>". Drop the
@@ -104,10 +104,17 @@ INSTALLED_PORT=$(unit_field PublishPort)
 INSTALLED_PORT="${INSTALLED_PORT%:8080}"
 INSTALLED_PORT="${INSTALLED_PORT##*:}"
 
-# Volume is "<host path>:/data[:Z]" — cut at the container path rather than at
-# the first colon, so a host path is never truncated.
-INSTALLED_DATA_DIR="${INSTALLED_VOLUME%%:/data*}"
-[ "$INSTALLED_DATA_DIR" = "$INSTALLED_VOLUME" ] && INSTALLED_DATA_DIR=""
+# The host path of the volume mounted at $1. Volume is
+# "<host path>:<container path>[:Z]" and the unit has one line per volume, so
+# pick the line by its container path, and cut there rather than at the first
+# colon, so a host path is never truncated. A unit from before /exports existed
+# has no such line, and gets the default.
+unit_volume() {
+	[ -f "$UNIT_FILE" ] || return 0
+	sed -n -e "s#^Volume=\(.*\):$1\$#\1#p" -e "s#^Volume=\(.*\):$1:[^/]*\$#\1#p" "$UNIT_FILE" | tail -1
+}
+INSTALLED_DATA_DIR=$(unit_volume /data)
+INSTALLED_EXPORT_DIR=$(unit_volume /exports)
 
 INSTALLED_SLUICE_DIR=""
 [ -n "$INSTALLED_ENVFILE" ] && INSTALLED_SLUICE_DIR=$(dirname "$INSTALLED_ENVFILE")
@@ -122,6 +129,8 @@ SLUICE_DIR="${ARG_SLUICE_DIR:-${INSTALLED_SLUICE_DIR:-$SLUICE_DIR_DEFAULT}}"
 # Segments only grow (store.cleanup defaults to "disabled"), so the data
 # directory is the one thing worth putting on its own disk.
 DATA_DIR="${ARG_DATA_DIR:-${INSTALLED_DATA_DIR:-$SLUICE_DIR/data}}"
+# Exported videos, apart from the segments, so that they can go on another disk.
+EXPORT_DIR="${ARG_EXPORT_DIR:-${INSTALLED_EXPORT_DIR:-$SLUICE_DIR/exports}}"
 HTTP_PORT="${ARG_HTTP_PORT:-${INSTALLED_PORT:-8080}}"
 
 INSTALLED_TAG=$(image_tag "$INSTALLED_IMAGE")
@@ -140,6 +149,16 @@ else
 fi
 IMAGE="${IMAGE_REPO}:${TAG}"
 # <<< settings-resolution
+
+# The gateway refuses nested directories itself, but in the container the two are
+# separate mounts whatever they are here, so only this script can tell. Exports
+# inside the data directory would be listed, and counted, as a channel.
+case "${EXPORT_DIR%/}/" in "${DATA_DIR%/}/"*) nested=yes ;; *) nested="" ;; esac
+case "${DATA_DIR%/}/" in "${EXPORT_DIR%/}/"*) nested=yes ;; esac
+if [ -n "$nested" ]; then
+	echo "the data directory $DATA_DIR and the export directory $EXPORT_DIR"
+	echo "must be separate, neither inside the other"; exit 1
+fi
 
 # Rootless below 1024 is refused by pasta with EPERM, and the error names the
 # port rather than the reason.
@@ -162,14 +181,15 @@ echo "podman   $ver rootless=$ROOTLESS selinux=$SELINUX"
 echo "image    $IMAGE"
 echo "state    $SLUICE_DIR"
 echo "data     $DATA_DIR"
+echo "exports  $EXPORT_DIR"
 echo "unit     $UNIT_FILE"
 
-mkdir -p "$SLUICE_DIR" "$DATA_DIR" "$UNIT_DIR"
+mkdir -p "$SLUICE_DIR" "$DATA_DIR" "$EXPORT_DIR" "$UNIT_DIR"
 
-# Rootful runs the container as 65532:0 against a root-owned directory, so
+# Rootful runs the container as 65532:0 against root-owned directories, so
 # group-write is what makes it writable. Rootless does not need it: keep-id
-# maps the caller onto 65532 and the directory keeps belonging to them.
-[ "$ROOTLESS" = "true" ] || chmod 0775 "$DATA_DIR"
+# maps the caller onto 65532 and the directories keep belonging to them.
+[ "$ROOTLESS" = "true" ] || chmod 0775 "$DATA_DIR" "$EXPORT_DIR"
 
 # --- password -------------------------------------------------------------
 # Never generated for you: an invented password is one nobody recorded, and the
@@ -249,16 +269,16 @@ VOL_SUFFIX=":Z"
 echo "pulling  $IMAGE"
 podman pull -q "$IMAGE" >/dev/null
 
-# --- preflight: can the gateway actually write to this directory? ---------
+# --- preflight: can the gateway actually write to these directories? -------
 #
 # Run inside the real image, with the real mount, the real user namespace and
 # the real SELinux label, before a unit exists. Everything that makes /data
-# unusable answers here: a mode or owner the process does not match, an image
+# or /exports unusable answers here: a mode or owner the process does not match, an image
 # that declares USER without a group (its primary gid then comes from its own
 # /etc/passwd, not 0, and a group-0-writable directory buys nothing), a missing
 # :Z relabel, a read-only mount.
 #
-# It runs the same store.CheckWritable the gateway calls at startup, so there is
+# It runs the same store.CheckDirs the gateway calls at startup, so there is
 # one definition of "writable" rather than a shell reimplementation of it that
 # drifts. Doing it here as well is about timing, not coverage: the unit is
 # Restart=always, so installing first would leave a service crash-looping and at
@@ -266,8 +286,8 @@ podman pull -q "$IMAGE" >/dev/null
 #
 # No password is set at this point and none is needed — -check-store runs ahead
 # of the admin-password policy, which cmd/gateway/checkstore_test.go pins.
-echo -n "checking $DATA_DIR ... "
-preflight=(podman run --rm --read-only -v "${DATA_DIR}:/data${VOL_SUFFIX}")
+echo -n "checking $DATA_DIR and $EXPORT_DIR ... "
+preflight=(podman run --rm --read-only -v "${DATA_DIR}:/data${VOL_SUFFIX}" -v "${EXPORT_DIR}:/exports${VOL_SUFFIX}")
 [ "$ROOTLESS" = "true" ] && preflight+=(--userns=keep-id:uid=65532,gid=65532)
 preflight+=("$IMAGE" -config /etc/sluice/config.yaml -check-store)
 
@@ -288,18 +308,18 @@ else
 		echo
 		echo "$out"
 		echo
-		echo "The gateway cannot write to $DATA_DIR, so it would start, report"
-		echo "healthy, and then fail every segment write. Not installing the unit."
+		echo "The gateway cannot write to both directories, so it would refuse to"
+		echo "start. Not installing the unit."
 		echo
 		echo "The line above gives the directory's uid/gid/mode and the uid/gid the"
 		echo "process runs as; the usual fixes are:"
 		if [ "$ROOTLESS" = "true" ]; then
-			echo "    chown -R \$(id -u) $DATA_DIR"
+			echo "    chown -R \$(id -u) $DATA_DIR $EXPORT_DIR"
 		else
-			echo "    chown root:0 $DATA_DIR && chmod 0775 $DATA_DIR"
+			echo "    chown root:0 $DATA_DIR $EXPORT_DIR && chmod 0775 $DATA_DIR $EXPORT_DIR"
 			echo "    (or use a newer image tag: before 0.1.1 the process ran as gid 65532, not 0)"
 		fi
-		[ "$SELINUX" = "true" ] && echo "    restorecon -Rv $DATA_DIR        # SELinux label"
+		[ "$SELINUX" = "true" ] && echo "    restorecon -Rv $DATA_DIR $EXPORT_DIR    # SELinux label"
 	} >&2
 	exit 1
 fi
@@ -329,13 +349,14 @@ ContainerName=sluice
 PublishPort=${HTTP_PORT}:8080
 ${USERNS_LINE}
 Volume=${DATA_DIR}:/data${VOL_SUFFIX}
+Volume=${EXPORT_DIR}:/exports${VOL_SUFFIX}
 EnvironmentFile=${SLUICE_DIR}/.env
 ReadOnly=true
 
 # JSON array, and it must stay one: podman passes a plain string to /bin/sh -c
 # and this image has no shell. Repeated here because podman does not read the
 # image's own HEALTHCHECK. It probes the listener only — it says nothing about
-# whether ${DATA_DIR} is writable, which bootstrap.sh checks instead.
+# whether the volumes are writable, which bootstrap.sh checks instead.
 HealthCmd=["/sluice", "-config", "/etc/sluice/config.yaml", "-healthcheck"]
 HealthInterval=30s
 HealthTimeout=5s

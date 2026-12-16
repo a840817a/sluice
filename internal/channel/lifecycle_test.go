@@ -18,9 +18,10 @@ import (
 // started channel writes nothing outside the test.
 func configForTest(t *testing.T) gocfg.Config {
 	t.Helper()
+	dataDir := t.TempDir()
 	return gocfg.Config{
 		Server: gocfg.ServerConfig{BaseURL: "http://gw.test"},
-		Store:  gocfg.StoreConfig{DataDir: t.TempDir()},
+		Store:  gocfg.StoreConfig{DataDir: dataDir, ExportDir: exportDirOf(dataDir)},
 		Worker: gocfg.WorkerConfig{FetchWorkers: 1, MaxRetriesStatic: 1},
 		Window: gocfg.WindowConfig{Depth: time.Hour},
 	}
@@ -316,7 +317,7 @@ func TestCreateRejectsAnInvalidID(t *testing.T) {
 func TestBootRecoversExportsBeforeStartingChannels(t *testing.T) {
 	dataDir := t.TempDir()
 	const id = "00000000-0000-4000-8000-000000000001"
-	dir := filepath.Join(dataDir, "c", "exports")
+	dir := exportsOf(dataDir, "c")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

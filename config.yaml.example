@@ -78,6 +78,10 @@ store:
   #       {data_dir}/{channelID}/periods/{periodID}/{mediaType}_{asID}/{repID}/{segNo}.m4s
   #       HLS 來源的分段副檔名為 .ts / .m4s / .vtt
   data_dir: "./data"
+  # 匯出影片的根目錄，可以放在另一顆磁碟
+  # 結構：{export_dir}/{channelID}/{頻道標題}-{匯出 ID 前 8 碼}.mp4
+  # 不可與 data_dir 相同，也不可互相包含；無法寫入時拒絕啟動。
+  export_dir: "./exports"
   # 滑出 live 視窗的分段是否刪除：disabled（預設，不刪）| on_expire（刪除）。
   # 只對 history: window 的 channel 有作用；all 與 limited 不受影響。
   cleanup: "disabled"

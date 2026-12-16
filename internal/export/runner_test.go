@@ -59,7 +59,7 @@ func (g *gate) Write(p []byte) (int, error) {
 	return g.w.Write(p)
 }
 
-func exportsDir(dir string) string { return filepath.Join(dir, "c", "exports") }
+func exportsDir(dir string) string { return filepath.Join(exportRoot(dir), "c") }
 
 func listDir(t *testing.T, dir string) []string {
 	t.Helper()
@@ -77,7 +77,7 @@ func listDir(t *testing.T, dir string) []string {
 func TestWriteCompletesWithTheFileAndItsMetadata(t *testing.T) {
 	dir, view := bigChannel(t, 3)
 	r := directRunner(t, dir, view)
-	job, err := r.enqueue("c", sel("v", "a"), 1)
+	job, err := r.enqueue("c", "", sel("v", "a"), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestRunnerRunsOneAtATimeInOrder(t *testing.T) {
 	t.Cleanup(r.Close)
 	var ids []string
 	for i := 0; i < 4; i++ {
-		j, err := r.enqueue("c", sel("v"), 0)
+		j, err := r.enqueue("c", "", sel("v"), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,9 +174,9 @@ func TestCancelRunningRemovesTheTempFile(t *testing.T) {
 	g := newGate()
 	t.Cleanup(g.open) // runs before the runner closes, so a failing test cannot hang
 	r.WrapWriter = g.wrap
-	job, _ := r.enqueue("c", sel("v", "a"), 1)
+	job, _ := r.enqueue("c", "", sel("v", "a"), 1)
 	<-g.started
-	tmp := filepath.Join(exportsDir(dir), job.ID+".mp4.tmp")
+	tmp := filepath.Join(exportsDir(dir), job.Filename+".tmp")
 	if _, err := os.Stat(tmp); err != nil {
 		t.Fatalf("a running export writes a temp file: %v", err)
 	}
@@ -205,8 +205,8 @@ func TestCancelQueuedNeverRuns(t *testing.T) {
 	g := newGate()
 	t.Cleanup(g.open) // runs before the runner closes, so a failing test cannot hang
 	r.WrapWriter = g.wrap
-	first, _ := r.enqueue("c", sel("v", "a"), 1)
-	second, _ := r.enqueue("c", sel("v", "a"), 1)
+	first, _ := r.enqueue("c", "", sel("v", "a"), 1)
+	second, _ := r.enqueue("c", "", sel("v", "a"), 1)
 	<-g.started
 	if err := r.Cancel(second.ID); err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestDiskFullMidWriteRemovesTheTempFile(t *testing.T) {
 	r.WrapWriter = func(w io.Writer) io.Writer {
 		return &failAfter{w: w, n: 1, err: &os.PathError{Op: "write", Err: syscall.ENOSPC}}
 	}
-	job, _ := r.enqueue("c", sel("v", "a"), 1)
+	job, _ := r.enqueue("c", "", sel("v", "a"), 1)
 	j := waitDone(t, r, job.ID)
 	if j.State != StateFailed || j.Error == nil || j.Error.Code != CodeDiskFull {
 		t.Fatalf("job = %+v %+v", j, j.Error)
@@ -260,7 +260,7 @@ func TestExactSizeIsCheckedAgainstTheDiskBeforeWriting(t *testing.T) {
 	// The estimate passes (the view knows nothing about the disk), but the
 	// exact size does not fit what the runner finds free.
 	r.FreeFunc = func() (uint64, error) { return 1 << 20, nil }
-	job, _ := r.enqueue("c", sel("v", "a"), 1)
+	job, _ := r.enqueue("c", "", sel("v", "a"), 1)
 	j := waitDone(t, r, job.ID)
 	if j.State != StateFailed || j.Error.Code != CodeDiskInsufficient {
 		t.Fatalf("job = %+v %+v", j, j.Error)
@@ -282,7 +282,7 @@ func TestMuxErrorsFailTheJobWithTheirCode(t *testing.T) {
 	v := vodView(t, dir, "c")
 	r := directRunner(t, dir, func() View { return v })
 	os.WriteFile(loc(dir, "c", "q", videoRep).SegmentPath(2, ".m4s"), []byte("not an mp4 segment"), 0o644)
-	job, _ := r.enqueue("c", sel("v", "a"), 1)
+	job, _ := r.enqueue("c", "", sel("v", "a"), 1)
 	j := waitDone(t, r, job.ID)
 	if j.State != StateFailed || j.Error == nil || j.Error.Code != CodeMalformedMedia {
 		t.Fatalf("job = %+v %+v", j, j.Error)
@@ -300,7 +300,7 @@ func TestRecoverSweepsWhatACrashLeft(t *testing.T) {
 	t.Cleanup(r.Close)
 	write := func(channel string, j Job, withFile bool) {
 		t.Helper()
-		j.ChannelID = channel
+		j.ChannelID, j.Filename = channel, j.ID+".mp4"
 		if err := r.cat.persist(j); err != nil {
 			t.Fatal(err)
 		}
@@ -329,9 +329,9 @@ func TestRecoverSweepsWhatACrashLeft(t *testing.T) {
 	write("gone", mk(goneDone, StateCompleted), true)
 	write("gone", mk(goneBusy, StateRunning), true)
 	for _, stray := range []string{
-		filepath.Join(dir, "c", "exports", running+".mp4.tmp"),
-		filepath.Join(dir, "c", "exports", ".tmp-12345"),
-		filepath.Join(dir, "gone", "exports", goneBusy+".mp4.tmp"),
+		filepath.Join(dir, "c", running+".mp4.tmp"),
+		filepath.Join(dir, "c", ".tmp-12345"),
+		filepath.Join(dir, "gone", goneBusy+".mp4.tmp"),
 	} {
 		os.WriteFile(stray, []byte("partial"), 0o600)
 	}
@@ -356,7 +356,7 @@ func TestRecoverSweepsWhatACrashLeft(t *testing.T) {
 		}
 	}
 	has := func(channel, name string) bool {
-		_, err := os.Stat(filepath.Join(dir, channel, "exports", name))
+		_, err := os.Stat(filepath.Join(dir, channel, name))
 		return err == nil
 	}
 	for _, gone := range []struct{ ch, name string }{
@@ -395,7 +395,7 @@ func TestRecoverSweepsWhatACrashLeft(t *testing.T) {
 func TestFileStoresAnExportWhoseFileIsGoneAsFailed(t *testing.T) {
 	dir, view := bigChannel(t, 3)
 	r := directRunner(t, dir, view)
-	job, err := r.enqueue("c", sel("v", "a"), 1)
+	job, err := r.enqueue("c", "", sel("v", "a"), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestFileStoresAnExportWhoseFileIsGoneAsFailed(t *testing.T) {
 func TestFileLeavesAnExportItCannotLookAtCompleted(t *testing.T) {
 	dir, view := bigChannel(t, 3)
 	r := directRunner(t, dir, view)
-	job, err := r.enqueue("c", sel("v", "a"), 1)
+	job, err := r.enqueue("c", "", sel("v", "a"), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestLatestIsStickyAndDeleteRefusesActive(t *testing.T) {
 	g := newGate()
 	t.Cleanup(g.open) // runs before the runner closes, so a failing test cannot hang
 	r.WrapWriter = g.wrap
-	job, _ := r.enqueue("c", sel("v", "a"), 1)
+	job, _ := r.enqueue("c", "", sel("v", "a"), 1)
 	<-g.started
 	if err := r.Delete(job.ID); err != ErrActive {
 		t.Fatalf("delete while running = %v", err)
@@ -523,9 +523,6 @@ func TestIDsAreValidated(t *testing.T) {
 			t.Errorf("ValidID(%q) = %v", id, !want)
 		}
 	}
-	if got := SafeFilename(`..\a b/"c".mp4`); strings.ContainsAny(got, `\/" `) || got == "" {
-		t.Errorf("SafeFilename = %q", got)
-	}
 }
 
 // Deleting a channel cancels its running Export, joins the hold and then
@@ -536,7 +533,7 @@ func TestDetachDuringFinishKeepsTheOrphanMark(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		dir := t.TempDir()
 		returned := make(chan struct{}, 1)
-		r := NewRunner(dir, func(ctx context.Context, _ Job, _ func(context.Context, View) error) error {
+		r := NewRunner(exportRoot(dir), func(ctx context.Context, _ Job, _ func(context.Context, View) error) error {
 			<-ctx.Done()
 			returned <- struct{}{} // like rt.wg.Done before run() finishes
 			return ctx.Err()
@@ -544,7 +541,7 @@ func TestDetachDuringFinishKeepsTheOrphanMark(t *testing.T) {
 		if err := r.Recover(nil); err != nil {
 			t.Fatal(err)
 		}
-		j, err := r.enqueue("c", Selection{VideoRep: "v"}, 0)
+		j, err := r.enqueue("c", "", Selection{VideoRep: "v"}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -649,7 +646,7 @@ func TestJobFailsWithTheReasonsOfTheHeldView(t *testing.T) {
 	v := vodView(t, dir, "c")
 	held := v
 	held.VOD = false
-	r := NewRunner(dir, func(ctx context.Context, _ Job, run func(context.Context, View) error) error {
+	r := NewRunner(exportRoot(dir), func(ctx context.Context, _ Job, run func(context.Context, View) error) error {
 		return run(ctx, held)
 	})
 	t.Cleanup(r.Close)

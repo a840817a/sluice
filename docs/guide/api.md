@@ -146,13 +146,13 @@ so a representation dropped by the origin still appears while its segments are o
 
 Both `GET /admin/api/channels` and `.../{channelID}/status` carry a `disk` object
 for every configured channel, running or not: `data_bytes` is the length of every
-file in the channel's directory except its Exports, and `export_bytes` the length of
-the files under `exports/`. It is left out until the gateway has walked the
-channel's directory once, which it does when it starts. Unlike `bytes_stored`, which counts
+file in the channel's directory under `data_dir`, and `export_bytes` the length of
+every file in its directory under `export_dir`. It is left out until the gateway has walked the
+two once, which it does when it starts. Unlike `bytes_stored`, which counts
 what the channel has written since it last started, it counts what is on disk.
 
-The gateway walks every directory under `data_dir` at start and then every hour,
-and walks one channel's directory again after a purge, when an Export ends or is
+The gateway walks every directory under `data_dir` and `export_dir` at start and then every hour,
+and walks one channel's again after a purge, when an Export ends or is
 deleted, when a DASH decryption conversion or a VOD transition ends, and after a pass
 of a `limited` history that deleted segments. In between,
 the figure follows the media segments it writes and removes. Files other than media
@@ -182,9 +182,10 @@ twice or not at all until then.
 
 `free_bytes` is what an unprivileged process may still write, and `free_bytes` and
 `total_bytes` are left out where the platform cannot say (they are read on each
-request). `used_bytes` adds up every walked directory. `leftovers` lists the
-directories under `data_dir` that are not the directory of a configured channel, such
-as the Exports a deleted channel left behind, sorted by name.
+request). `used_bytes` adds up every walked directory, Exports included,
+while the space is that of the filesystem under `data_dir`: with `export_dir` on another disk, part
+of `used_bytes` is not on the disk `free_bytes` describes. `leftovers` lists the
+directories under either that are not a configured channel's, such as the Exports a deleted channel left behind, sorted by name.
 
 `low_space` says where the free space stands against the two levels of
 [Low free space](storage.md#low-free-space): `state` is `ok`, `warn` or `held`, and `since` (when

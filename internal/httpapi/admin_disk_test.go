@@ -51,13 +51,13 @@ func TestDiskStatusAndEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{
 		Server: config.ServerConfig{BaseURL: "http://gw.test"},
-		Store:  config.StoreConfig{DataDir: dir},
+		Store:  config.StoreConfig{DataDir: dir, ExportDir: exportDirOf(dir)},
 		Admin:  config.AdminConfig{Username: testAdminUser, Password: testAdminPass},
 		Worker: config.WorkerConfig{FetchWorkers: 1},
 	}
 	writeFile(t, dir, "c1/periods/p/seg", 100)
-	writeFile(t, dir, "c1/exports/e.mp4", 25)
-	writeFile(t, dir, "old/exports/e.mp4", 30)
+	writeFile(t, exportDirOf(dir), "c1/e.mp4", 25)
+	writeFile(t, exportDirOf(dir), "old/e.mp4", 30)
 	writeFile(t, dir, "old/periods/p/seg", 4)
 	st, err := ch.NewStore(filepath.Join(dir, "channels.json"))
 	if err != nil {

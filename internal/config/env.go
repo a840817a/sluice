@@ -61,6 +61,7 @@ func (c *Config) applyEnv() error {
 	str("SLUICE_SERVER_BASE_URL", &c.Server.BaseURL)
 	str("SLUICE_ADMIN_USERNAME", &c.Admin.Username)
 	str("SLUICE_STORE_DATA_DIR", &c.Store.DataDir)
+	str("SLUICE_STORE_EXPORT_DIR", &c.Store.ExportDir)
 	str("SLUICE_ORIGIN_AUTH_HEADER", &c.Origin.AuthHeader)
 	str("SLUICE_TLS_IP", &c.Server.TLS.IP)
 	str("SLUICE_TLS_CERT_FILE", &c.Server.TLS.CertFile)

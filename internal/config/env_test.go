@@ -73,12 +73,16 @@ func TestEnvIsAppliedBeforeDefaults(t *testing.T) {
 // itself (see above), but it is the case operators actually rely on.
 func TestEnvOverridesDefaultedField(t *testing.T) {
 	t.Setenv("SLUICE_STORE_DATA_DIR", "/data")
+	t.Setenv("SLUICE_STORE_EXPORT_DIR", "/exports")
 	cfg, err := Load(write(t, "worker:\n  fetch_workers: 2\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Store.DataDir != "/data" {
 		t.Errorf("data_dir = %q, want /data", cfg.Store.DataDir)
+	}
+	if cfg.Store.ExportDir != "/exports" {
+		t.Errorf("export_dir = %q, want /exports", cfg.Store.ExportDir)
 	}
 }
 
@@ -154,5 +158,8 @@ func TestEmptyFileIsNotAnError(t *testing.T) {
 	}
 	if cfg.Store.DataDir != "./data" {
 		t.Errorf("data_dir = %q, want the default", cfg.Store.DataDir)
+	}
+	if cfg.Store.ExportDir != "./exports" {
+		t.Errorf("export_dir = %q, want the default", cfg.Store.ExportDir)
 	}
 }

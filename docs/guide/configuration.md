@@ -11,6 +11,7 @@ differ between hosts running the same image — tuning knobs stay in the file.
 | `SLUICE_SERVER_BASE_URL` | `server.base_url` |
 | `SLUICE_ADMIN_USERNAME` / `SLUICE_ADMIN_PASSWORD` | `admin.*` |
 | `SLUICE_STORE_DATA_DIR` | `store.data_dir` |
+| `SLUICE_STORE_EXPORT_DIR` | `store.export_dir` |
 | `SLUICE_ORIGIN_AUTH_HEADER` / `SLUICE_ORIGIN_AUTH_VALUE` | `origin.*` |
 | `SLUICE_TLS_SELF_SIGNED` / `SLUICE_TLS_IP` | `server.tls.*` |
 | `SLUICE_TLS_CERT_FILE` / `SLUICE_TLS_KEY_FILE` | `server.tls.*` |
@@ -63,6 +64,7 @@ worker:
 
 store:
   data_dir: "./data"               # Segment cache root directory
+  export_dir: "./exports"          # Exported videos; neither directory may lie inside the other
   cleanup: "disabled"              # disabled | on_expire; any other value fails at start
   low_space:
     warn: "10GiB"                  # Free space below this is reported; 0 = off

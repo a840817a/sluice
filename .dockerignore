@@ -9,6 +9,7 @@
 
 # Runtime state and local scratch — never belongs in an image.
 data/
+/exports/
 tmp/
 .env
 

@@ -109,7 +109,7 @@ func startClearDASHOrigin(t *testing.T) *httptest.Server {
 func testConfig(dataDir string) config.Config {
 	return config.Config{
 		Server: config.ServerConfig{BaseURL: "http://gw.test"},
-		Store:  config.StoreConfig{DataDir: dataDir},
+		Store:  config.StoreConfig{DataDir: dataDir, ExportDir: dataDir + "-exports"},
 		Worker: config.WorkerConfig{FetchWorkers: 2, MaxRetriesStatic: 2},
 		Window: config.WindowConfig{Depth: time.Hour},
 	}
@@ -292,5 +292,22 @@ func TestNewGatewayRefusesAnUnwritableDataDir(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error is missing %q: %v", want, err)
 		}
+	}
+}
+
+// An export directory inside the data directory would pass for a channel's.
+func TestNewGatewayRefusesExportsInsideTheDataDir(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := testConfig(dataDir)
+	cfg.Store.ExportDir = filepath.Join(dataDir, "exports")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gw, err := newGateway(ctx, cfg)
+	if err == nil {
+		gw.Manager.StopAll()
+		t.Fatal("NewGateway accepted an export directory inside the data directory")
+	}
+	if !strings.Contains(err.Error(), "store.export_dir") {
+		t.Errorf("error does not name the setting: %v", err)
 	}
 }

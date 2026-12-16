@@ -100,7 +100,7 @@ func TestDownloadOfAnUnreadableExportLeavesItCompleted(t *testing.T) {
 	}
 	f := newExportFixture(t)
 	job := completedExport(t, f)
-	path := filepath.Join(f.DataDir, "c", "exports", job.ID+".mp4")
+	path := filepath.Join(exportDirOf(f.DataDir), "c", job.Filename)
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}

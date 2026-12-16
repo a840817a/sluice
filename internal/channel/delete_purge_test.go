@@ -59,7 +59,7 @@ func TestDeleteWithoutPurgeLeavesDataARecreatedChannelResumes(t *testing.T) {
 	}
 }
 
-// Purging removes everything but the Exports, which stay listed and
+// Purging removes the channel's directory but not its Exports, which stay listed and
 // downloadable, and a channel created later under the same ID starts empty.
 func TestDeleteWithPurgeKeepsOnlyExports(t *testing.T) {
 	m, _, dataDir := bigVOD(t, 1)
@@ -72,8 +72,8 @@ func TestDeleteWithPurgeKeepsOnlyExports(t *testing.T) {
 	if err := m.Delete("c", DeleteOptions{PurgeData: true}); err != nil {
 		t.Fatal(err)
 	}
-	if names := dirNames(t, store.ChannelDir(dataDir, "c")); !slices.Equal(names, []string{export.DirName}) {
-		t.Fatalf("channel dir after purge = %v, want only %s", names, export.DirName)
+	if _, err := os.Stat(store.ChannelDir(dataDir, "c")); !os.IsNotExist(err) {
+		t.Fatalf("channel dir after purge: %v", err)
 	}
 	if path, _, err := m.exports.File(old.ID); err != nil {
 		t.Fatalf("the Export must stay downloadable: %v", err)
@@ -85,7 +85,7 @@ func TestDeleteWithPurgeKeepsOnlyExports(t *testing.T) {
 	}
 }
 
-// With no Exports to keep, purging leaves no directory behind.
+// Purging a channel that has no Exports leaves nothing behind either.
 func TestDeleteWithPurgeRemovesTheDirectory(t *testing.T) {
 	m, _, dataDir := bigVOD(t, 1)
 	if err := m.Delete("c", DeleteOptions{PurgeData: true}); err != nil {

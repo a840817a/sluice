@@ -183,7 +183,7 @@ type ChannelStatus struct {
 	// included, so a poll never misses how one finished. It is read from
 	// memory and costs no disk access. Absent when there never was one.
 	Export *export.Job `json:"export,omitempty"`
-	// Disk is what the channel's directory holds, as the last walk and the
+	// Disk is what the channel holds on disk, as the last walk and the
 	// segments written and removed since measured it. Present for every
 	// configured channel, whatever its mode; absent until the first walk of
 	// its directory has finished.
@@ -336,8 +336,8 @@ func (m *Manager) ingestHold(rt *channelRuntime) *IngestHold {
 	return &IngestHold{Reason: IngestHoldReasonLowDiskSpace, Since: r.Since, FreeBytes: r.Free, ResumeAtBytes: r.ResumeAtBytes}
 }
 
-// DiskStats is what one directory under the data dir holds: the Exports'
-// files, and everything else.
+// DiskStats is what is stored under one channel's name: its directory under
+// the data directory, and its directory under the export directory.
 type DiskStats struct {
 	DataBytes   int64 `json:"data_bytes"`
 	ExportBytes int64 `json:"export_bytes"`
