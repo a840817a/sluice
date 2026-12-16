@@ -1,8 +1,8 @@
 # DASH decrypt mode
 
-A DASH channel created with `key_mode: "decrypt"` and `content_keys` stores clear media
-(see [Create a channel](api.md#create-a-channel)). Segments are decrypted in place, with
-no remux.
+A DASH channel created with `key_mode: "decrypt"` and `content_keys` (see
+[Create a channel](api.md#create-a-channel)) stores as clear media what it has the keys for.
+Segments are decrypted in place, with no remux.
 
 ## What is decrypted
 
@@ -56,7 +56,7 @@ withheld segments again:
 
 | Channel | How it fetches them |
 |---|---|
-| Live | On its next poll, while the origin still lists them |
+| Live | On its next poll |
 | Static ingesting | By enumerating its MPD once more |
 | VOD | Once for each recorded segment whose KIDs all have keys. The request is rebuilt from the record and the origin MPD that described its period (`origin.mpd`, or the period's saved copy), however long ago that MPD's live window closed |
 | Stopped | Not until its next start, which the key does not trigger: a static MPD is enumerated again, a live channel fetches what its MPD still lists, and once it is VOD it fetches the rest as above |

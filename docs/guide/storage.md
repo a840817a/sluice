@@ -37,7 +37,7 @@ not parse, or a `warn` that is not larger than `stop` while both are on, fails a
 start with an error naming the key.
 
 - **Below `warn`:** the gateway only says so: a log line, `low_space.state` `"warn"`
-  in `GET /admin/api/disk`, and the metric below.
+  in `GET /admin/api/disk`, and the metric `sluice_data_dir_low_space_state`.
 - **Below `stop`:** every channel that ingests (mode `live` or `static_ingesting`)
   stops fetching and writing segments. A fetch already under way finishes. The
   channel keeps its mode and shows an `ingest_hold` in its status. A static source

@@ -52,10 +52,10 @@ On restart, channels with `is_vod: true` are restored as VOD directly — no re-
 
 ### What a VOD serves, and `vod_warnings`
 
-What a VOD leaves out stays on disk, in `local.*` and in an [Export](export.md). The channel
+What is stored and left out of a VOD stays on disk, in `local.*` and in an [Export](export.md). The channel
 status says what was left out, in `vod_warnings`. The lines are recomputed whenever the VOD is
 published again (after withheld segments are fetched or an AdaptationSet is converted) and when
-it is restored, so storing what is missing clears them.
+it is restored, so storing what was missing clears the line that named it.
 
 **Up to the first hole.** A VOD serves one run of consecutive segment numbers (the oldest run) of
 each rendition, so a hole in its stored audio or video ends playback there. There is one warning
@@ -95,8 +95,8 @@ stalls where one ends before the other.
 - One segment left over at either end, or a track that ends within half a segment of the others, is
   not reported.
 
-The VOD of an HLS source in MPEG-TS serves all that is stored up to its first hole: its tracks do not
-say where they are beside one another.
+The VOD of an HLS source in MPEG-TS is not cut to where its tracks overlap, because they do not say
+where they are beside one another.
 
 ### How much history it covers
 

@@ -31,7 +31,7 @@ curl -u admin:changeme -X POST http://localhost:8080/admin/api/channels/my-chann
 | Clear fMP4 (DASH, or HLS fMP4/CMAF) | Yes |
 | DASH CENC (`cenc`) or CBCS (`cbcs`) ciphertext, channel in `decrypt` key mode | Yes, when the gateway holds every key (below) |
 | HLS MPEG-TS, clear or AES-128 | Yes, with the codecs below |
-| Anything else | Refused with a reason (see [Why an Export is refused](#why-an-export-is-refused)) |
+| Other encrypted media | No; the reasons are under [Why an Export is refused](#why-an-export-is-refused) |
 
 Whether a Representation is encrypted is judged from the stored init, so a directory the
 gateway already converted exports as it is.

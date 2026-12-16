@@ -71,7 +71,7 @@ guards can create and delete channels. Rolling back is a tag, not a rebuild —
 pin a release tag rather than `:latest` when that matters.
 
 The image ships its own `/etc/sluice/config.yaml`, so no config file has to be
-prepared. Everything below is optional tuning.
+prepared. Everything else is optional tuning.
 
 **Using Podman?** That command needs different flags there — see
 [Podman](docs/guide/deployment.md#podman). For a service rather than a one-off container,
