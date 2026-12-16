@@ -1,0 +1,89 @@
+# Settled decisions: the admin page and the player
+
+Choices about wording, layout and behaviour that were made on purpose, many of
+them after a prototype. Read this before proposing a change to the interface or
+its text, and do not raise an item again without new evidence. The gateway side
+is in [`settled-gateway.md`](settled-gateway.md); how to look at the pages is in
+[`testing.md`](testing.md).
+
+## Words
+
+The interface is in Traditional Chinese. These terms are fixed:
+
+| Term | Meaning |
+|---|---|
+| 解密金鑰, 金鑰 for short | Content key. The input format stays `kid:key` |
+| 軌道 (影像軌, 音軌) | Representation |
+| 軌道群組 | AdaptationSet |
+| 時段 | Period |
+| 片段, 片段編號 | Segment, segment number |
+| 直播視窗 | Live window |
+| 歷史保留, 保留多少歷史 | History |
+| 轉成 VOD, 還原成直播 | Transition to VOD, restore to live |
+| 新增, 儲存 | Add something; save an edit |
+| 重試 | The action on a channel whose VOD failed |
+| 啟動失敗, 重啟失敗 | A start that failed; a restart that failed |
+| 已停止 | Stopped by the operator |
+| 未執行 | Not running, for any reason (the group and the pill) |
+| 異常, 需要處理 | The tag; the group |
+| 中止 | Stop a running Export; asks first |
+| 取消 | Only closes a drawer or a dialog |
+
+- `gateway` is lower case. "Export" and 技術細節 stay as they are.
+- An error is one line in Chinese, with the server's own words smaller under
+  技術細節. Codes without a text of their own, such as `internal`, stay so.
+
+## Admin page
+
+- Channels are rows with a detail panel, in three groups, not cards. A row
+  carries 播放 or 啟動, plus 重啟 or 重試 where something needs attention. 匯出 is
+  in the detail, and an ordinary row shows only the number of warnings. Several
+  rows may be open.
+- Sorting is frozen between clicks, absent on phones, and reset on reload.
+- In the code the root is an "item", the visible line a "row" and the panel the
+  "detail".
+- Dark only. The year shows only when it is not this year, and a missing value
+  is —.
+- Progress numbers are not announced to screen readers. Losing and regaining the
+  connection are, once each.
+- On phones, buttons are 36 px high with 44 px to hit.
+- The add drawer keeps its draft when closed. Checkboxes stay checkboxes, and a
+  field with two options is a segmented control. There is no validation in the
+  browser.
+- The history select has no "gateway default" choice: it preselects what the
+  default amounts to.
+- With an HLS source the license headers are hidden and the stored ones kept.
+- `overlay.js` owns drawers and dialogs. The page behind is `inert`, and Escape
+  or a click on the backdrop closes only the top one. The Export drawer opens
+  with the focus on its close button, not on the video select, where Enter
+  started an Export.
+- A missing template element throws instead of drawing nothing.
+
+## Player page
+
+- The page talks only to `playback.mjs`. The rules live in `quality.mjs`,
+  `timeline.mjs` and `trackpref.mjs`.
+- Quality is one state: automatic, or one height. A height that is not offered
+  keeps the preference and selects nothing. The menu is rebuilt only when the
+  heights on offer change, so that it keeps the focus.
+- Subtitles are off by default, even with `DEFAULT` or `FORCED`. There is one
+  preference for all channels, by language and role, and `c` may borrow a track
+  for one visit. An audio change made by Shaka is reverted.
+- Selecting a text track and then none at load (`primeText`) works around HLS
+  text in Shaka 5.3.7. It is not dead code.
+- The digit keys seek on live channels too. Shift with ← or → moves 60 s; J, L,
+  the buttons, taps and the Media Session move 10 s.
+- The controls hide 3 s after playback starts. They are disabled until a channel
+  has loaded and after a fatal error, except for mute, volume and fullscreen.
+- After a source outage the page waits with the spinner and does not reload: a
+  reload plays the last seconds again.
+- A failed load shows one of four sentences by kind, without a retry button for
+  Shaka errors 6000, 6001, 6002 and 6012.
+- Menus stay inside the player and scroll. They may cover the progress bar.
+
+## Tests of the front end
+
+- Plain `node --test` with the hand-written DOM in
+  `internal/web/domharness.cjs`. jsdom was rejected: the repository has no npm
+  packages.
+- `page.js` stays one file.

@@ -220,6 +220,13 @@ itself, so no stub is needed here.
   `main` or `DEFAULT=YES`: its default `preferredAudio` accepts any track of
   at most two channels or no stated count, so it never looks for the main
   one. Test the starting language with a source whose default is not first.
+- Test a new form of manifest in the real player, not only against the fake
+  one. Use dash.js as a second reader: ffprobe is often built without a DASH
+  demuxer and then calls any `.mpd` invalid.
+- Shaka 5.3.7 never takes up an AdaptationSet or Representation that first
+  appears on a refresh of a Period it has loaded. An exception inside a manifest
+  refresh arrives as an `error` event without a `code`: log `detail.message`
+  and `detail.stack`.
 - Subtitles: `mp4dash` writes only a sidecar `.vtt`, so a segmented `wvtt`
   track has to be built by hand. Shaka 5 has no `setTextTrackVisibility`;
   check `video.textTracks[i].activeCues` instead.
