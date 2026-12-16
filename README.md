@@ -61,7 +61,7 @@ Output follows the source, except that fMP4 can be served as either protocol:
 | HLS, fMP4/CMAF | ✅ | ✅ |
 | HLS, MPEG-TS | ❌ (would require remuxing) | ✅ |
 
-The DASH manifest of an fMP4 HLS source lists each audio language, or other audio the source names, as an AdaptationSet with its language and name, the source's default first and with role `main`. The same audio offered in several audio groups is one AdaptationSet when its codec and channels are the same too.
+The DASH manifest of an fMP4 HLS source lists each audio language, or other audio the source names, as an AdaptationSet with its language, its name and, when the source gives `CHANNELS` for all its audio, its number of channels, the source's default first and with role `main`. The same audio offered in several audio groups is one AdaptationSet when its codec and channels are the same too.
 
 While such a source is live, the manifest says when the presentation began (`availabilityStartTime`), which a DASH player needs to find the live edge and an HLS playlist does not say. The gateway measures it once, from what the playlist ends with when it is read, and keeps it in the channel's `hls-source.json`, so it is the same on every request and after a restart. The first manifest of a source with separate audio therefore waits until audio and video can both be listed, for at most 10 s after their playlists were first read. Each time the origin starts over, the Period that follows starts when that was measured to have happened.
 

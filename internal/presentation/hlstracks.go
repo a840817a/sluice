@@ -89,6 +89,8 @@ func describeHLSTracks(t Tracks, snap index.Snapshot, initCodecs func(initPath s
 					MediaType: imdp.MediaAudio,
 					MimeType:  "audio/mp4",
 					Lang:      set[0].Language,
+					// The renditions of one set state the same CHANNELS.
+					ChannelConfigurations: channelsToDASH(set[0].Channels),
 				}
 				if name := set[0].Name; name != "" {
 					aas.Labels = []imdp.Label{{Text: name}}

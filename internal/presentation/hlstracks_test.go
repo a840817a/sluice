@@ -348,3 +348,48 @@ func TestHLSSourceManifestNamesItsAudioLanguages(t *testing.T) {
 		}
 	}
 }
+
+// Each audio set says how many channels it has, so a DASH player can tell
+// stereo from surround; a source that leaves one out gets none at all, as for
+// a DASH source (manifest writes a period's counts only when every track states one).
+func TestHLSSourceManifestSaysHowManyChannels(t *testing.T) {
+	ci := indextest.VideoIndex(t, "0", []string{"v0"}, 2)
+	for _, id := range []string{"a0", "a1"} {
+		indextest.AddAudio(t, ci, "0", id, 2)
+	}
+	for _, tc := range []struct {
+		name   string
+		a0, a1 string // the CHANNELS of two renditions
+		want   []string
+	}{
+		{"each states a count", "2", "6", []string{"2", "6"}},
+		{"a usage beside the count", "2/-/BINAURAL", "8", []string{"2", "8"}},
+		{"one states none", "2", "", nil},
+		{"one counts objects", "2", "16/JOC", nil},
+		{"one is malformed", "2", "six", nil},
+		{"one is zero", "2", "0", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := describeHLSTracks(Tracks{
+				Variants: []hlsdesc.Variant{{RepID: "v0", Bandwidth: 1, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "aud"}},
+				Renditions: []hlsdesc.Rendition{
+					{RepID: "a0", GroupID: "aud", Name: "Stereo", Language: "en", Channels: tc.a0},
+					{RepID: "a1", GroupID: "aud", Name: "Surround", Language: "en", Channels: tc.a1},
+				},
+			}, ci.Snapshot(), noInit)
+			for _, mode := range []manifest.Mode{manifest.ModeLive, manifest.ModeVOD} {
+				out, err := manifest.Generate(p, ci.Snapshot(), manifest.GeneratorConfig{ChannelID: "ch1", Mode: mode})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, m := range regexp.MustCompile(`<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="([^"]*)"`).FindAllStringSubmatch(string(out), -1) {
+					got = append(got, m[1])
+				}
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("mode %v: channel counts %q, want %q\n%s", mode, got, tc.want, out)
+				}
+			}
+		})
+	}
+}
