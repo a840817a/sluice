@@ -55,7 +55,7 @@ func TestVODPathsServeWhatIsOnDisk(t *testing.T) {
 				}
 				whole(dataDir)
 				// Ingest counted what it stored.
-				ingested, err := rebuildVODIndex(dataDir, "ch")
+				ingested, err := rebuildVODIndex(dataDir, "ch", nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -252,7 +252,7 @@ func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string]int{}
-			restoreIndex(channelGatewayConfig(gw, tc.cfg), "ch", tc.cfg).Snapshot().ForEachRep(
+			restoreIndex(channelGatewayConfig(gw, tc.cfg), "ch", tc.cfg, nil).Snapshot().ForEachRep(
 				func(ref index.RepRef, published []index.SegmentState) { got[ref.RepID] = len(published) })
 			if !maps.Equal(got, tc.want) {
 				t.Errorf("the restored index serves %v, want %v", got, tc.want)
@@ -275,7 +275,7 @@ func TestVODRunsOnWhereTheVideoCarriesItsOwnAudio(t *testing.T) {
 	}
 	served := func() map[string]int {
 		t.Helper()
-		ci, err := rebuildVODIndex(dataDir, "ch")
+		ci, err := rebuildVODIndex(dataDir, "ch", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

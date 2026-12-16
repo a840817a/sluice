@@ -96,7 +96,7 @@ func TestRebuildCollectsWhatALiveRingLetsGo(t *testing.T) {
 	writeSurplusRep(t, dir, readable, []uint64{5, 1080, 1150})
 
 	ci := NewChannelIndex(PublishImmediately, windowDeleting())
-	if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+	if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	rep := ci.FindRep("0", "0", "v0")
@@ -128,7 +128,7 @@ func TestRebuildKeepsACollectedFileTheRingHoldsAgain(t *testing.T) {
 	dir := t.TempDir()
 	writeSurplusRep(t, dir, without(span(1000, 1201), 1080, 1150), []uint64{5, 1080, 1150})
 	ci := NewChannelIndex(PublishImmediately, windowDeleting())
-	if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+	if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	// The commit of 1080 is the next commit: it pushes 1081 out.
@@ -148,7 +148,7 @@ func TestRebuildCollectsNothingFromAShortRing(t *testing.T) {
 	dir := t.TempDir()
 	writeSurplusRep(t, dir, span(1000, 1000+LiveRingCapacity-2), []uint64{5, 6, 999})
 	ci := NewChannelIndex(PublishImmediately, windowDeleting())
-	if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+	if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	rep := ci.FindRep("0", "0", "v0")
@@ -176,7 +176,7 @@ func TestRebuildCollectsNothingUnlessBoundedAndDeleting(t *testing.T) {
 			dir := t.TempDir()
 			writeSurplusRep(t, dir, without(span(1000, 1201), 1080, 1150), []uint64{5, 1080, 1150})
 			ci := NewChannelIndex(PublishImmediately, r)
-			if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+			if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := commitNext(ci, dir, 1202); len(got) != 0 {
@@ -201,7 +201,7 @@ func TestRebuildCollectsNothingFromARepWithoutAnInit(t *testing.T) {
 		}
 	}
 	ci := NewChannelIndex(PublishImmediately, windowDeleting())
-	if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+	if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	if rep := ci.FindRep("0", "0", "v0"); rep != nil && len(rep.Held()) != 0 {
@@ -247,7 +247,7 @@ func TestRebuildSweepsTempFilesOfRepresentationsOnly(t *testing.T) {
 		if err := os.WriteFile(repTmp, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := RebuildFromDisk(NewChannelIndex(PublishImmediately, r), dir, "ch"); err != nil {
+		if err := RebuildFromDisk(NewChannelIndex(PublishImmediately, r), dir, "ch", nil); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(repTmp); !os.IsNotExist(err) {

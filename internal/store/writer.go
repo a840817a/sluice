@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,28 +59,28 @@ func Write(dest string, data []byte) error {
 // create beside their destination.
 const TempPrefix = ".tmp-"
 
-// RemoveTempFiles removes the regular files whose names start with
-// TempPrefix from directory dir, the leftovers of a write that was killed
-// before it renamed or removed its temporary file. A directory that does not
-// exist has none. Only dir itself is read, and a directory or link named like
-// one is left alone. It must not run while a writer is active in dir. It
-// returns the first error it met, after trying every file.
-func RemoveTempFiles(dir string) error {
+// RemoveTempFiles removes the regular files whose names start with TempPrefix
+// from directory dir, the leftovers of a write that was killed before it
+// renamed or removed its temporary file. A directory that does not exist has
+// none. Only dir itself is read, and a directory or link named like one is
+// left alone. It must not run while a writer is active in dir.
+//
+// Each file it removes is reported to lost, as RemoveFiles does: a walk may
+// have counted it. Nothing reported it gained, so a figure it was never in
+// comes out smaller than what is stored, which keeps more.
+func RemoveTempFiles(dir string, lost func(size int64)) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+		if !os.IsNotExist(err) {
+			slog.Warn("looking for leftover temp files failed", "dir", dir, "err", err)
 		}
-		return err
+		return
 	}
-	var first error
+	var paths []string
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), TempPrefix) || !e.Type().IsRegular() {
-			continue
-		}
-		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !os.IsNotExist(err) && first == nil {
-			first = err
+		if strings.HasPrefix(e.Name(), TempPrefix) && e.Type().IsRegular() {
+			paths = append(paths, filepath.Join(dir, e.Name()))
 		}
 	}
-	return first
+	RemoveFiles(paths, lost)
 }

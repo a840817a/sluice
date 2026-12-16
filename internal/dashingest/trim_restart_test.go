@@ -53,7 +53,7 @@ func TestRestartAfterATrimFetchesNoTrimmedSegment(t *testing.T) {
 			dir := t.TempDir()
 			writeTrimmedDisk(t, dir, 10, 4)
 			ci := index.NewChannelIndex(index.PublishImmediately, tc.ret)
-			if err := index.RebuildFromDisk(ci, dir, "ch"); err != nil {
+			if err := index.RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := heldNumbers(ci); !slices.Equal(got, seq(5, 10)) {
@@ -92,7 +92,7 @@ func TestWantsAfterARebuildOfATrimmedChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{Trims: true})
-	if err := index.RebuildFromDisk(ci, dir, "ch"); err != nil {
+	if err := index.RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	key := repKey("ch", "p0", "0", "v0")

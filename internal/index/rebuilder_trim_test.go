@@ -34,7 +34,7 @@ func TestRebuildSeedsLetGoBelowTheLowestHeld(t *testing.T) {
 				}
 			}
 			ci := NewChannelIndex(PublishImmediately, tc.ret)
-			if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+			if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 				t.Fatal(err)
 			}
 			rep := ci.FindRep("0", "0", "v0")
@@ -63,7 +63,7 @@ func TestRebuildOfATrimsIndexCollectsNothing(t *testing.T) {
 	n := uint64(LiveRingCapacity) + 80
 	writeSurplusRep(t, dir, span(1000, 999+n), []uint64{5})
 	ci := NewChannelIndex(PublishImmediately, trimsRetention())
-	if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+	if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(ci.FindRep("0", "0", "v0").Held()); got != int(n) {

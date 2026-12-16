@@ -428,8 +428,7 @@ func (m *Manager) launch(parentCtx context.Context, id string, cfg Config) (*cha
 	sourceCtx, sourceCancel := context.WithCancel(lifecycleCtx)
 	poolCtx, poolCancel := context.WithCancel(lifecycleCtx)
 
-	pl := newIngestPipeline(m.gwCfg, id, cfg, decrypt)
-	pl.processor.SetUsage(m.usage.Meter(id))
+	pl := newIngestPipeline(m.gwCfg, id, cfg, decrypt, m.usage.Meter(id))
 	var parsedMPD func() *imdp.ParsedMPD
 	if pl.watcher != nil {
 		parsedMPD = pl.watcher.Description().Live

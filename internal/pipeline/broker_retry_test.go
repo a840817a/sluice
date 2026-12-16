@@ -45,7 +45,7 @@ func TestFiniteRetryThroughProcessorWithFullBroker(t *testing.T) {
 			}
 			processor := NewProcessor(config.Config{
 				Worker: config.WorkerConfig{MaxRetriesStatic: 1},
-			}, "retry", index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), broker)
+			}, "retry", index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), broker, nil)
 			done := make(chan struct{})
 			retryStarted := time.Now()
 			go func() {

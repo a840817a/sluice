@@ -31,11 +31,18 @@ func orphanConfig(dir string, cleanup config.CleanupMode) config.Config {
 // disk, handed to a processor (channel.restoreIndex + newIngestPipeline).
 func startOrphanChannel(t *testing.T, cfg config.Config) (*Processor, *index.ChannelIndex) {
 	t.Helper()
+	return startMeteredOrphanChannel(t, cfg, nil)
+}
+
+// startMeteredOrphanChannel is startOrphanChannel with usage told what the
+// processor writes and expires.
+func startMeteredOrphanChannel(t *testing.T, cfg config.Config, usage Usage) (*Processor, *index.ChannelIndex) {
+	t.Helper()
 	ci := index.NewChannelIndex(index.PublishImmediately, Retention(cfg))
-	if err := index.RebuildFromDisk(ci, cfg.Store.DataDir, "ch"); err != nil {
+	if err := index.RebuildFromDisk(ci, cfg.Store.DataDir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
-	return NewProcessor(cfg, "ch", ci, queue.NewBroker(16)), ci
+	return NewProcessor(cfg, "ch", ci, queue.NewBroker(16), usage), ci
 }
 
 func ingestRange(p *Processor, from, to uint64) {

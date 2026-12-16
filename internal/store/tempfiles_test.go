@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestRemoveTempFilesRemovesOnlyRegularTempFilesOfOneDirectory(t *testing.T) {
+func TestRemoveTempFilesRemovesAndReportsOnlyRegularTempFilesOfOneDirectory(t *testing.T) {
 	dir := t.TempDir()
 	touch := func(p string) {
 		t.Helper()
@@ -31,8 +31,15 @@ func TestRemoveTempFilesRemovesOnlyRegularTempFilesOfOneDirectory(t *testing.T) 
 	}
 	stay = append(stay, filepath.Join(dir, ".tmp-link"))
 
-	if err := RemoveTempFiles(dir); err != nil {
-		t.Fatal(err)
+	lost := 0
+	RemoveTempFiles(dir, func(size int64) {
+		if size != 1 {
+			t.Errorf("reported %d bytes lost, want the file's 1", size)
+		}
+		lost++
+	})
+	if lost != len(gone) {
+		t.Errorf("%d files reported lost, want %d", lost, len(gone))
 	}
 	for _, p := range gone {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
@@ -44,7 +51,5 @@ func TestRemoveTempFilesRemovesOnlyRegularTempFilesOfOneDirectory(t *testing.T) 
 			t.Errorf("%s was removed: %v", p, err)
 		}
 	}
-	if err := RemoveTempFiles(filepath.Join(dir, "nonexistent")); err != nil {
-		t.Errorf("a missing directory: %v", err)
-	}
+	RemoveTempFiles(filepath.Join(dir, "nonexistent"), func(int64) { t.Error("a missing directory lost something") })
 }

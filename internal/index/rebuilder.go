@@ -29,10 +29,11 @@ import (
 // representation's letGo to one below its lowest segment held, so that a
 // DASH watcher does not fetch back what an earlier run trimmed.
 //
-// It also removes the .tmp- files a killed write left in the
-// representation directories it reads. That is safe only while no writer is
-// active in them, which every caller guarantees: it runs at start, or in
-// the VOD transition's rebuild under the media gate.
+// It first removes the .tmp- files a killed write left in the
+// representation directories it reads, and reports the size of each to lost
+// (which may be nil), so that the channel's disk figure follows. That is safe
+// only while no writer is active in them, which every caller guarantees: it
+// runs at start, or in the VOD transition's rebuild under the media gate.
 //
 // The directories come from store.ScanChannel, which reads back the layout
 // store.RepLocation writes, IDs and all (ADR-0006). Each representation's
@@ -43,7 +44,7 @@ import (
 // time-aligned segments under the A/V barrier, all of them under
 // PublishImmediately, and all of them where the audio and the video both play
 // under PublishFinished.
-func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string) error {
+func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string, lost func(size int64)) error {
 	periods, err := store.ScanChannel(dataDir, channelID)
 	if err != nil {
 		return err
@@ -55,9 +56,7 @@ func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string) error {
 		ps := ci.Period(pd.ID)
 		for _, ad := range pd.AdaptationSets {
 			for _, loc := range ad.Reps {
-				if err := store.RemoveTempFiles(loc.Dir()); err != nil {
-					slog.Warn("removing leftover temp files failed", "rep", loc.RepID, "err", err)
-				}
+				store.RemoveTempFiles(loc.Dir(), lost)
 				segs, err := loc.Segments()
 				if err != nil {
 					slog.Warn("skipping representation: segments unreadable", "rep", loc.RepID, "err", err)

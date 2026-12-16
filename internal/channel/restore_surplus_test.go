@@ -50,7 +50,7 @@ func TestRestoreIndexCollectsOnlyWhereTheSettingsDeleteExpired(t *testing.T) {
 			var gw gocfg.Config
 			gw.Store.DataDir, gw.Store.Cleanup, gw.Store.History = dir, tc.cleanup, tc.history
 			cfg := Config{IsVOD: tc.vod}
-			ci := restoreIndex(channelGatewayConfig(gw, cfg), "ch", cfg)
+			ci := restoreIndex(channelGatewayConfig(gw, cfg), "ch", cfg, nil)
 			rep := ci.FindRep("0", "0", "v0")
 			if rep == nil {
 				t.Fatal("the representation was not rebuilt")
