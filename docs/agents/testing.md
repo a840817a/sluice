@@ -213,7 +213,7 @@ itself, so no stub is needed here.
   `manifest.mpd`. To check cross output, make the origin with
   `-hls_segment_type fmp4` and point a `shaka.Player` on `/player/<id>` at
   `/v1/channels/<id>/manifest.mpd`. Its audio renditions become one
-  AdaptationSet per content (`manifest.HLSAudioSets`), which all share the
+  AdaptationSet per content (`hlsAudioSets` in `presentation`), which all share the
   index's AdaptationSet ID: group them by that function, not by the ID.
 - Shaka 5.3.7 starts on the first audio listed, not on the one with role
   `main` or `DEFAULT=YES`: its default `preferredAudio` accepts any track of

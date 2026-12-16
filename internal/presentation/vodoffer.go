@@ -5,7 +5,6 @@ import (
 
 	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
-	"github.com/a840817a/sluice/internal/manifest"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
@@ -25,7 +24,7 @@ const shortQuality = 10.0
 // The alternatives of a video Representation are all the video of its period
 // that a player plays (one made for fast forward and rewind is an alternative
 // of none), those of an audio one the others of its AdaptationSet. For an HLS source
-// that is the set its DASH manifest lists it in (manifest.HLSAudioSets), the
+// that is the set its DASH manifest lists it in (hlsAudioSets), the
 // same audio in other qualities: the index keeps all its audio under one ID.
 // The HLS master still offers an audio rendition left out of DASH.
 //
@@ -44,7 +43,7 @@ func shortAlternatives(ch Channel, snap index.Snapshot) map[index.RepRef]bool {
 	trick := trickModeReps(ch.ParsedMPD)
 	hlsSets := make(map[string]int) // by Representation
 	if ch.IsHLSSource {
-		for i, set := range manifest.HLSAudioSets(ch.Tracks.Variants, ch.Tracks.Renditions) {
+		for i, set := range hlsAudioSets(ch.Tracks.Variants, ch.Tracks.Renditions) {
 			for _, r := range set {
 				hlsSets[r.RepID] = i
 			}

@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"strconv"
+	"strings"
 
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
@@ -37,6 +38,20 @@ func audioChannelCount(lists ...[]imdp.ChannelConfiguration) int {
 		}
 	}
 	return 0
+}
+
+// channelsToDASH says in DASH how many channels the CHANNELS attribute of an
+// audio rendition gives, in a scheme audioChannelCount reads back the same. It
+// says nothing when the attribute gives no count or names a spatial coding too
+// ("16/JOC"): the number then counts objects, not the channels of the track.
+func channelsToDASH(channels string) []imdp.ChannelConfiguration {
+	count, rest, _ := strings.Cut(channels, "/")
+	coding, _, _ := strings.Cut(rest, "/")
+	c := imdp.ChannelConfiguration{SchemeIDURI: schemeChannelCount, Value: count}
+	if channelCountOf(c) == 0 || (coding != "" && coding != "-") {
+		return nil
+	}
+	return []imdp.ChannelConfiguration{c}
 }
 
 // channelCountOf is the channel count c states, 0 when it states none.

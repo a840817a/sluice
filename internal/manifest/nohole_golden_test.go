@@ -11,6 +11,7 @@ import (
 
 	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
+	"github.com/a840817a/sluice/internal/index/indextest"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
@@ -178,26 +179,18 @@ func TestManifestsWithoutAHoleAreUnchanged(t *testing.T) {
 	}
 
 	// An HLS source is described from the index and rendered as DASH.
-	hlsVariants := []hlsdesc.Variant{
-		{RepID: "v0", Bandwidth: 1280000, Codecs: "avc1.4d401f,mp4a.40.2", Width: 1280, Height: 720},
-		{RepID: "v1", Bandwidth: 640000, Codecs: "avc1.4d401e,mp4a.40.2", Width: 640, Height: 360},
-	}
 	for _, mode := range []struct {
 		name string
 		mode Mode
 	}{{"live", ModeLive}, {"static-ingesting", ModeStaticIngesting}, {"vod", ModeVOD}} {
 		t.Run("hls-source-"+mode.name, func(t *testing.T) {
-			ci := cmafIndex(t, "0", []string{"v0", "v1"}, 6)
-			commitAudioAS(t, ci, "0", "a0", 6)
+			ci := indextest.VideoIndex(t, "0", []string{"v0", "v1"}, 6)
+			indextest.AddAudio(t, ci, "0", "a0", 6)
 			snap := ci.Snapshot()
-			p := DescribeHLSTracks(hlsVariants, snap, HLSTrackOptions{
-				ASID: "0", MediaType: imdp.MediaVideo, MimeType: "video/mp4",
-				Audio: []hlsdesc.Rendition{{RepID: "a0"}}, AudioASID: "1",
-			})
 			cfg := goldenConfig(mode.mode)
 			cfg.Window = index.Window{Depth: 12 * time.Second, SafeEdge: 4 * time.Second}
 			cfg.LiveStarts = map[string]hlsdesc.LiveStart{"0": {At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}
-			out, err := Generate(p, snap, cfg)
+			out, err := Generate(hlsSource(snap), snap, cfg)
 			if err != nil {
 				t.Fatalf("Generate: %v", err)
 			}
