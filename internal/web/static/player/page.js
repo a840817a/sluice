@@ -271,7 +271,7 @@ const TRACKS_KEY = 'sluice.player.tracks';
 
 // Reading the property can itself throw (storage blocked), and then there is
 // simply no saved preference.
-function qualityStorage() {
+function browserStorage() {
   try { return localStorage; } catch (_) { return null; }
 }
 
@@ -287,8 +287,8 @@ async function init() {
   playback = createPlayback({
     player, video, source: playbackSource, onEvent: renderPlaybackEvent,
     context: { dragging: () => dragging, hidden: videoHidden },
-    quality: { storage: qualityStorage(), key: `sluice.player.quality.${channelID}` },
-    tracks: { storage: qualityStorage(), key: TRACKS_KEY },
+    quality: { storage: browserStorage(), key: `sluice.player.quality.${channelID}` },
+    tracks: { storage: browserStorage(), key: TRACKS_KEY },
   });
   video.addEventListener('volumechange', refreshVolumeUI);
   // The end shows the replay button and keeps the controls up; a seek away
@@ -902,7 +902,9 @@ function closeAllMenus() { for (const popup of popupMenus) popup.setOpen(false);
 // ── Quality selector ──────────────────────────────────────────────────────
 // The rules live in playback's Quality preference; the page draws the view it
 // emits. The buttons are rebuilt only when the list of heights changes, so
-// keyboard focus inside the open menu survives an update that offers the same.
+// keyboard focus inside the open menu survives an update that offers the same;
+// after a rebuild it goes to the checked row, since out of the menu the arrow
+// keys are the volume's.
 const qualityMenu = createPopupMenu({ button: qualBtn, menu: qualMenu });
 
 function makeQI(label, height) {
@@ -914,11 +916,14 @@ function makeQI(label, height) {
 function renderQuality(view) {
   const heights = view.items.map(item => item.height);
   const rendered = qualityMenu.rows().map(el => el.dataset.height ? Number(el.dataset.height) : null);
-  if (heights.length !== rendered.length || heights.some((h, i) => h !== rendered[i])) {
+  const hadFocus = qualMenu.contains(document.activeElement);
+  const rebuilt = heights.length !== rendered.length || heights.some((h, i) => h !== rendered[i]);
+  if (rebuilt) {
     qualMenu.innerHTML = '';
     for (const item of view.items) qualMenu.appendChild(makeQI(item.label, item.height));
   }
   qualityMenu.markRows(view.items);
+  if (hadFocus && rebuilt) qualityMenu.checkedRow()?.focus();
   // The button is a gear with the playing height as a badge; the words for it
   // live in its aria-label and on the menu's Auto item.
   qualBadge.textContent = view.badge;
@@ -937,7 +942,8 @@ function renderTracks(view) {
   const shape = JSON.stringify(view.sections.map(section => [section.key, section.items.map(item => item.id)]));
   const hadFocus = trkMenu.contains(document.activeElement);
   // The section the focus was in: it goes back to that one when the rows are rebuilt.
-  const focusSection = hadFocus ? view.sections.findIndex((_, i) => trkMenu.children[i]?.contains(document.activeElement)) : -1;
+  const groups = () => Array.from(trkMenu.children);
+  const focusKey = hadFocus ? groups().find(group => group.contains(document.activeElement))?.dataset.key : null;
   trkWrap.style.display = view.sections.length ? '' : 'none';
   if (!view.sections.length) {
     tracksMenu.setOpen(false);
@@ -954,6 +960,7 @@ function renderTracks(view) {
     for (const section of view.sections) {
       const group = document.createElement('div');
       group.className = 'pgroup';
+      group.dataset.key = section.key;
       group.setAttribute('role', 'group');
       group.setAttribute('aria-label', section.title);
       const heading = document.createElement('div');
@@ -969,7 +976,7 @@ function renderTracks(view) {
   // An update that only moves a check (ABR changes the variant while the viewer
   // walks the menu) leaves the focus where the viewer put it.
   if (hadFocus && rebuilt) {
-    const rows = Array.from(trkMenu.children[focusSection]?.querySelectorAll('.qi') || []);
+    const rows = Array.from(groups().find(group => group.dataset.key === focusKey)?.querySelectorAll('.qi') || []);
     (rows.find(el => el.classList.contains('active')) || rows[0] || tracksMenu.checkedRow())?.focus();
   }
 }
@@ -1201,7 +1208,7 @@ function keyboardFocus(target) {
 }
 
 function handleShortcutKey(e) {
-  // The quality menu handles its own arrow keys and prevents their default.
+  // An open menu handles its own keys and prevents their default.
   if (e.defaultPrevented) return;
   const hit = shortcuts.read(e, keyboardFocus(e.target));
   if (!hit) return;
