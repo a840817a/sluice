@@ -59,7 +59,7 @@ covers. The repository directory is still named `mpd` (the project's old name);
 
 ### Issue tracker
 
-Issues live as GitHub issues in `a840817a/Sluice`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live as GitHub issues in `a840817a/sluice`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

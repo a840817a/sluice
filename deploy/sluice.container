@@ -32,7 +32,7 @@
 
 [Unit]
 Description=Sluice DASH/HLS gateway
-Documentation=https://github.com/a840817a/Sluice
+Documentation=https://github.com/a840817a/sluice
 # Pulling an image needs a usable network, not merely a configured one.
 After=network-online.target
 Wants=network-online.target

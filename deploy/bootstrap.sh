@@ -339,7 +339,7 @@ cat > "$tmp" <<EOF
 # bootstrap.sh to upgrade, or edit this line to a pinned tag and restart.
 [Unit]
 Description=Sluice DASH/HLS gateway
-Documentation=https://github.com/a840817a/Sluice
+Documentation=https://github.com/a840817a/sluice
 After=network-online.target
 Wants=network-online.target
 

@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please do not open a public issue. Report it privately with
-[**Report a vulnerability**](https://github.com/a840817a/Sluice/security/advisories/new)
+[**Report a vulnerability**](https://github.com/a840817a/sluice/security/advisories/new)
 on the repository's Security tab.
 
 Say which version you run (the image tag or the commit), how the gateway is
