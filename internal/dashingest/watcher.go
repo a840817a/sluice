@@ -109,6 +109,10 @@ func (w *Watcher) Run(ctx context.Context) error {
 	}
 	w.prog.ClearSourceError()
 	w.prog.RecordPoll(true)
+	if n := p.ImageSets(); n > 0 {
+		slog.Info("origin MPD has image AdaptationSets (thumbnails); the gateway does not carry them",
+			"channel", w.channelID, "sets", n)
+	}
 	w.processMPD(ctx, p, raw)
 
 	if p.Type == imdp.PresentationStatic {

@@ -30,6 +30,7 @@ const (
 	MediaVideo   MediaType = "video"
 	MediaAudio   MediaType = "audio"
 	MediaText    MediaType = "text"
+	MediaImage   MediaType = "image" // thumbnails; Parse leaves these sets out
 	MediaUnknown MediaType = "unknown"
 )
 
@@ -57,6 +58,12 @@ type ParsedPeriod struct {
 	BaseURL        string   // primary <BaseURL>
 	AltBaseURLs    []string // fallback <BaseURL> elements (index 1+)
 	AdaptationSets []*ParsedAdaptationSet
+
+	// ImageSets counts the image AdaptationSets (MediaImage) the Period
+	// holds, which Parse leaves out of AdaptationSets. The gateway carries
+	// no thumbnails. The sets that remain keep the IDs their positions in
+	// the Period gave them.
+	ImageSets int
 
 	// The addressing the Period itself declares, which its AdaptationSets
 	// and Representations inherit (they already hold the result, in their
@@ -657,7 +664,18 @@ func convertSegmentBase(e *extSegmentBase) *ParsedSegmentBase {
 // Parse
 // ────────────────────────────────────────────────────────────────────────────
 
-// Parse decodes raw MPD bytes and returns our internal ParsedMPD.
+// ImageSets counts the image AdaptationSets Parse left out, in all Periods.
+func (p *ParsedMPD) ImageSets() int {
+	n := 0
+	for _, pp := range p.Periods {
+		n += pp.ImageSets
+	}
+	return n
+}
+
+// Parse decodes raw MPD bytes and returns our internal ParsedMPD. An image
+// AdaptationSet (thumbnails) is not part of the result, apart from the count
+// in ParsedPeriod.ImageSets: nothing downstream plans, fetches or names it.
 func Parse(data []byte) (*ParsedMPD, error) {
 	raw := &gompeg.MPD{}
 	if err := raw.Decode(data); err != nil {
@@ -758,6 +776,10 @@ func parsePeriod(rp *gompeg.Period, rawCPs []rawASCPs, asIdx *int, ext *extPerio
 		pas, err := parseAdaptationSet(as, i, myCPs, extAS)
 		if err != nil {
 			return nil, err
+		}
+		if pas.MediaType == MediaImage {
+			pp.ImageSets++
+			continue
 		}
 		inheritFromPeriod(pp, pas)
 		pp.AdaptationSets = append(pp.AdaptationSets, pas)
@@ -961,6 +983,8 @@ func inferMediaType(mimeType string, contentType *string, asCodecs string, reps 
 			return MediaAudio
 		case "text":
 			return MediaText
+		case "image":
+			return MediaImage
 		}
 	}
 	if mt := mediaTypeOfMime(mimeType); mt != MediaUnknown {
@@ -1018,6 +1042,8 @@ func mediaTypeOfMime(mimeType string) MediaType {
 		return MediaAudio
 	case strings.HasPrefix(mimeType, "text/"):
 		return MediaText
+	case strings.HasPrefix(mimeType, "image/"):
+		return MediaImage
 	}
 	return MediaUnknown
 }
