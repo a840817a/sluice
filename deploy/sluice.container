@@ -39,9 +39,9 @@ Wants=network-online.target
 
 [Container]
 # Pin a version. Rolling back is then a one-line edit and a restart rather than
-# a rebuild. ":0.1" would follow patch releases; ":latest" follows every release
+# a rebuild. ":0.3" would follow patch releases; ":latest" follows every release
 # and is a poor fit for a host you want to be predictable.
-Image=ghcr.io/a840817a/sluice:0.1.0
+Image=ghcr.io/a840817a/sluice:0.3.0
 ContainerName=sluice
 
 # The package inherits the repository's visibility. If it is private, Podman
@@ -81,6 +81,7 @@ Volume=%h/sluice/data:/data:Z
 
 # Exported videos, apart from the segments: point this at another disk if you
 # like, but not inside the directory above. The same permissions apply.
+# Images up to 0.3.0 have no Exports; with one of those it stays empty.
 Volume=%h/sluice/exports:/exports:Z
 
 # Per-host values: the admin password, and the address for a self-signed
