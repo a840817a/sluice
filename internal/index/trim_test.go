@@ -123,7 +123,7 @@ func TestTrimRepRemovesAPrefix(t *testing.T) {
 				ci.Commit(trimVideo, s)
 			}
 			rep := ci.FindRep("p0", "0", "v0")
-			wantFirst, wantLast, _ := rep.SegNoRange()
+			wantFirst, wantLast, _ := rep.segNoRange()
 
 			got := ci.TrimRep(trimVideo, tc.through)
 			if !slices.Equal(got, trimPaths(trimVideo, tc.wantRemoved...)) {
@@ -138,7 +138,7 @@ func TestTrimRepRemovesAPrefix(t *testing.T) {
 			if got := rep.LetGo(); got != tc.wantLetGo {
 				t.Errorf("letGo = %d, want %d", got, tc.wantLetGo)
 			}
-			if first, last, ok := rep.SegNoRange(); !ok || first != wantFirst || last != wantLast {
+			if first, last, ok := rep.segNoRange(); !ok || first != wantFirst || last != wantLast {
 				t.Errorf("lifetime range %d..%d, want %d..%d", first, last, wantFirst, wantLast)
 			}
 			if got := rep.Discontinuities(); !slices.Equal(got, []uint64{3, 8}) {

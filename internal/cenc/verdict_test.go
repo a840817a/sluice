@@ -49,16 +49,13 @@ func TestJudgeInit(t *testing.T) {
 				if !slices.Equal(got, want) {
 					t.Errorf("Missing = %v, want %v", got, want)
 				}
-				if v.Decryptable() == tt.missing {
-					t.Errorf("Decryptable = %v with missing %v", v.Decryptable(), tt.missing)
-				}
 			})
 		}
 	}
 
 	t.Run("clear", func(t *testing.T) {
 		v := JudgeInit(readFixture(t, "clear", video.dir, "init.mp4"), nil)
-		if v.Protection != nil || v.KIDs != nil || v.Missing != nil || v.Err != nil || !v.Decryptable() {
+		if v.Protection != nil || v.KIDs != nil || v.Missing != nil || v.Err != nil {
 			t.Errorf("verdict = %+v, want the zero value", v)
 		}
 	})
@@ -68,14 +65,14 @@ func TestJudgeInit(t *testing.T) {
 		schm := findBox(t, init, "moov", "trak", "mdia", "minf", "stbl", "stsd", "encv", "sinf", "schm")
 		copy(init[schm.Body+4:schm.Body+8], "cens")
 		v := JudgeInit(init, all.Lookup)
-		if !errors.Is(v.Err, ErrUnsupportedScheme) || v.Decryptable() || v.Protection != nil {
+		if !errors.Is(v.Err, ErrUnsupportedScheme) || v.Protection != nil {
 			t.Errorf("verdict = %+v, want Err wrapping ErrUnsupportedScheme", v)
 		}
 	})
 
 	t.Run("malformed", func(t *testing.T) {
 		v := JudgeInit([]byte("not an init"), all.Lookup)
-		if v.Err == nil || v.Decryptable() {
+		if v.Err == nil {
 			t.Errorf("verdict = %+v, want Err", v)
 		}
 	})

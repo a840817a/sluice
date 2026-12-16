@@ -12,7 +12,7 @@ import { audioIdentity } from './tracks.mjs';
 
 // Keep nearby buffered media when manually switching quality, but drop farther
 // future buffer so the new quality takes effect without a full rebuffer.
-export const QUALITY_SWITCH_SAFE_MARGIN = 3;
+const QUALITY_SWITCH_SAFE_MARGIN = 3;
 
 function chooseHighestBandwidth(tracks) {
   return tracks.reduce((best, t) => {

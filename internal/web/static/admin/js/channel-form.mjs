@@ -240,7 +240,7 @@ const SIZE_TEXT = /^(\d+)\s*(B|KiB|MiB|GiB|TiB)$/;
  * 500 GiB, so the space the operator may type is dropped. Anything that is not
  * a size is sent as typed, for the server to refuse.
  */
-export function sizeForServer(text) {
+function sizeForServer(text) {
   const s = String(text ?? '').trim();
   const m = SIZE_TEXT.exec(s);
   return m ? `${m[1]}${m[2]}` : s;

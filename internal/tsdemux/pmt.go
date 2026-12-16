@@ -13,39 +13,37 @@ import (
 const (
 	packetSize = 188
 	syncByte   = 0x47
-	nullPID    = 0x1FFF
 )
 
 // Stream types of the programme map table that matter here.
 const (
-	typeMPEG1Video  = 0x01
-	typeMPEG2Video  = 0x02
-	typeMPEG1Audio  = 0x03
-	typeMPEG2Audio  = 0x04
-	typePrivate     = 0x06
-	typeMPEG4Video  = 0x10
-	typeAAC         = 0x0F
-	typeAACLATM     = 0x11
-	typeH264        = 0x1B
-	typeH265        = 0x24
-	typeAC3         = 0x81
-	typeDTS         = 0x82
-	typeTrueHD      = 0x83
-	typeDTSHD       = 0x85
-	typeDTSHDMA     = 0x86
-	typeEAC3        = 0x87
-	typeDTSHD2      = 0x8A
-	typeVC1         = 0xEA
-	typeCAVS        = 0x42
-	typeSampleAVC   = 0xDB // SAMPLE-AES encrypted H.264
-	typeSampleAAC   = 0xCF // SAMPLE-AES encrypted ADTS AAC
-	typeSampleAC3   = 0xC1 // SAMPLE-AES encrypted AC-3
-	typeSampleEAC3  = 0xC2 // SAMPLE-AES encrypted E-AC-3
-	descDVBAC3      = 0x6A
-	descDVBEAC3     = 0x7A
-	descDVBDTS      = 0x7B
-	descDVBAAC      = 0x7C
-	descRegistation = 0x05
+	typeMPEG1Video = 0x01
+	typeMPEG2Video = 0x02
+	typeMPEG1Audio = 0x03
+	typeMPEG2Audio = 0x04
+	typePrivate    = 0x06
+	typeMPEG4Video = 0x10
+	typeAAC        = 0x0F
+	typeAACLATM    = 0x11
+	typeH264       = 0x1B
+	typeH265       = 0x24
+	typeAC3        = 0x81
+	typeDTS        = 0x82
+	typeTrueHD     = 0x83
+	typeDTSHD      = 0x85
+	typeDTSHDMA    = 0x86
+	typeEAC3       = 0x87
+	typeDTSHD2     = 0x8A
+	typeVC1        = 0xEA
+	typeCAVS       = 0x42
+	typeSampleAVC  = 0xDB // SAMPLE-AES encrypted H.264
+	typeSampleAAC  = 0xCF // SAMPLE-AES encrypted ADTS AAC
+	typeSampleAC3  = 0xC1 // SAMPLE-AES encrypted AC-3
+	typeSampleEAC3 = 0xC2 // SAMPLE-AES encrypted E-AC-3
+	descDVBAC3     = 0x6A
+	descDVBEAC3    = 0x7A
+	descDVBDTS     = 0x7B
+	descDVBAAC     = 0x7C
 )
 
 // elementary is one stream of the programme map.

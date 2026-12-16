@@ -77,8 +77,8 @@ func TestSnapshotMissingRepIsEmptyNotPanic(t *testing.T) {
 	if got := snap.Published("nope", "0", "v0"); got != nil {
 		t.Errorf("Published for an unknown rep = %v, want nil", got)
 	}
-	if snap.HasRep("nope", "0", "v0") {
-		t.Error("HasRep reported true for an unknown rep")
+	if snap.hasRep("nope", "0", "v0") {
+		t.Error("hasRep reported true for an unknown rep")
 	}
 	if ids := snap.PeriodIDs(nil); len(ids) != 0 {
 		t.Errorf("PeriodIDs on an empty index = %v, want none", ids)
@@ -112,8 +112,8 @@ func TestSnapshotIncludesRepsWithNoPublishedSegments(t *testing.T) {
 	ci.Period("p0").AS("0").rep("v0") // created, nothing committed
 
 	snap := ci.Snapshot()
-	if !snap.HasRep("p0", "0", "v0") {
-		t.Error("HasRep = false for a rep that exists with nothing published")
+	if !snap.hasRep("p0", "0", "v0") {
+		t.Error("hasRep = false for a rep that exists with nothing published")
 	}
 	if got := snap.Published("p0", "0", "v0"); len(got) != 0 {
 		t.Errorf("Published = %v, want empty", got)

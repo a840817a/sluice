@@ -120,23 +120,14 @@ func (c *Counters) SeedStored(n uint64) {
 	c.stored.Store(n)
 }
 
-// AddFailed records n failed segment attempts without attaching a message.
+// RecordSegmentError counts one failed attempt and remembers it as the most
+// recent failure. The record is sticky: it survives until another failure
+// replaces it, so a UI polling every couple of seconds cannot miss it.
 //
 // This counts *attempts*, not lost segments: most failures are requeued and
 // succeed later, so a segment that needed three tries adds three here and still
 // arrives. Segments genuinely abandoned are counted by Broker.Dropped instead.
 // Conflating the two would make a "12 missing" claim in the UI a fabrication.
-func (c *Counters) AddFailed(n uint64) {
-	if c == nil || n == 0 {
-		return
-	}
-	c.failed.Add(n)
-}
-
-// RecordSegmentError counts one failed attempt (see AddFailed for why that is not
-// the same as a lost segment) and remembers it as the most recent failure. The
-// record is sticky: it survives until another failure replaces it, so a UI
-// polling every couple of seconds cannot miss it.
 func (c *Counters) RecordSegmentError(stage, message, repID string, segNo uint64) {
 	if c == nil {
 		return

@@ -58,7 +58,3 @@ func JudgeInit(init []byte, keys KeyLookup) InitVerdict {
 	slices.SortFunc(v.Missing, func(a, b KID) int { return bytes.Compare(a[:], b[:]) })
 	return v
 }
-
-// Decryptable reports whether the init can be decrypted with the keys it
-// was judged against.
-func (v InitVerdict) Decryptable() bool { return v.Err == nil && len(v.Missing) == 0 }

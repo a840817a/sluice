@@ -272,7 +272,7 @@ func TestSnapshotWithout(t *testing.T) {
 	if got := numbers(out.Withheld("p0", "0", "v0")); !reflect.DeepEqual(got, nos(1, 10)) {
 		t.Errorf("withheld %v, want 1 to 10", got)
 	}
-	if !out.HasRep("p0", "0", "v0") {
+	if !out.hasRep("p0", "0", "v0") {
 		t.Error("the representation is gone from the snapshot")
 	}
 	if got := numbers(out.Published("p0", "1", "a0")); !reflect.DeepEqual(got, nos(3, 8)) {

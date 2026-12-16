@@ -59,20 +59,20 @@ func TestSegNoRangeSurvivesEviction(t *testing.T) {
 	ci := NewChannelIndex(PublishAVBarrier, Retention{})
 	ci.ringCap = 2
 	rep := ci.Period("0").AS("0").rep("v0")
-	if _, _, ok := rep.SegNoRange(); ok {
+	if _, _, ok := rep.segNoRange(); ok {
 		t.Fatal("an empty representation reported a range")
 	}
 	for n := uint64(10); n <= 14; n++ {
 		rep.commit(SegmentState{SegNo: n, EndPTS: 1, Timescale: 1})
 		rep.markPublished(map[uint64]struct{}{n: {}})
 	}
-	if first, last, ok := rep.SegNoRange(); !ok || first != 10 || last != 14 {
-		t.Errorf("SegNoRange = %d..%d (%v), want 10..14 after evicting 10..12", first, last, ok)
+	if first, last, ok := rep.segNoRange(); !ok || first != 10 || last != 14 {
+		t.Errorf("segNoRange = %d..%d (%v), want 10..14 after evicting 10..12", first, last, ok)
 	}
 
 	// Committed but never published: in no playlist, so not in the range.
 	rep.commit(SegmentState{SegNo: 15, EndPTS: 1, Timescale: 1})
-	if _, last, _ := rep.SegNoRange(); last != 14 {
+	if _, last, _ := rep.segNoRange(); last != 14 {
 		t.Errorf("an unpublished segment widened the range to %d", last)
 	}
 }

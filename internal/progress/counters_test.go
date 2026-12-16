@@ -14,7 +14,6 @@ func TestNilReceiverIsANoOp(t *testing.T) {
 	var c *Counters
 	c.AddStored(1, 100)
 	c.SeedStored(5)
-	c.AddFailed(1)
 	c.RecordSegmentError("fetch", "boom", "v0", 7)
 	c.SetSourceError("poll", "boom")
 	c.ClearSourceError()
@@ -187,7 +186,9 @@ func TestExpectedTotalSurvivesIngestComplete(t *testing.T) {
 	c := New()
 	c.SetExpectedTotal(512)
 	c.AddStored(500, 0)
-	c.AddFailed(12)
+	for range 12 {
+		c.RecordSegmentError("fetch", "boom", "v0", 7)
+	}
 	c.MarkIngestComplete()
 
 	s := c.Snapshot()
