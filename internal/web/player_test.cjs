@@ -3557,6 +3557,27 @@ async function textHarness(t, { tracks = subtitleTracks(), stored, storage = map
   h.storage = storage;
   return h;
 }
+// trackpref.mjs on its own, on the fake Shaka: load is a load or a reload as
+// playback runs one, and the tracks changing brings the choice back.
+async function prefHarness(t, { stored, storage = mapStorage(stored === undefined ? {} : { [TKEY]: stored }), tracks = [], audio, flags = {} } = {}) {
+  const { createTrackPreference } = await import('./static/player/trackpref.mjs');
+  t.mock.method(console, 'warn', () => {});
+  const player = new Player();
+  player.video = {};
+  player.textTracks = tracks;
+  if (audio) avStream(player, { audio });
+  Object.assign(player, flags);
+  const pref = createTrackPreference({ player, storage, key: TKEY, shortBy: 10 });
+  player.getNetworkingEngine().registerResponseFilter(pref.readPlaylist);
+  player.addEventListener('trackschanged', () => { pref.applyAudio(); pref.applyText(); });
+  const load = async start => {
+    pref.unloaded();
+    await pref.load(() => player.load('/channel/master.m3u8', start));
+    pref.audioLoaded();
+    pref.textLoaded();
+  };
+  return { player, storage, pref, load };
+}
 
 test('subtitles are off by default, also when the origin marks a track as the default or forced one', async t => {
   const h = await textHarness(t);
@@ -3572,25 +3593,25 @@ test('subtitles are off by default, also when the origin marks a track as the de
 });
 
 test('a channel without subtitles gives an empty view and nothing else', async t => {
-  const h = await textHarness(t, { tracks: [] });
-  await h.playback.start();
-  assert.deepEqual(trackEvents(h).at(-1).view, { sections: [] });
+  const h = await prefHarness(t, { tracks: [] });
+  await h.load();
+  assert.deepEqual(h.pref.view(), { sections: [] });
   assert.deepEqual(h.player.textSelections, []);
 });
 
 test('choosing a track or off selects it and remembers the language, the role, and the last track on', async t => {
-  const h = await textHarness(t);
-  await h.playback.start();
-  h.playback.chooseText(12);
+  const h = await prefHarness(t, { tracks: subtitleTracks() });
+  await h.load();
+  h.pref.chooseText(12);
   assert.deepEqual([activeText(h), h.player.textSelections], [12, [...PRIMED, 12]]);
   assert.deepEqual(storedTracks(h.storage), { text: JA, textOn: JA });
-  assert.deepEqual(trackEvents(h).at(-1).view.sections[0].items.map(i => i.checked), [false, false, true, false]);
-  h.playback.chooseText(null);
+  assert.deepEqual(h.pref.view().sections[0].items.map(i => i.checked), [false, false, true, false]);
+  h.pref.chooseText(null);
   assert.deepEqual([activeText(h), h.player.textSelections], [null, [...PRIMED, 12, null]]);
   assert.deepEqual(storedTracks(h.storage), { text: 'off', textOn: JA }, 'off is remembered, and so is what was on');
-  assert.deepEqual(trackEvents(h).at(-1).view.sections[0].items.map(i => i.checked), [true, false, false, false]);
+  assert.deepEqual(h.pref.view().sections[0].items.map(i => i.checked), [true, false, false, false]);
   // A track that is gone is not chosen.
-  h.playback.chooseText(99);
+  h.pref.chooseText(99);
   assert.deepEqual(h.player.textSelections, [...PRIMED, 12, null]);
   assert.deepEqual(storedTracks(h.storage), { text: 'off', textOn: JA });
 });
@@ -3613,11 +3634,11 @@ test('a remembered choice is applied when the first load is over, and a remember
 
 test('a remembered language this channel lacks leaves subtitles off and the stored choice as it was', async t => {
   const stored = JSON.stringify({ text: { language: 'fr', role: 'subtitle' }, textOn: { language: 'fr', role: 'subtitle' } });
-  const h = await textHarness(t, { stored });
+  const h = await prefHarness(t, { tracks: subtitleTracks(), stored });
   const writes = [];
   const setItem = h.storage.setItem;
   h.storage.setItem = (k, v) => { writes.push(k); setItem(k, v); };
-  await h.playback.start();
+  await h.load();
   h.player.emit('trackschanged');
   assert.deepEqual([activeText(h), h.player.textSelections, writes, h.storage.getItem(TKEY)], [null, PRIMED, [], stored]);
 });
@@ -3679,82 +3700,73 @@ test('a quality change leaves the subtitles alone', async t => {
 });
 
 test('C turns subtitles on with the remembered language, else the first track, and off again; it says what it did', async t => {
-  const toasts = h => h.events.filter(e => e.type === 'toast').map(e => e.message);
-  const h = await textHarness(t, { stored: JSON.stringify({ text: 'off', textOn: JA }) });
-  await h.playback.start();
-  h.playback.toggleText();
+  const h = await prefHarness(t, { tracks: subtitleTracks(), stored: JSON.stringify({ text: 'off', textOn: JA }) });
+  await h.load();
+  assert.equal(h.pref.toggleText(), '字幕：日文');
   assert.equal(activeText(h), 12, 'the language that was last on');
-  h.playback.toggleText();
+  assert.equal(h.pref.toggleText(), '字幕：關閉');
   assert.equal(activeText(h), null);
   assert.deepEqual(storedTracks(h.storage), { text: 'off', textOn: JA });
-  h.playback.toggleText();
+  h.pref.toggleText();
   assert.equal(activeText(h), 12);
-  assert.deepEqual(toasts(h), ['字幕：日文', '字幕：關閉', '字幕：日文']);
   // No remembered language: the first track, which is then the choice.
   for (const stored of [undefined, 'not json']) {
-    const g = await textHarness(t, { stored });
-    await g.playback.start();
-    g.playback.toggleText();
+    const g = await prefHarness(t, { tracks: subtitleTracks(), stored });
+    await g.load();
+    g.pref.toggleText();
     assert.equal(activeText(g), 10, String(stored));
     assert.deepEqual(storedTracks(g.storage), { text: EN, textOn: EN });
   }
   // Pressing C while a track is on turns it off, whichever track it is.
-  const on = await textHarness(t, { stored: JSON.stringify({ text: EN }) });
-  await on.playback.start();
-  on.playback.toggleText();
+  const on = await prefHarness(t, { tracks: subtitleTracks(), stored: JSON.stringify({ text: EN }) });
+  await on.load();
+  on.pref.toggleText();
   assert.equal(activeText(on), null);
 });
 
 test('C on a channel that lacks the remembered language shows the first track and leaves what is remembered alone', async t => {
-  const toasts = h => h.events.filter(e => e.type === 'toast').map(e => e.message);
   const ZH = { language: 'zh-Hant', role: 'subtitle' };
   for (const stored of [JSON.stringify({ text: ZH, textOn: ZH }), JSON.stringify({ text: 'off', textOn: ZH }),
     JSON.stringify({ text: { language: 'fr', role: '' } })]) {
-    const h = await textHarness(t, { stored, tracks: [textTrack(10, 'en'), textTrack(12, 'ja')] });
-    await h.playback.start();
-    h.playback.toggleText();
+    const h = await prefHarness(t, { stored, tracks: [textTrack(10, 'en'), textTrack(12, 'ja')] });
+    await h.load();
+    assert.equal(h.pref.toggleText(), '字幕：英文');
     assert.equal(activeText(h), 10, stored);
     assert.equal(h.storage.getItem(TKEY), stored, 'nothing is written');
-    assert.equal(toasts(h).at(-1), '字幕：英文');
-    assert.equal(trackEvents(h).at(-1).view.sections[0].items[1].checked, true);
+    assert.equal(h.pref.view().sections[0].items[1].checked, true);
     // It stays on through a recovery reload of the same visit, and through a Period change.
-    h.player.emit('error', { severity: 2 });
-    await h.clock.advance(1000);
+    await h.load();
     assert.deepEqual([h.player.loads.length, activeText(h)], [2, 10]);
     h.player.textTracks = [textTrack(20, 'en'), textTrack(22, 'ja')];
     h.player.emit('trackschanged');
     assert.equal(activeText(h), 20);
-    h.playback.toggleText();
+    assert.equal(h.pref.toggleText(), '字幕：關閉');
     assert.equal(activeText(h), null);
     assert.equal(h.storage.getItem(TKEY), stored, 'off is not written either');
-    assert.equal(toasts(h).at(-1), '字幕：關閉');
     // Off, it stays off through a reload: what is remembered is not on this channel.
-    h.player.emit('error', { severity: 2 });
-    await h.clock.advance(1000);
+    await h.load();
     assert.equal(activeText(h), null);
     // A menu choice is a choice: it is remembered, and replaces the temporary track.
-    h.playback.toggleText();
-    h.playback.chooseText(22);
+    h.pref.toggleText();
+    h.pref.chooseText(22);
     assert.deepEqual(storedTracks(h.storage), { text: JA, textOn: JA });
-    h.player.emit('error', { severity: 2 });
-    await h.clock.advance(3000);
+    await h.load();
     assert.equal(activeText(h), 22);
     // And off from the menu replaces it too.
-    const g = await textHarness(t, { stored, tracks: [textTrack(10, 'en')] });
-    await g.playback.start();
-    g.playback.toggleText();
-    g.playback.chooseText(null);
-    g.player.emit('error', { severity: 2 });
-    await g.clock.advance(1000);
+    const g = await prefHarness(t, { stored, tracks: [textTrack(10, 'en')] });
+    await g.load();
+    g.pref.toggleText();
+    g.pref.chooseText(null);
+    await g.load();
     assert.equal(activeText(g), null);
     assert.equal(storedTracks(g.storage).text, 'off');
   }
   // The visit after: the channel that has the language shows it, and C turns it off and on again.
   const stored = JSON.stringify({ text: ZH, textOn: ZH });
-  const later = await textHarness(t, { stored, tracks: [textTrack(10, 'en'), textTrack(14, 'zh-HANT')] });
-  await later.playback.start();
+  const later = await prefHarness(t, { stored, tracks: [textTrack(10, 'en'), textTrack(14, 'zh-HANT')] });
+  await later.load();
   assert.equal(activeText(later), 14);
-  later.playback.toggleText(); later.playback.toggleText();
+  later.pref.toggleText(); later.pref.toggleText();
   assert.equal(activeText(later), 14);
 });
 
@@ -3767,10 +3779,22 @@ test('C on a channel without subtitles says so, and does nothing before the chan
   h.playback.toggleText();
   assert.equal(h.events.findLast(e => e.type === 'toast').message, '此頻道沒有字幕');
   assert.deepEqual(h.player.textSelections, []);
+  // With subtitles the page gets the new menu and is told what was done.
+  const on = await textHarness(t);
+  await on.playback.start();
+  on.events.length = 0;
+  on.playback.toggleText();
+  assert.deepEqual(on.events.findLast(e => e.type === 'toast'), { type: 'toast', message: '字幕：英文', duration: 1200 });
+  assert.equal(trackEvents(on).at(-1).view.sections[0].items[1].checked, true);
   await h.playback.dispose();
   const count = h.events.length;
   h.playback.toggleText(); h.playback.chooseText(null);
   assert.equal(h.events.length, count);
+  // The player is gone with the page: nothing is asked of it, or saved.
+  await on.playback.dispose();
+  const asked = on.player.textSelections.length, saved = on.storage.getItem(TKEY);
+  on.playback.toggleText(); on.playback.chooseText(12);
+  assert.deepEqual([on.player.textSelections.length, on.storage.getItem(TKEY)], [asked, saved]);
 });
 
 test('a storage that throws, or none, still lets the choice live through a reload', async t => {
@@ -3793,27 +3817,27 @@ test('a storage that throws, or none, still lets the choice live through a reloa
 
 test('the audio half of the Track preference is kept when the text choice is saved', async t => {
   const audio = { language: 'ja', role: 'alternate' };
-  const h = await textHarness(t, { stored: JSON.stringify({ text: EN, audio }) });
-  await h.playback.start();
-  h.playback.chooseText(12);
+  const h = await prefHarness(t, { tracks: subtitleTracks(), stored: JSON.stringify({ text: EN, audio }) });
+  await h.load();
+  h.pref.chooseText(12);
   assert.deepEqual(storedTracks(h.storage), { text: JA, textOn: JA, audio });
 });
 
 test('a subtitle save keeps a canonical audio half byte for byte and drops one that is malformed or carries other keys', async t => {
   const canonical = '{"text":{"language":"en","role":"subtitle"},"textOn":{"language":"en","role":"subtitle"},"audio":{"language":"ja","role":"alternate"}}';
-  const h = await textHarness(t, { stored: canonical });
-  await h.playback.start();
-  h.playback.chooseText(10);
+  const h = await prefHarness(t, { tracks: subtitleTracks(), stored: canonical });
+  await h.load();
+  h.pref.chooseText(10);
   assert.equal(h.storage.getItem(TKEY), canonical);
   for (const audio of ['"ja"', '{"language":7,"role":"x"}', '{"language":""}', 'null']) {
-    const g = await textHarness(t, { stored: `{"text":"off","audio":${audio}}` });
-    await g.playback.start();
-    g.playback.chooseText(10);
+    const g = await prefHarness(t, { tracks: subtitleTracks(), stored: `{"text":"off","audio":${audio}}` });
+    await g.load();
+    g.pref.chooseText(10);
     assert.equal(g.storage.getItem(TKEY), '{"text":{"language":"en","role":"subtitle"},"textOn":{"language":"en","role":"subtitle"}}', audio);
   }
-  const extra = await textHarness(t, { stored: '{"text":"off","audio":{"language":"ja","role":"alternate","label":"x"}}' });
-  await extra.playback.start();
-  extra.playback.chooseText(10);
+  const extra = await prefHarness(t, { tracks: subtitleTracks(), stored: '{"text":"off","audio":{"language":"ja","role":"alternate","label":"x"}}' });
+  await extra.load();
+  extra.pref.chooseText(10);
   assert.deepEqual(storedTracks(extra.storage).audio, { language: 'ja', role: 'alternate' });
 });
 
@@ -3859,7 +3883,7 @@ async function audioHarness(t, { stored, storage = mapStorage(stored === undefin
   h.storage = storage;
   return h;
 }
-const audioView = h => trackEvents(h).at(-1).view.sections.find(section => section.key === 'audio');
+const audioView = h => (h.pref ? h.pref.view() : trackEvents(h).at(-1).view).sections.find(section => section.key === 'audio');
 const idOf = (h, label) => audioView(h).items.find(item => item.label === label).id;
 const playing = h => { const v = h.player.tracks.find(x => x.active); return [v.audio, v.height]; };
 const preferred = h => h.player.configs.filter(c => c.preferredAudio).map(c => c.preferredAudio);
@@ -3886,6 +3910,28 @@ test('with no audio choice stored the stream plays its own audio: nothing is sel
   assert.deepEqual(trackEvents(one).at(-1).view, { sections: [] });
 });
 
+test('between an unload and the end of the next load no choice is taken and no playlist is read', async t => {
+  const h = await prefHarness(t, { tracks: subtitleTracks(), audio: DASH_AUDIO() });
+  const refused = () => assert.deepEqual([h.pref.chooseText(12), h.pref.chooseText(null), h.pref.chooseAudio(idOf(h, '日文')), h.pref.toggleText(),
+    h.player.textSelections.length, h.player.audioSelections.length, h.storage.map.size], [false, false, false, null, selected, 0, 0]);
+  let selected = 0;
+  refused();
+  await h.load();
+  selected = h.player.textSelections.length;
+  h.pref.unloaded();
+  refused();
+  // A live playlist is fetched all session long: only those of a load are read.
+  h.pref.readPlaylist(0, { get data() { throw new Error('read'); } });
+});
+
+test('an audio track Shaka does not report as playing at once is selected once, whatever it announces meanwhile', async t => {
+  const h = await prefHarness(t, { audio: DASH_AUDIO(), stored: JSON.stringify({ audio: JA_AUDIO }), flags: { ignoresPreferredAudio: true } });
+  let asked = 0;
+  h.player.selectAudioTrack = () => { if (++asked < 5) h.player.emit('trackschanged'); };
+  await h.load();
+  assert.equal(asked, 1);
+});
+
 // An HLS VOD of 80 s whose audios end where audio says: English first, then
 // Japanese, then French.
 async function uneven(t, audio, { want = 'ja', video = 80, flags = {} } = {}) {
@@ -3893,6 +3939,14 @@ async function uneven(t, audio, { want = 'ja', video = 80, flags = {} } = {}) {
     stored: want ? JSON.stringify({ audio: { language: want, role: '' } }) : undefined,
     audio: ['en', 'ja', 'fr'].slice(0, audio.length).map(language => audioTrack(language)), flags });
   h.player.playlists = { video, audio };
+  return h;
+}
+
+async function unevenPref(t, audio, { want = 'ja', flags = {} } = {}) {
+  const h = await prefHarness(t, {
+    stored: want ? JSON.stringify({ audio: { language: want, role: '' } }) : undefined,
+    audio: ['en', 'ja', 'fr'].slice(0, audio.length).map(language => audioTrack(language)), flags });
+  h.player.playlists = { video: 80, audio };
   return h;
 }
 
@@ -3918,58 +3972,52 @@ test('an HLS VOD is loaded once when the remembered audio does not cut it', asyn
     ['the channel is live', [80, 10], { flags: { live: true } }],
   ];
   for (const [name, audio, options] of table) {
-    const h = await uneven(t, audio, options);
-    await h.playback.start();
+    const h = await unevenPref(t, audio, options);
+    await h.load();
     assert.equal(h.player.loads.length, 1, name);
   }
   // Other requests and a DASH manifest say nothing of a length.
-  const dash = await audioHarness(t, { stored: JSON.stringify({ audio: JA_AUDIO }) });
+  const dash = await prefHarness(t, { audio: DASH_AUDIO(), stored: JSON.stringify({ audio: JA_AUDIO }) });
   dash.player.range = { start: 0, end: 10 };
   dash.player.loadHandler = async () => { dash.player.respond(0, '<MPD type="static"/>'); dash.player.respond(1, mediaPlaylist(80)); };
-  await dash.playback.start();
+  await dash.load();
   assert.equal(dash.player.loads.length, 1);
 });
 
 test('a VOD whose own audio is shorter still goes back to the remembered one, and is not tried again until another is chosen', async t => {
-  const h = await uneven(t, [10, 40, 20]);
-  await h.playback.start();
+  const h = await unevenPref(t, [10, 40, 20]);
+  await h.load();
   assert.deepEqual([h.player.range.end, playing(h), h.player.loads.length], [40, [1, 90], 3]);
-  const reload = async () => { h.player.emit('error', { severity: 2 }); await h.clock.advance(1000); };
-  await reload();
+  await h.load();
   assert.deepEqual([h.player.range.end, h.player.loads.length], [40, 4]);
-  h.playback.chooseAudio(idOf(h, '法文'));
-  h.video.currentTime = 6;
-  await reload();
+  h.pref.chooseAudio(idOf(h, '法文'));
+  await h.load(6);
   assert.deepEqual([h.player.range.end, playing(h), h.player.loads.length], [20, [2, 90], 7]);
   assert.deepEqual(h.player.loads.slice(4).map(l => l.start), [6, 6, 6]);
 });
 
 test('an audio chosen while it plays and then loaded again does not cut the VOD, and one too short in every order is tried once for each choice', async t => {
-  const h = await uneven(t, [80, 10], { want: null });
-  await h.playback.start();
-  h.playback.chooseAudio(idOf(h, '日文'));
-  h.video.currentTime = 5;
-  h.player.emit('error', { severity: 2 });
-  await h.clock.advance(1000);
+  const h = await unevenPref(t, [80, 10], { want: null });
+  await h.load();
+  h.pref.chooseAudio(idOf(h, '日文'));
+  await h.load(5);
   assert.deepEqual([h.player.range.end, playing(h), h.player.loads.map(l => l.start)], [80, [1, 90], [undefined, 5, 5]]);
-  const short = await uneven(t, [20, 20, 20]);
-  await short.playback.start();
+  const short = await unevenPref(t, [20, 20, 20]);
+  await short.load();
   assert.equal(short.player.loads.length, 2);
-  const again = async () => { short.player.emit('error', { severity: 2 }); await short.clock.advance(1000); };
-  await again();
+  await short.load();
   assert.equal(short.player.loads.length, 3);
-  short.playback.chooseAudio(idOf(short, '法文'));
-  await again();
+  short.pref.chooseAudio(idOf(short, '法文'));
+  await short.load();
   assert.deepEqual([short.player.loads.length, playing(short)], [5, [2, 90]]);
-  await again();
+  await short.load();
   assert.equal(short.player.loads.length, 6);
   // The own audio was the better start for the last choice, not for this one.
-  const better = await uneven(t, [40, 10, 80]);
-  await better.playback.start();
+  const better = await unevenPref(t, [40, 10, 80]);
+  await better.load();
   assert.deepEqual([better.player.range.end, better.player.loads.length], [40, 2]);
-  better.playback.chooseAudio(idOf(better, '法文'));
-  better.player.emit('error', { severity: 2 });
-  await better.clock.advance(1000);
+  better.pref.chooseAudio(idOf(better, '法文'));
+  await better.load();
   assert.deepEqual([better.player.range.end, playing(better), better.player.loads.length], [80, [2, 90], 3]);
 });
 
@@ -4007,13 +4055,13 @@ test('choosing an audio row selects the track and remembers its language and rol
 
 test('an audio choice leaves the text half of the Track preference as it was, and a subtitle choice leaves the audio half', async t => {
   const text = `{"text":${JSON.stringify(EN)},"textOn":${JSON.stringify(EN)}}`;
-  const h = await audioHarness(t, { stored: text, text: subtitleTracks() });
-  await h.playback.start();
-  h.playback.chooseAudio(idOf(h, '日文'));
+  const h = await prefHarness(t, { stored: text, tracks: subtitleTracks(), audio: DASH_AUDIO() });
+  await h.load();
+  h.pref.chooseAudio(idOf(h, '日文'));
   assert.equal(h.storage.getItem(TKEY), `${text.slice(0, -1)},"audio":${JSON.stringify(JA_AUDIO)}}`, 'the text half byte for byte');
-  h.playback.chooseText(12);
+  h.pref.chooseText(12);
   assert.deepEqual(storedTracks(h.storage), { text: JA, textOn: JA, audio: JA_AUDIO });
-  h.playback.chooseText(null);
+  h.pref.chooseText(null);
   assert.deepEqual(storedTracks(h.storage), { text: 'off', textOn: JA, audio: JA_AUDIO });
   assert.equal(h.player.textTracks.find(x => x.active), undefined);
 });
@@ -4116,17 +4164,16 @@ test('the audio choice follows a Period change to new track objects, and a role 
 
 test('a remembered language the channel lacks leaves its own audio playing and the stored choice as it was', async t => {
   const stored = JSON.stringify({ text: EN, audio: { language: 'fr', role: 'dub' } });
-  const h = await audioHarness(t, { stored });
+  const h = await prefHarness(t, { audio: DASH_AUDIO(), stored });
   const writes = [];
   const setItem = h.storage.setItem;
   h.storage.setItem = (k, v) => { writes.push(k); setItem(k, v); };
-  await h.playback.start();
+  await h.load();
   h.player.emit('trackschanged'); h.player.emit('audiotrackschanged');
-  h.player.emit('error', { severity: 2 });
-  await h.clock.advance(1000);
+  await h.load();
   assert.deepEqual([playing(h), h.player.audioSelections, writes, h.storage.getItem(TKEY)], [[0, 90], [], [], stored]);
   // Choosing replaces it.
-  h.playback.chooseAudio(idOf(h, '日文'));
+  h.pref.chooseAudio(idOf(h, '日文'));
   assert.deepEqual(storedTracks(h.storage), { text: EN, audio: JA_AUDIO });
 });
 
@@ -4134,18 +4181,18 @@ test('a remembered audio choice means the language and role first, then the lang
   const cases = [[{ language: 'en', role: 'commentary' }, 2], [{ language: 'en', role: 'main' }, 0], [{ language: 'ja', role: 'main' }, 1],
     [{ language: 'en', role: '' }, 0], [{ language: 'EN', role: 'COMMENTARY' }, 2], [{ language: 'ja-JP', role: '' }, 1]];
   for (const [audio, index] of cases) {
-    const h = await audioHarness(t, { stored: JSON.stringify({ audio }), flags: { ignoresPreferredAudio: true } });
-    await h.playback.start();
+    const h = await prefHarness(t, { audio: DASH_AUDIO(), stored: JSON.stringify({ audio }), flags: { ignoresPreferredAudio: true } });
+    await h.load();
     assert.equal(playing(h)[0], index, JSON.stringify(audio));
   }
   // HLS has no roles: a role remembered from DASH finds the language.
-  const hls = await audioHarness(t, { stored: JSON.stringify({ audio: { language: 'en', role: 'commentary' } }), audio: [audioTrack('ja'), audioTrack('en')], flags: { ignoresPreferredAudio: true } });
-  await hls.playback.start();
+  const hls = await prefHarness(t, { stored: JSON.stringify({ audio: { language: 'en', role: 'commentary' } }), audio: [audioTrack('ja'), audioTrack('en')], flags: { ignoresPreferredAudio: true } });
+  await hls.load();
   assert.equal(playing(hls)[0], 1);
   // Two tracks that are the same to the choice: the one that plays stays, and a menu pick of the other holds.
-  const twins = await audioHarness(t, { audio: [audioTrack('ja'), audioTrack('ja', { channelsCount: 6 })] });
-  await twins.playback.start();
-  twins.playback.chooseAudio(audioView(twins).items[1].id);
+  const twins = await prefHarness(t, { audio: [audioTrack('ja'), audioTrack('ja', { channelsCount: 6 })] });
+  await twins.load();
+  twins.pref.chooseAudio(audioView(twins).items[1].id);
   assert.equal(playing(twins)[0], 1);
   twins.player.emit('trackschanged'); twins.player.emit('audiotrackschanged');
   assert.deepEqual([playing(twins)[0], twins.player.audioSelections], [1, [1]]);
@@ -4188,6 +4235,21 @@ test('the Quality preference and the audio choice both hold, in every order', as
       assert.deepEqual(playing(r), [1, pinned], name);
     }
   }
+});
+
+test('a load that ends corrects the audio, then the height, and the text last', async t => {
+  const h = await audioHarness(t, { stored: JSON.stringify({ audio: JA_AUDIO }), pinned: 54, text: subtitleTracks(), flags: { ignoresPreferredAudio: true } });
+  const order = [];
+  for (const [method, what] of [['selectAudioTrack', 'audio'], ['selectVariantTrack', 'height'], ['selectTextTrack', 'text']]) {
+    const real = h.player[method].bind(h.player);
+    h.player[method] = (...args) => { order.push(what); return real(...args); };
+  }
+  await h.playback.start();
+  assert.deepEqual([...new Set(order)], ['audio', 'height', 'text']);
+  order.length = 0;
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([...new Set(order)], ['audio', 'height', 'text']);
 });
 
 test('the audio choice survives a reload on a storage that throws, or none, and tracks that cannot be read leave the text menu alone', async t => {
