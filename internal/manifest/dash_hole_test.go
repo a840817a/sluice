@@ -883,15 +883,15 @@ func TestServedPeriodShortAtItsEdgesIsNotCut(t *testing.T) {
 
 // An HLS source rendered as DASH is cut like any other.
 func TestServedManifestOfAnHLSSourceListsOneRun(t *testing.T) {
-	ci := cmafIndex(t, "0", []string{"v0"}, 0)
+	ci := indextest.VideoIndex(t, "0", []string{"v0"}, 0)
 	for _, no := range []int{0, 1, 2, 5, 6, 7} {
 		indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: "0", ASID: "0", RepID: "v0"}, index.SegmentState{
-			SegNo: uint64(no), StartPTS: int64(no) * 4 * cmafTimescale, EndPTS: int64(no+1) * 4 * cmafTimescale,
-			Timescale: cmafTimescale, Path: "/data/ch1/v.m4s", InitPath: "/data/ch1/init.mp4",
+			SegNo: uint64(no), StartPTS: int64(no) * 4 * indextest.Timescale, EndPTS: int64(no+1) * 4 * indextest.Timescale,
+			Timescale: indextest.Timescale, Path: "/data/ch1/v.m4s", InitPath: "/data/ch1/init.mp4",
 		})...)
 	}
 	snap := ci.Snapshot()
-	p := DescribeHLSTracks(testVariants()[:1], snap, synthOpts())
+	p := hlsSource(snap)
 	serveParsed(t, p, snap, holeConfig(ModeVOD)).lists(t, "0/v0", 0, 1, 2)
 	serveParsed(t, p, snap, holeConfig(ModeLive)).lists(t, "0/v0", 5, 6, 7)
 }

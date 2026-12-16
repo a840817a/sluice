@@ -10,7 +10,6 @@ import (
 	"github.com/a840817a/sluice/internal/config"
 	"github.com/a840817a/sluice/internal/gwurl"
 	"github.com/a840817a/sluice/internal/hlsdesc"
-	"github.com/a840817a/sluice/internal/hlsingest"
 	"github.com/a840817a/sluice/internal/hlsout"
 	"github.com/a840817a/sluice/internal/index"
 	"github.com/a840817a/sluice/internal/manifest"
@@ -104,7 +103,7 @@ func (g *Generator) dashInput(ch Channel, snap index.Snapshot) (*imdp.ParsedMPD,
 	origType := imdp.PresentationDynamic // an HLS source has no origin MPD to ask
 	var liveStarts map[string]hlsdesc.LiveStart
 	if ch.IsHLSSource {
-		p = g.describeHLSTracks(ch, snap)
+		p = describeHLSTracks(ch.Tracks, snap, initCodecs)
 		if p != nil && ch.LiveStarts != nil && !ch.VOD {
 			ids := make([]string, 0, len(p.Periods))
 			for _, period := range p.Periods {
@@ -157,24 +156,6 @@ func (g *Generator) DRM(ch Channel) (playReady, widevine bool) {
 		return false, false
 	}
 	return manifest.SignalledDRM(p, offered(ch, snap), cfg)
-}
-
-// describeHLSTracks lays out the tracks of an fMP4 HLS channel, or nil
-// when nothing is published yet. HLS carries no MPD, so the structure comes
-// from the discovered variants and the timeline from the segment index.
-//
-// Demuxed audio renditions become audio AdaptationSets of their own, one per
-// language or other content (manifest.HLSAudioSets), so the DASH output
-// carries audio too (not just the video track).
-func (g *Generator) describeHLSTracks(ch Channel, snap index.Snapshot) *imdp.ParsedMPD {
-	return manifest.DescribeHLSTracks(ch.Tracks.Variants, snap, manifest.HLSTrackOptions{
-		ASID:       hlsingest.VideoASID,
-		MediaType:  imdp.MediaVideo,
-		MimeType:   "video/mp4",
-		Audio:      ch.Tracks.Renditions,
-		AudioASID:  hlsingest.AudioASID,
-		InitCodecs: initCodecs,
-	})
 }
 
 // initCodecs names the codecs of the init segment stored at path, or "" when

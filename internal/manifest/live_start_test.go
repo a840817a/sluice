@@ -16,8 +16,8 @@ var liveBegan = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 // under a window of 12 s, in mode.
 func liveStartMPD(t *testing.T, n int, mode Mode, edit func(*GeneratorConfig)) *imdp.ParsedMPD {
 	t.Helper()
-	ci := cmafIndex(t, "0", []string{"v0", "v1"}, n)
-	commitAudioAS(t, ci, "0", "a0", n)
+	ci := indextest.VideoIndex(t, "0", []string{"v0", "v1"}, n)
+	indextest.AddAudio(t, ci, "0", "a0", n)
 	snap := ci.Snapshot()
 	cfg := GeneratorConfig{
 		Mode: mode, GatewayBaseURL: "https://gw.example.com", ChannelID: "ch1",
@@ -28,10 +28,7 @@ func liveStartMPD(t *testing.T, n int, mode Mode, edit func(*GeneratorConfig)) *
 	if edit != nil {
 		edit(&cfg)
 	}
-	return generateParsed(t, DescribeHLSTracks(testVariants(), snap, HLSTrackOptions{
-		ASID: "0", MediaType: imdp.MediaVideo, MimeType: "video/mp4",
-		Audio: []hlsdesc.Rendition{{RepID: "a0"}}, AudioASID: "1",
-	}), snap, cfg)
+	return generateParsed(t, hlsSource(snap), snap, cfg)
 }
 
 func generateParsed(t *testing.T, orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) *imdp.ParsedMPD {
@@ -100,24 +97,21 @@ func TestLiveHLSSourceGoesByTheMeasuredStart(t *testing.T) {
 func TestLiveHLSSourceKeepsItsTimelineWhenAudioStartsLater(t *testing.T) {
 	const late = 1008 // 21 ms, one AAC frame
 	for n, first := range map[int]float64{3: 0, 4: 4, 5: 8} {
-		ci := cmafIndex(t, "0", []string{"v0"}, n)
+		ci := indextest.VideoIndex(t, "0", []string{"v0"}, n)
 		for i := range n {
 			indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: "0", ASID: "1", RepID: "a0", MediaType: index.MediaAudio}, index.SegmentState{
-				SegNo: uint64(i), StartPTS: int64(i)*4*cmafTimescale + late, EndPTS: int64(i+1)*4*cmafTimescale + late,
-				Timescale: cmafTimescale, Path: "a.m4s", InitPath: "ainit.mp4",
+				SegNo: uint64(i), StartPTS: int64(i)*4*indextest.Timescale + late, EndPTS: int64(i+1)*4*indextest.Timescale + late,
+				Timescale: indextest.Timescale, Path: "a.m4s", InitPath: "ainit.mp4",
 			})...)
 		}
 		snap := ci.Snapshot()
-		p := generateParsed(t, DescribeHLSTracks(testVariants()[:1], snap, HLSTrackOptions{
-			ASID: "0", MediaType: imdp.MediaVideo, MimeType: "video/mp4",
-			Audio: []hlsdesc.Rendition{{RepID: "a0"}}, AudioASID: "1",
-		}), snap, GeneratorConfig{
+		p := generateParsed(t, hlsSource(snap), snap, GeneratorConfig{
 			Mode: ModeLive, GatewayBaseURL: "https://gw.example.com", ChannelID: "ch1",
 			Window:     index.Window{Depth: 12 * time.Second},
 			LiveStarts: map[string]hlsdesc.LiveStart{"0": {At: liveBegan}},
 		})
 		got := presented(t, p, 0)
-		if got["v0"] != first || got["a0"] != first+float64(late)/cmafTimescale {
+		if got["v0"] != first || got["a0"] != first+float64(late)/indextest.Timescale {
 			t.Errorf("%d stored: the video starts at %v s and the audio at %v, want %v and 21 ms later", n, got["v0"], got["a0"], first)
 		}
 	}
@@ -142,7 +136,7 @@ func TestOnlyALivePresentationGoesByItsLiveStart(t *testing.T) {
 // Each time the origin started over, its media follows in a Period that
 // starts when that happened, also once the first is no longer listed.
 func TestLiveHLSSourcePeriodsStartWhenTheyBegan(t *testing.T) {
-	ci := cmafIndex(t, "1", []string{"v0"}, 2)
+	ci := indextest.VideoIndex(t, "1", []string{"v0"}, 2)
 	snap := ci.Snapshot()
 	cfg := GeneratorConfig{
 		Mode: ModeLive, GatewayBaseURL: "https://gw.example.com", ChannelID: "ch1",
@@ -151,7 +145,7 @@ func TestLiveHLSSourcePeriodsStartWhenTheyBegan(t *testing.T) {
 			"1": {At: liveBegan.Add(90 * time.Second)},
 		},
 	}
-	p := generateParsed(t, DescribeHLSTracks(testVariants(), snap, synthOpts()), snap, cfg)
+	p := generateParsed(t, hlsSource(snap), snap, cfg)
 	if !p.AvailabilityStartTime.Equal(liveBegan) {
 		t.Errorf("availabilityStartTime = %v, want %v", p.AvailabilityStartTime, liveBegan)
 	}

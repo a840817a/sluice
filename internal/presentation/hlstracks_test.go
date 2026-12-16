@@ -1,4 +1,4 @@
-package manifest
+package presentation
 
 import (
 	"regexp"
@@ -10,40 +10,12 @@ import (
 	"github.com/a840817a/sluice/internal/hlsdesc"
 	"github.com/a840817a/sluice/internal/index"
 	"github.com/a840817a/sluice/internal/index/indextest"
+	"github.com/a840817a/sluice/internal/manifest"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
-const cmafTimescale = 48000
-
-// cmafIndex builds an index holding n published fMP4 segments per representation.
-func cmafIndex(t testing.TB, periodID string, repIDs []string, n int) *index.ChannelIndex {
-	t.Helper()
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
-	ps := ci.Period(periodID)
-	as := ps.AS("0")
-	as.SetMediaType("video")
-	for _, repID := range repIDs {
-		for i := 0; i < n; i++ {
-			indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: periodID, ASID: "0", RepID: repID}, index.SegmentState{
-				SegNo:     uint64(i),
-				StartPTS:  int64(i) * 4 * cmafTimescale,
-				EndPTS:    int64(i+1) * 4 * cmafTimescale,
-				Timescale: cmafTimescale,
-				Path:      "/data/ch1/periods/" + periodID + "/video_0/" + repID + "/x.m4s",
-				InitPath:  "/data/ch1/periods/" + periodID + "/video_0/" + repID + "/init.mp4",
-			})...)
-		}
-	}
-	return ci
-}
-
-func synthOpts() HLSTrackOptions {
-	return HLSTrackOptions{
-		ASID:      "0",
-		MediaType: imdp.MediaVideo,
-		MimeType:  "video/mp4",
-	}
-}
+// noInit is an init that names no codecs.
+func noInit(string) string { return "" }
 
 func testVariants() []hlsdesc.Variant {
 	return []hlsdesc.Variant{
@@ -53,10 +25,10 @@ func testVariants() []hlsdesc.Variant {
 }
 
 func TestDescribeHLSTracksShape(t *testing.T) {
-	ci := cmafIndex(t, "0", []string{"v0", "v1"}, 3)
-	p := DescribeHLSTracks(testVariants(), ci.Snapshot(), synthOpts())
+	ci := indextest.VideoIndex(t, "0", []string{"v0", "v1"}, 3)
+	p := describeHLSTracks(Tracks{Variants: testVariants()}, ci.Snapshot(), noInit)
 	if p == nil {
-		t.Fatal("DescribeHLSTracks returned nil")
+		t.Fatal("describeHLSTracks returned nil")
 	}
 
 	// What the manifest is and how it updates is Generate's to decide from its
@@ -93,8 +65,8 @@ func TestDescribeHLSTracksSkipsRepsWithNoSegments(t *testing.T) {
 	// A variant discovered in the master playlist but not yet downloaded has no
 	// timescale and nothing to put on a timeline; advertising it would send
 	// players after segments that do not exist.
-	ci := cmafIndex(t, "0", []string{"v0"}, 2)
-	p := DescribeHLSTracks(testVariants(), ci.Snapshot(), synthOpts())
+	ci := indextest.VideoIndex(t, "0", []string{"v0"}, 2)
+	p := describeHLSTracks(Tracks{Variants: testVariants()}, ci.Snapshot(), noInit)
 	if p == nil {
 		t.Fatal("nil MPD")
 	}
@@ -105,10 +77,10 @@ func TestDescribeHLSTracksSkipsRepsWithNoSegments(t *testing.T) {
 }
 
 func TestDescribeHLSTracksNilWhenNothingPublished(t *testing.T) {
-	if p := DescribeHLSTracks(testVariants(), index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}).Snapshot(), synthOpts()); p != nil {
+	if p := describeHLSTracks(Tracks{Variants: testVariants()}, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}).Snapshot(), noInit); p != nil {
 		t.Errorf("expected nil for an empty index, got %+v", p)
 	}
-	if p := DescribeHLSTracks(nil, cmafIndex(t, "0", []string{"v0"}, 2).Snapshot(), synthOpts()); p != nil {
+	if p := describeHLSTracks(Tracks{}, indextest.VideoIndex(t, "0", []string{"v0"}, 2).Snapshot(), noInit); p != nil {
 		t.Error("expected nil when there are no variants")
 	}
 }
@@ -116,17 +88,17 @@ func TestDescribeHLSTracksNilWhenNothingPublished(t *testing.T) {
 func TestDescribeHLSTracksPeriodsAreStablyOrdered(t *testing.T) {
 	// Origin resets create extra periods. Map iteration order must not leak
 	// into the presentation, or the period order would change per request.
-	ci := cmafIndex(t, "0", []string{"v0"}, 2)
+	ci := indextest.VideoIndex(t, "0", []string{"v0"}, 2)
 	for _, pid := range []string{"2", "1"} {
 		ps := ci.Period(pid)
 		as := ps.AS("0")
 		as.SetMediaType("video")
 		indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: pid, ASID: "0", RepID: "v0"},
-			index.SegmentState{SegNo: 0, EndPTS: 4 * cmafTimescale, Timescale: cmafTimescale})...)
+			index.SegmentState{SegNo: 0, EndPTS: 4 * indextest.Timescale, Timescale: indextest.Timescale})...)
 	}
 
 	for i := 0; i < 5; i++ {
-		p := DescribeHLSTracks(testVariants()[:1], ci.Snapshot(), synthOpts())
+		p := describeHLSTracks(Tracks{Variants: testVariants()[:1]}, ci.Snapshot(), noInit)
 		if p == nil {
 			t.Fatal("nil MPD")
 		}
@@ -144,11 +116,11 @@ func TestDescribeHLSTracksPeriodsAreStablyOrdered(t *testing.T) {
 // exercise: the stand-in must drive the real generator to a manifest whose
 // segment URLs and timeline are correct.
 func TestSynthesizedMPDGeneratesPlayableManifest(t *testing.T) {
-	ci := cmafIndex(t, "0", []string{"v0", "v1"}, 3)
-	p := DescribeHLSTracks(testVariants(), ci.Snapshot(), synthOpts())
+	ci := indextest.VideoIndex(t, "0", []string{"v0", "v1"}, 3)
+	p := describeHLSTracks(Tracks{Variants: testVariants()}, ci.Snapshot(), noInit)
 
-	out, err := Generate(p, ci.Snapshot(), GeneratorConfig{
-		Mode:                        ModeLive,
+	out, err := manifest.Generate(p, ci.Snapshot(), manifest.GeneratorConfig{
+		Mode:                        manifest.ModeLive,
 		GatewayBaseURL:              "https://gw.example.com",
 		ChannelID:                   "ch1",
 		Window:                      index.Window{Depth: time.Hour},
@@ -184,36 +156,14 @@ func TestSynthesizedMPDGeneratesPlayableManifest(t *testing.T) {
 	}
 }
 
-// commitAudioAS puts n published audio segments into AS "1" of an existing index.
-func commitAudioAS(t testing.TB, ci *index.ChannelIndex, periodID, repID string, n int) {
-	t.Helper()
-	ps := ci.Period(periodID)
-	as := ps.AS("1")
-	as.SetMediaType("audio")
-	for i := 0; i < n; i++ {
-		indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: periodID, ASID: "1", RepID: repID}, index.SegmentState{
-			SegNo:     uint64(i),
-			StartPTS:  int64(i) * 4 * cmafTimescale,
-			EndPTS:    int64(i+1) * 4 * cmafTimescale,
-			Timescale: cmafTimescale,
-			Path:      "a.m4s",
-			InitPath:  "ainit.mp4",
-		})...)
-	}
-}
-
 func TestDescribeHLSTracksDemuxedAudio(t *testing.T) {
-	ci := cmafIndex(t, "0", []string{"v0"}, 2)
-	commitAudioAS(t, ci, "0", "a0", 2)
+	ci := indextest.VideoIndex(t, "0", []string{"v0"}, 2)
+	indextest.AddAudio(t, ci, "0", "a0", 2)
 
-	p := DescribeHLSTracks(
-		[]hlsdesc.Variant{{RepID: "v0", Bandwidth: 800000, Codecs: "avc1.42c01e,mp4a.40.2", Width: 640, Height: 360}},
-		ci.Snapshot(),
-		HLSTrackOptions{
-			ASID: "0", MediaType: imdp.MediaVideo, MimeType: "video/mp4",
-			Audio: []hlsdesc.Rendition{{RepID: "a0"}}, AudioASID: "1",
-		},
-	)
+	p := describeHLSTracks(Tracks{
+		Variants:   []hlsdesc.Variant{{RepID: "v0", Bandwidth: 800000, Codecs: "avc1.42c01e,mp4a.40.2", Width: 640, Height: 360}},
+		Renditions: []hlsdesc.Rendition{{RepID: "a0"}},
+	}, ci.Snapshot(), noInit)
 	if p == nil || len(p.Periods) != 1 {
 		t.Fatalf("periods = %v", p)
 	}
@@ -239,11 +189,8 @@ func TestDescribeHLSTracksDemuxedAudio(t *testing.T) {
 
 func TestDescribeHLSTracksMuxedKeepsFullCodecs(t *testing.T) {
 	// No audio renditions: the (muxed) variant keeps its full CODECS.
-	ci := cmafIndex(t, "0", []string{"v0"}, 1)
-	p := DescribeHLSTracks(
-		[]hlsdesc.Variant{{RepID: "v0", Bandwidth: 1, Codecs: "avc1.42c01e,mp4a.40.2"}},
-		ci.Snapshot(), HLSTrackOptions{ASID: "0", MediaType: imdp.MediaVideo, MimeType: "video/mp4"},
-	)
+	ci := indextest.VideoIndex(t, "0", []string{"v0"}, 1)
+	p := describeHLSTracks(Tracks{Variants: []hlsdesc.Variant{{RepID: "v0", Bandwidth: 1, Codecs: "avc1.42c01e,mp4a.40.2"}}}, ci.Snapshot(), noInit)
 	if n := len(p.Periods[0].AdaptationSets); n != 1 {
 		t.Fatalf("muxed produced %d AS, want 1", n)
 	}
@@ -261,14 +208,8 @@ func TestDescribeHLSTracksNamesCodecsFromTheInitWithoutCODECS(t *testing.T) {
 		"ainit.mp4": "mp4a.40.5",
 	}
 	var asked []string
-	opts := func(audio bool) HLSTrackOptions {
-		o := HLSTrackOptions{ASID: "0", MediaType: imdp.MediaVideo, MimeType: "video/mp4",
-			InitCodecs: func(p string) string { asked = append(asked, p); return inits[p] }}
-		if audio {
-			o.Audio, o.AudioASID = []hlsdesc.Rendition{{RepID: "a0"}}, "1"
-		}
-		return o
-	}
+	fromInit := func(p string) string { asked = append(asked, p); return inits[p] }
+	demuxed := []hlsdesc.Rendition{{RepID: "a0"}}
 	codecs := func(p *imdp.ParsedMPD) []string {
 		var out []string
 		for _, as := range p.Periods[0].AdaptationSets {
@@ -280,10 +221,10 @@ func TestDescribeHLSTracksNamesCodecsFromTheInitWithoutCODECS(t *testing.T) {
 	}
 
 	t.Run("muxed", func(t *testing.T) {
-		ci := cmafIndex(t, "0", []string{"v0", "v1"}, 1)
+		ci := indextest.VideoIndex(t, "0", []string{"v0", "v1"}, 1)
 		vs := []hlsdesc.Variant{{RepID: "v0", Bandwidth: 2}, {RepID: "v1", Bandwidth: 1, Codecs: "avc1.4d401e,mp4a.40.2"}}
 		asked = nil
-		got := codecs(DescribeHLSTracks(vs, ci.Snapshot(), opts(false)))
+		got := codecs(describeHLSTracks(Tracks{Variants: vs}, ci.Snapshot(), fromInit))
 		want := []string{"v0=avc1.64001E,mp4a.40.2", "v1=avc1.4d401e,mp4a.40.2"}
 		if strings.Join(got, " ") != strings.Join(want, " ") {
 			t.Errorf("codecs = %q, want %q", got, want)
@@ -293,20 +234,18 @@ func TestDescribeHLSTracksNamesCodecsFromTheInitWithoutCODECS(t *testing.T) {
 		}
 	})
 	t.Run("demuxed", func(t *testing.T) {
-		ci := cmafIndex(t, "0", []string{"v0"}, 1)
-		commitAudioAS(t, ci, "0", "a0", 1)
-		got := codecs(DescribeHLSTracks([]hlsdesc.Variant{{RepID: "v0", Bandwidth: 1}}, ci.Snapshot(), opts(true)))
+		ci := indextest.VideoIndex(t, "0", []string{"v0"}, 1)
+		indextest.AddAudio(t, ci, "0", "a0", 1)
+		got := codecs(describeHLSTracks(Tracks{Variants: []hlsdesc.Variant{{RepID: "v0", Bandwidth: 1}}, Renditions: demuxed}, ci.Snapshot(), fromInit))
 		want := []string{"v0=avc1.64001E", "a0=mp4a.40.5"}
 		if strings.Join(got, " ") != strings.Join(want, " ") {
 			t.Errorf("codecs = %q, want %q", got, want)
 		}
 	})
 	t.Run("an init it cannot name keeps the old default", func(t *testing.T) {
-		ci := cmafIndex(t, "0", []string{"v9"}, 1)
-		commitAudioAS(t, ci, "0", "a0", 1)
-		o := opts(true)
-		o.InitCodecs = func(string) string { return "" }
-		got := codecs(DescribeHLSTracks([]hlsdesc.Variant{{RepID: "v9", Bandwidth: 1}}, ci.Snapshot(), o))
+		ci := indextest.VideoIndex(t, "0", []string{"v9"}, 1)
+		indextest.AddAudio(t, ci, "0", "a0", 1)
+		got := codecs(describeHLSTracks(Tracks{Variants: []hlsdesc.Variant{{RepID: "v9", Bandwidth: 1}}, Renditions: demuxed}, ci.Snapshot(), noInit))
 		want := []string{"v9=", "a0=mp4a.40.2"}
 		if strings.Join(got, " ") != strings.Join(want, " ") {
 			t.Errorf("codecs = %q, want %q", got, want)
@@ -355,7 +294,7 @@ func TestHLSAudioSets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sets []string
-			for _, set := range HLSAudioSets(aac, tc.audio) {
+			for _, set := range hlsAudioSets(aac, tc.audio) {
 				var ids []string
 				for _, a := range set {
 					ids = append(ids, a.RepID)
@@ -373,27 +312,24 @@ func TestHLSAudioSets(t *testing.T) {
 // one by itself, so each language is a set that says what it is, and each
 // rendition names the codec of the variants that play its own group.
 func TestHLSSourceManifestNamesItsAudioLanguages(t *testing.T) {
-	ci := cmafIndex(t, "0", []string{"v0", "v1"}, 2)
+	ci := indextest.VideoIndex(t, "0", []string{"v0", "v1"}, 2)
 	for _, id := range []string{"a0", "a1", "a3"} {
-		commitAudioAS(t, ci, "0", id, 2)
+		indextest.AddAudio(t, ci, "0", id, 2)
 	}
-	o := synthOpts()
-	o.AudioASID = "1"
-	o.Audio = []hlsdesc.Rendition{
+	p := describeHLSTracks(Tracks{Variants: []hlsdesc.Variant{
+		{RepID: "v0", Bandwidth: 1, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "aac"},
+		{RepID: "v1", Bandwidth: 2, Codecs: "avc1.64001f,ac-3", AudioGroup: "dd"},
+	}, Renditions: []hlsdesc.Rendition{
 		{RepID: "a0", GroupID: "aac", Name: "Español", Language: "es"},
 		{RepID: "a1", GroupID: "aac", Name: "English", Language: "en", Default: true},
 		{RepID: "a2", GroupID: "aac", Name: "Français", Language: "fr"}, // nothing stored
 		{RepID: "a3", GroupID: "dd", Name: "Español", Language: "es"},
-	}
-	p := DescribeHLSTracks([]hlsdesc.Variant{
-		{RepID: "v0", Bandwidth: 1, Codecs: "avc1.64001f,mp4a.40.2", AudioGroup: "aac"},
-		{RepID: "v1", Bandwidth: 2, Codecs: "avc1.64001f,ac-3", AudioGroup: "dd"},
-	}, ci.Snapshot(), o)
+	}}, ci.Snapshot(), noInit)
 	if n := len(p.Periods[0].AdaptationSets); n != 4 {
 		t.Errorf("AdaptationSets = %d, want 4: the video and three audio, none for the one with nothing stored", n)
 	}
-	for _, mode := range []Mode{ModeLive, ModeVOD} {
-		out, err := Generate(p, ci.Snapshot(), GeneratorConfig{ChannelID: "ch1", Mode: mode})
+	for _, mode := range []manifest.Mode{manifest.ModeLive, manifest.ModeVOD} {
+		out, err := manifest.Generate(p, ci.Snapshot(), manifest.GeneratorConfig{ChannelID: "ch1", Mode: mode})
 		if err != nil {
 			t.Fatal(err)
 		}
