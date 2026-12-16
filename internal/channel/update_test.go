@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"testing"
+
+	gocfg "github.com/a840817a/sluice/internal/config"
 )
 
 // base is a fully populated config so each case can change exactly one field.
@@ -57,16 +59,16 @@ func TestRestartRequired(t *testing.T) {
 			next := base()
 			tc.mutate(&next)
 
-			if got := restartRequired(old, next, ModeLive); !slices.Equal(got, tc.live) {
+			if got := restartRequired(gocfg.Config{}, old, next, ModeLive); !slices.Equal(got, tc.live) {
 				t.Errorf("live: got %v, want %v", got, tc.live)
 			}
-			if got := restartRequired(old, next, ModeVOD); !slices.Equal(got, tc.vod) {
+			if got := restartRequired(gocfg.Config{}, old, next, ModeVOD); !slices.Equal(got, tc.vod) {
 				t.Errorf("vod: got %v, want %v", got, tc.vod)
 			}
 			// Transitioning and static-ingesting still have ingest goroutines
 			// running, so they must be as conservative as live.
 			for _, m := range []ChannelMode{ModeTransitioning, ModeStaticIngesting} {
-				if got := restartRequired(old, next, m); !slices.Equal(got, tc.live) {
+				if got := restartRequired(gocfg.Config{}, old, next, m); !slices.Equal(got, tc.live) {
 					t.Errorf("mode %d: got %v, want %v (same as live)", m, got, tc.live)
 				}
 			}
@@ -76,7 +78,7 @@ func TestRestartRequired(t *testing.T) {
 
 func TestRestartRequiredNoChange(t *testing.T) {
 	for _, m := range []ChannelMode{ModeLive, ModeVOD, ModeTransitioning, ModeStaticIngesting} {
-		if got := restartRequired(base(), base(), m); len(got) != 0 {
+		if got := restartRequired(gocfg.Config{}, base(), base(), m); len(got) != 0 {
 			t.Errorf("mode %d: identical configs reported %v", m, got)
 		}
 	}
@@ -92,7 +94,7 @@ func TestRestartRequiredTreatsNilBoolAsDefault(t *testing.T) {
 	next := base()
 	next.EnablePlayReady, next.EnableWidevine = BoolPtr(false), BoolPtr(false)
 
-	if got := restartRequired(old, next, ModeLive); len(got) != 0 {
+	if got := restartRequired(gocfg.Config{}, old, next, ModeLive); len(got) != 0 {
 		t.Errorf("nil→false reported %v, want no restart", got)
 	}
 	if old.PlayReadyEnabled() || next.PlayReadyEnabled() || old.WidevineEnabled() || next.WidevineEnabled() {
@@ -111,18 +113,18 @@ func TestRestartRequiredTreatsEmptyAsDefault(t *testing.T) {
 	submitted := base()
 	submitted.SourceType = SourceDASH
 
-	if got := restartRequired(stored, submitted, ModeLive); len(got) != 0 {
+	if got := restartRequired(gocfg.Config{}, stored, submitted, ModeLive); len(got) != 0 {
 		t.Errorf("empty→explicit default reported %v, want no restart", got)
 	}
 	// The reverse direction matters too: the store may hold the explicit value
 	// while an API client omits the field entirely.
-	if got := restartRequired(submitted, stored, ModeLive); len(got) != 0 {
+	if got := restartRequired(gocfg.Config{}, submitted, stored, ModeLive); len(got) != 0 {
 		t.Errorf("explicit default→empty reported %v, want no restart", got)
 	}
 	// A genuine change must still be caught.
 	real := base()
 	real.SourceType = SourceHLS
-	if got := restartRequired(stored, real, ModeLive); len(got) != 1 || got[0] != "source_type" {
+	if got := restartRequired(gocfg.Config{}, stored, real, ModeLive); len(got) != 1 || got[0] != "source_type" {
 		t.Errorf("dash→hls reported %v, want [source_type]", got)
 	}
 }
@@ -142,8 +144,8 @@ func TestVODBlockersAreSubsetOfLive(t *testing.T) {
 	for i, mutate := range mutations {
 		old, next := base(), base()
 		mutate(&next)
-		live := restartRequired(old, next, ModeLive)
-		for _, f := range restartRequired(old, next, ModeVOD) {
+		live := restartRequired(gocfg.Config{}, old, next, ModeLive)
+		for _, f := range restartRequired(gocfg.Config{}, old, next, ModeVOD) {
 			if !slices.Contains(live, f) {
 				t.Errorf("mutation %d: %q restarts in VOD but not in live", i, f)
 			}

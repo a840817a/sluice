@@ -49,7 +49,8 @@ func (m *Manager) info(id string, cfg Config, rt *channelRuntime) ChannelInfo {
 	} else {
 		// A VOD takes its stored setting, which an edit changes without a
 		// restart; a stopped channel has no runtime to ask.
-		st.History = historyStatus(resolveHistory(m.gwCfg, cfg))
+		h, _ := resolveHistory(m.gwCfg, cfg)
+		st.History = historyStatus(h)
 	}
 	st.Actions = allowedActions(cfg, rt, m.exports.Busy(id))
 	// The defaults are filled in for the reader only: a stored config that
@@ -102,7 +103,8 @@ func (m *Manager) channelIDs() []string {
 // HistoryDefault is the gateway's store history block, which a channel that
 // sets no history of its own inherits. An unset mode reads as all.
 func (m *Manager) HistoryDefault() gocfg.HistoryConfig {
-	return resolveHistory(m.gwCfg, Config{})
+	h, _ := resolveHistory(m.gwCfg, Config{})
+	return h
 }
 
 // Cleanup is the gateway's store.cleanup: whether segments that fall out of the

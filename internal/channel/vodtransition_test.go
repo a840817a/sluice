@@ -115,15 +115,15 @@ func waitForMode(t *testing.T, rt *channelRuntime, want ChannelMode, within time
 func TestHistoryDefaultsToKeeping(t *testing.T) {
 	var gw gocfg.Config
 	gw.Store.History = gocfg.HistoryAll
-	if got := resolveHistory(gw, Config{}).History; got != gocfg.HistoryAll {
-		t.Errorf("a config with no history resolves to %q, want all", got)
+	if got, _ := resolveHistory(gw, Config{}); got.History != gocfg.HistoryAll {
+		t.Errorf("a config with no history resolves to %q, want all", got.History)
 	}
 	if pipeline.Retention(channelGatewayConfig(gocfg.Config{}, Config{})).Bounded {
 		t.Error("the default config's live index is bounded, want it to keep everything")
 	}
 	window := Config{History: "window"}
-	if got := resolveHistory(gw, window).History; got != gocfg.HistoryWindow {
-		t.Errorf("history window resolves to %q", got)
+	if got, _ := resolveHistory(gw, window); got.History != gocfg.HistoryWindow {
+		t.Errorf("history window resolves to %q", got.History)
 	}
 	if !pipeline.Retention(channelGatewayConfig(gocfg.Config{}, window)).Bounded {
 		t.Error("window mode's live index is unbounded; the window would never expire")

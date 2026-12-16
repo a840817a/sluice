@@ -69,28 +69,33 @@ func TestValidateHistory(t *testing.T) {
 	}
 }
 
-// EffectiveHistory is the gateway's block when the channel sets no mode, and
+// resolveHistory is the gateway's block when the channel sets no mode, and
 // the channel's own three values when it does, never a mix of the two.
-func TestEffectiveHistory(t *testing.T) {
+func TestResolveHistory(t *testing.T) {
 	def, err := gocfg.ParseHistory("store.", gocfg.HistoryConfig{
 		History: gocfg.HistoryLimited, MaxAge: "24h", MaxBytes: "10GiB"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	resolve := func(def gocfg.HistoryConfig, c Config) (gocfg.HistoryConfig, error) {
+		var gw gocfg.Config
+		gw.Store.HistoryConfig = def
+		return resolveHistory(gw, c)
+	}
 	t.Run("inherit", func(t *testing.T) {
-		if got := (Config{}).EffectiveHistory(def); got != def {
-			t.Errorf("got %+v, want the default %+v", got, def)
+		if got, err := resolve(def, Config{}); got != def || err != nil {
+			t.Errorf("got %+v, %v, want the default %+v", got, err, def)
 		}
 	})
 	t.Run("override takes its own limits and none of the default's", func(t *testing.T) {
-		got := Config{History: "limited", HistoryMaxAge: "1h"}.EffectiveHistory(def)
-		if got.History != gocfg.HistoryLimited || got.MaxAgeDuration.Hours() != 1 || got.MaxBytes != "" || got.MaxBytesValue != 0 {
+		got, err := resolve(def, Config{History: "limited", HistoryMaxAge: "1h"})
+		if err != nil || got.History != gocfg.HistoryLimited || got.MaxAgeDuration.Hours() != 1 || got.MaxBytes != "" || got.MaxBytesValue != 0 {
 			t.Errorf("got %+v, want limited with 1h and no byte limit", got)
 		}
 	})
 	t.Run("override to window drops the default's limits", func(t *testing.T) {
-		got := Config{History: "window"}.EffectiveHistory(def)
-		if got.History != gocfg.HistoryWindow || got.MaxAge != "" || got.MaxAgeDuration != 0 || got.MaxBytesValue != 0 {
+		got, err := resolve(def, Config{History: "window"})
+		if err != nil || got.History != gocfg.HistoryWindow || got.MaxAge != "" || got.MaxAgeDuration != 0 || got.MaxBytesValue != 0 {
 			t.Errorf("got %+v, want a bare window", got)
 		}
 	})
@@ -108,8 +113,8 @@ func TestEffectiveHistory(t *testing.T) {
 				{History: "limited", HistoryMaxBytes: "lots"},
 				{History: "window", HistoryMaxAge: "1h"},
 			} {
-				if got := c.EffectiveHistory(d); got != (gocfg.HistoryConfig{History: gocfg.HistoryAll}) {
-					t.Errorf("%+v: got %+v, want all with no limits", c, got)
+				if got, err := resolve(d, c); got != (gocfg.HistoryConfig{History: gocfg.HistoryAll}) || err == nil {
+					t.Errorf("%+v: got %+v, %v, want all with no limits and the reason", c, got, err)
 				}
 			}
 		})
@@ -151,7 +156,8 @@ func TestUnparsableStoredHistoryRunsAsAllAndWarns(t *testing.T) {
 	}
 }
 
-// Each history field is its own restart rule, compared parsed.
+// Each history field is its own restart rule, compared as what the channel runs
+// under: a stored value that does not parse runs as all.
 func TestHistoryRestartRules(t *testing.T) {
 	lim := func(age, bytes string) Config {
 		c := base()
@@ -168,7 +174,10 @@ func TestHistoryRestartRules(t *testing.T) {
 		live      []string
 	}{
 		{"mode all to window", withHistory(base(), "all"), withHistory(base(), "window"), []string{"history"}},
-		{"inherit to all", base(), withHistory(base(), "all"), []string{"history"}},
+		{"inherit to the default spelled out", base(), withHistory(base(), "all"), nil},
+		{"inherit to another mode", base(), withHistory(base(), "window"), []string{"history"}},
+		{"unparsable to the all it runs as", lim("7d", ""), withHistory(base(), "all"), nil},
+		{"unparsable to a limit", lim("7d", ""), lim("168h", ""), []string{"history", "history_max_age"}},
 		{"age changed", lim("1h", ""), lim("2h", ""), []string{"history_max_age"}},
 		{"bytes changed", lim("1h", "1GiB"), lim("1h", "2GiB"), []string{"history_max_bytes"}},
 		{"both limits changed", lim("1h", "1GiB"), lim("2h", "2GiB"), []string{"history_max_age", "history_max_bytes"}},
@@ -182,11 +191,11 @@ func TestHistoryRestartRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := restartRequired(tc.old, tc.next, ModeLive); !slices.Equal(got, tc.live) {
+			if got := restartRequired(gocfg.Config{}, tc.old, tc.next, ModeLive); !slices.Equal(got, tc.live) {
 				t.Errorf("live: %v, want %v", got, tc.live)
 			}
 			// A VOD takes the edit without a restart: its index is already unbounded.
-			if got := restartRequired(tc.old, tc.next, ModeVOD); len(got) != 0 {
+			if got := restartRequired(gocfg.Config{}, tc.old, tc.next, ModeVOD); len(got) != 0 {
 				t.Errorf("VOD: %v, want none", got)
 			}
 		})
@@ -366,7 +375,7 @@ func TestStoreIgnoresRetiredKeepAllSegments(t *testing.T) {
 			if cfg.History != "" {
 				t.Errorf("%s: the retired key leaked into history: %+v", id, cfg)
 			}
-			if got := resolveHistory(gw, cfg); got != tc.want {
+			if got, _ := resolveHistory(gw, cfg); got != tc.want {
 				t.Errorf("default %s, channel %s: history %+v, want %+v", tc.name, id, got, tc.want)
 			}
 		}

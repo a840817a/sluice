@@ -11,7 +11,16 @@ type restartRule struct {
 	inVOD bool
 	// operator: an operator can edit it. The others only the gateway sets.
 	operator bool
-	changed  func(old, next Config) bool
+	changed  func(old, next resolvedConfig) bool
+}
+
+// resolvedConfig is a channel's configuration with the history it runs under
+// (resolveHistory), which the history rules compare in place of the values as
+// written. "60m" and "1h", "" and "0", and inheriting a default and spelling
+// it out are then no edit and cost no restart.
+type resolvedConfig struct {
+	Config
+	history gocfg.HistoryConfig
 }
 
 // restartRules lists every field that cannot be applied to a running channel.
@@ -41,63 +50,32 @@ var restartRules = []restartRule{
 	// policy, so reinterpreting them live would break playback. Compared
 	// through IsHLS, so an empty source type and "dash" are no edit.
 	{field: "source_type", inVOD: true, operator: true,
-		changed: func(old, next Config) bool { return old.IsHLS() != next.IsHLS() }},
+		changed: func(old, next resolvedConfig) bool { return old.IsHLS() != next.IsHLS() }},
 	// key_mode is absent on purpose: it is set at creation and
 	// mergedOperatorConfig keeps the stored value, so an edit can never change
 	// it.
 
 	// Frozen into the watcher at construction.
 	{field: "source_url", operator: true,
-		changed: func(old, next Config) bool { return old.SourceURL != next.SourceURL }},
+		changed: func(old, next resolvedConfig) bool { return old.SourceURL != next.SourceURL }},
 	// The three history fields decide the index's retention (the ring
 	// buffer's capacity, allocated once per representation, and whether
 	// expired files go) and how the channel serves, all frozen at start. A
 	// VOD channel's index is already unbounded, so none of them restarts it.
-	// Each is compared parsed, so "60m" and "1h", and "" and "0", are no edit
-	// and cost no restart.
 	{field: "history", operator: true,
-		changed: func(old, next Config) bool { return old.History != next.History }},
+		changed: func(old, next resolvedConfig) bool { return old.history.History != next.history.History }},
 	{field: "history_max_age", operator: true,
-		changed: func(old, next Config) bool {
-			o, n, ok := parsedHistory(old, next)
-			if !ok {
-				return old.HistoryMaxAge != next.HistoryMaxAge
-			}
-			return o.MaxAgeDuration != n.MaxAgeDuration
+		changed: func(old, next resolvedConfig) bool {
+			return old.history.MaxAgeDuration != next.history.MaxAgeDuration
 		}},
 	{field: "history_max_bytes", operator: true,
-		changed: func(old, next Config) bool {
-			o, n, ok := parsedHistory(old, next)
-			if !ok {
-				return old.HistoryMaxBytes != next.HistoryMaxBytes
-			}
-			return o.MaxBytesValue != n.MaxBytesValue
+		changed: func(old, next resolvedConfig) bool {
+			return old.history.MaxBytesValue != next.history.MaxBytesValue
 		}},
 	// Decides the whole shape of the runtime, in either mode. The admin API
 	// never lets a client set this, but the manager itself does on transition.
 	{field: "is_vod", inVOD: true,
-		changed: func(old, next Config) bool { return old.IsVOD != next.IsVOD }},
-}
-
-// inheritedSpelledOut is c with an inherited history written out as the
-// gateway default def it resolves to, so that the restart rules compare what
-// the channel runs under: moving from inherit to an explicit value equal to
-// the default changes nothing the runtime froze, and costs no restart.
-func inheritedSpelledOut(c Config, def gocfg.HistoryConfig) Config {
-	if c.History != "" {
-		return c
-	}
-	c.History, c.HistoryMaxAge, c.HistoryMaxBytes = string(def.History), def.MaxAge, def.MaxBytes
-	return c
-}
-
-// parsedHistory parses the history fields of both configs. ok is false when
-// either does not parse (a stored config a validated edit never makes), and
-// the caller then compares the spellings.
-func parsedHistory(old, next Config) (o, n gocfg.HistoryConfig, ok bool) {
-	o, errOld := gocfg.ParseHistory("", old.historyConfig())
-	n, errNext := gocfg.ParseHistory("", next.historyConfig())
-	return o, n, errOld == nil && errNext == nil
+		changed: func(old, next resolvedConfig) bool { return old.IsVOD != next.IsVOD }},
 }
 
 // applies reports whether r restarts a channel in mode.
@@ -107,10 +85,13 @@ func (r restartRule) applies(mode ChannelMode) bool { return r.inVOD || mode != 
 // applied to a running channel in mode, and therefore force a stop/start
 // cycle. An empty result means the edit can be applied hot, with no
 // interruption to ingest or playback.
-func restartRequired(old, next Config, mode ChannelMode) []string {
+func restartRequired(gwCfg gocfg.Config, old, next Config, mode ChannelMode) []string {
+	o, n := resolvedConfig{Config: old}, resolvedConfig{Config: next}
+	o.history, _ = resolveHistory(gwCfg, old)
+	n.history, _ = resolveHistory(gwCfg, next)
 	var out []string
 	for _, r := range restartRules {
-		if r.applies(mode) && r.changed(old, next) {
+		if r.applies(mode) && r.changed(o, n) {
 			out = append(out, r.field)
 		}
 	}
