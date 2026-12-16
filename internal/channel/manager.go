@@ -439,7 +439,7 @@ func (m *Manager) launch(parentCtx context.Context, id string, cfg Config) (*cha
 	ingest := newChannelIngest(sourceCancel, poolCancel, pl.broker, parsedMPD)
 
 	rt := newRuntime(id, cfg, pl)
-	logHistory(id, cfg, rt.history)
+	logHistory(id, m.gwCfg, cfg)
 	// Asked by the pool, not told to it: a channel started during a hold is
 	// held from its first task.
 	pl.pool.SetHold(func() bool { return m.ingestHeld(rt) })
@@ -702,8 +702,9 @@ func (m *Manager) Presentations() *presentation.Generator { return m.presentatio
 // logHistory says at each launch what history the channel runs under and
 // whether that is its own or the gateway's, so a default changed under
 // inheriting channels is visible in the log.
-func logHistory(id string, cfg Config, h gocfg.HistoryConfig) {
-	if err := cfg.historyUnparsable(); err != nil {
+func logHistory(id string, gwCfg gocfg.Config, cfg Config) {
+	h, err := resolveHistory(gwCfg, cfg)
+	if err != nil {
 		slog.Warn("channel's stored history does not parse; it keeps all its history until the setting is fixed",
 			"id", id, "err", err)
 	}

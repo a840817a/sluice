@@ -65,7 +65,7 @@ type Config struct {
 	IsVOD bool `json:"is_vod,omitempty"`
 	// History is how much of the channel's past stays available: "all",
 	// "limited" or "window". Empty inherits the gateway's store block, which
-	// then also supplies the limits; see EffectiveHistory. It does not decide
+	// then also supplies the limits; see resolveHistory. It does not decide
 	// whether the channel transitions to VOD when the origin ends, only how
 	// much history the live channel still holds when it does.
 	History string `json:"history,omitempty"`
@@ -177,32 +177,4 @@ func (c Config) historyConfig() gocfg.HistoryConfig {
 		MaxAge:   c.HistoryMaxAge,
 		MaxBytes: c.HistoryMaxBytes,
 	}
-}
-
-// EffectiveHistory is the history the channel runs under: def, the gateway's
-// store block, when the channel sets no mode, else the channel's own three
-// values parsed. It never mixes the two: a channel that sets a mode owns its
-// limits, and one that sets none owns nothing. A channel value that does not
-// parse (validation keeps one out of the store, a hand-edited file could
-// not) is all: a value nobody can read must never resolve to a mode that
-// deletes, as def might. The launch log warns of it (historyUnparsable).
-func (c Config) EffectiveHistory(def gocfg.HistoryConfig) gocfg.HistoryConfig {
-	if c.History == "" {
-		return def
-	}
-	h, err := gocfg.ParseHistory("", c.historyConfig())
-	if err != nil {
-		return gocfg.HistoryConfig{History: gocfg.HistoryAll}
-	}
-	return h
-}
-
-// historyUnparsable is why the channel's own history values do not parse,
-// or nil when they do or it sets none.
-func (c Config) historyUnparsable() error {
-	if c.History == "" {
-		return nil
-	}
-	_, err := gocfg.ParseHistory("", c.historyConfig())
-	return err
 }

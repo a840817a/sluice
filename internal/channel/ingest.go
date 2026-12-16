@@ -123,15 +123,32 @@ func (f fetchStore) fetchAll(ctx context.Context, wg *sync.WaitGroup, tasks []*q
 	}
 }
 
-// resolveHistory is the history a channel runs under: its own, or the
-// gateway's when it sets none, with an unset mode read as all (a gateway
-// config that did not come through Load has none).
-func resolveHistory(gwCfg gocfg.Config, cfg Config) gocfg.HistoryConfig {
-	h := cfg.EffectiveHistory(gwCfg.Store.HistoryConfig)
-	if h.History == "" {
-		h.History = gocfg.HistoryAll
+// resolveHistory is the history a channel runs under. The launch, the status,
+// the launch log and the restart rules all read it, so none of them can hold a
+// different view of what a setting means.
+//
+// It is the gateway's store block when the channel sets no mode, with an unset
+// one read as all (a gateway config that did not come through Load has none),
+// else the channel's own three values parsed. It never mixes the two: a
+// channel that sets a mode owns its limits, and one that sets none owns
+// nothing.
+//
+// A channel value that does not parse (validation keeps one out of the store,
+// a hand-edited file could not) is all, and err says why: a value nobody can
+// read must never resolve to a mode that deletes, as the gateway's might. The
+// history returned is the one to run under either way.
+func resolveHistory(gwCfg gocfg.Config, cfg Config) (h gocfg.HistoryConfig, err error) {
+	if cfg.History == "" {
+		h = gwCfg.Store.HistoryConfig
+		if h.History == "" {
+			h.History = gocfg.HistoryAll
+		}
+		return h, nil
 	}
-	return h
+	if h, err = gocfg.ParseHistory("", cfg.historyConfig()); err != nil {
+		return gocfg.HistoryConfig{History: gocfg.HistoryAll}, err
+	}
+	return h, nil
 }
 
 // channelGatewayConfig merges gateway defaults with this channel's settings.
@@ -142,7 +159,7 @@ func resolveHistory(gwCfg gocfg.Config, cfg Config) gocfg.HistoryConfig {
 func channelGatewayConfig(gwCfg gocfg.Config, cfg Config) gocfg.Config {
 	chGwCfg := gwCfg
 	chGwCfg.Origin.SourceURL = cfg.SourceURL
-	chGwCfg.Store.HistoryConfig = resolveHistory(gwCfg, cfg)
+	chGwCfg.Store.HistoryConfig, _ = resolveHistory(gwCfg, cfg) // logHistory warns
 	return chGwCfg
 }
 
