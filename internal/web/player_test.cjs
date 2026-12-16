@@ -3129,6 +3129,45 @@ test('the Media Session seeks ten seconds either way for VOD and has no seek han
   assert.deepEqual([typeof handlers.seekbackward, typeof handlers.seekforward], ['function', 'function']);
 });
 
+const qualityView = (heights, { playing = null, ...more } = {}) => ({ badge: '', pinned: playing !== null, buttonLabel: '畫質', ...more, items: [
+  { label: '自動', height: null, checked: playing === null }, ...heights.map(height => ({ label: `${height}p`, height, checked: height === playing }))] });
+
+test('the quality button says what is playing: the badge, the pinned look and its name', async t => {
+  const pg = await pageHarness(t), button = pg.el('qual-btn');
+  const shown = () => [pg.el('qual-badge').textContent, button.classList.contains('pinned'), button.getAttribute('aria-label')];
+  pg.playback.emit({ type: 'quality', view: qualityView([1080, 720], { playing: 720, badge: '720', buttonLabel: '畫質選單，已鎖定 720p' }) });
+  assert.deepEqual(shown(), ['720', true, '畫質選單，已鎖定 720p']);
+  pg.playback.emit({ type: 'quality', view: qualityView([1080, 720], { badge: '1080', buttonLabel: '畫質選單，自動，目前 1080p' }) });
+  assert.deepEqual(shown(), ['1080', false, '畫質選單，自動，目前 1080p']);
+});
+
+test('each quality row asks playback for its own height, and 自動 for none', async t => {
+  const pg = await pageHarness(t);
+  pg.playback.emit({ type: 'quality', view: qualityView([1080, 720, 480]) });
+  for (const row of pg.el('qual-menu').children) pg.fire(row, 'click');
+  assert.deepEqual(pg.playback.calls.filter(c => c[0] === 'chooseQuality').map(c => c[1]), [null, 1080, 720, 480]);
+});
+
+test('an open quality menu keeps the focus in it: on the same row while the heights stay, on the checked one when they change', async t => {
+  const pg = await pageHarness(t), menu = pg.el('qual-menu');
+  pg.playback.emit({ type: 'quality', view: qualityView([1080, 720]) });
+  pg.fire(pg.el('qual-btn'), 'keydown', keydown('ArrowDown')); pg.runFrames();
+  pg.fire(pg.document.activeElement, 'keydown', keydown('ArrowDown'));
+  const row = pg.document.activeElement;
+  assert.equal(row, menu.children[1]);
+  // ABR moved: the same heights, other words.
+  pg.playback.emit({ type: 'quality', view: qualityView([1080, 720], { badge: '720' }) });
+  assert.deepEqual([pg.document.activeElement === row, menu.children[1] === row], [true, true]);
+  // Another Period, other heights.
+  pg.playback.emit({ type: 'quality', view: qualityView([1080, 720, 480], { playing: 720 }) });
+  assert.equal(menu.classList.contains('open'), true);
+  assert.equal(pg.document.activeElement, menu.children[2]);
+  // Without the focus in the menu, the focus is not touched.
+  pg.el('btn-fs').focus();
+  pg.playback.emit({ type: 'quality', view: qualityView([1080]) });
+  assert.equal(pg.document.activeElement, pg.el('btn-fs'));
+});
+
 test('the quality menu moves its focus with the arrow keys and wraps, and Escape and Tab close it', async t => {
   const pg = await pageHarness(t), menu = pg.el('qual-menu'), button = pg.el('qual-btn');
   const items = () => menu.children;
@@ -4594,6 +4633,14 @@ test('a track list that changes under the open menu rebuilds it and keeps the fo
   pg.playback.emit({ type: 'tracks', view: { sections: [bothView().sections[1]] } });
   assert.deepEqual(rowsOf(pg).map(r => r.firstElementChild.textContent), ['英文', '日文', '英文（解說）']);
   assert.ok(rowsOf(pg).includes(pg.document.activeElement));
+  // A 字幕 section comes back ahead of 音軌: the focus stays in 音軌.
+  rowsOf(pg)[1].focus();
+  pg.playback.emit({ type: 'tracks', view: bothView() });
+  assert.deepEqual([groupOf(pg.document.activeElement), pg.document.activeElement.firstElementChild.textContent], [1, '英文']);
+  // Without the focus in the menu, new rows do not take it.
+  pg.el('btn-fs').focus();
+  pg.playback.emit({ type: 'tracks', view: bothView([SUBS[0], { label: '法文', id: 20, checked: false }]) });
+  assert.equal(pg.document.activeElement, pg.el('btn-fs'));
   // Nothing left: the menu goes and the focus is not left on it.
   pg.playback.emit({ type: 'tracks', view: { sections: [] } });
   assert.deepEqual([isOpen(pg, 'trk-menu'), pg.el('trk-wrap').style.display], [false, 'none']);
