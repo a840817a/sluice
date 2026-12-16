@@ -75,10 +75,9 @@ func (m *Manager) fetchBack(ctx context.Context, rt *channelRuntime, withheld []
 		// Every withheld segment belongs to an AdaptationSet the registry
 		// already decided, so the processor needs no stored segment in it.
 		ci := index.NewChannelIndex(publishPolicy(cfg), index.Retention{})
-		fs := newFetchStore(channelGatewayConfig(m.gwCfg, cfg), rt.ID, ci, rt.headers)
+		fs := newFetchStore(channelGatewayConfig(m.gwCfg, cfg), rt.ID, ci, rt.headers, m.usage.Meter(rt.ID))
 		// What it stores stays recorded until the VOD is republished.
 		fs.processor.SetProtection(pipeline.DASHDecryptRefetch(rt.decrypt))
-		fs.processor.SetUsage(m.usage.Meter(rt.ID))
 		if !fs.fetchAll(ctx, &rt.wg, tasks) {
 			return nil
 		}

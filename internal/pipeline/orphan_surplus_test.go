@@ -76,9 +76,8 @@ func TestRestartReportsEverySurplusFileToTheMeter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, ci := startOrphanChannel(t, orphanConfig(dir, config.CleanupOnExpire))
 	meter := &recordedUsage{}
-	p.SetUsage(meter)
+	p, ci := startMeteredOrphanChannel(t, orphanConfig(dir, config.CleanupOnExpire), meter)
 	if got := ci.FindRep("0", "0", "v0").LetGo(); got != 80 {
 		t.Errorf("letGo = %d after the rebuild, want 80", got)
 	}

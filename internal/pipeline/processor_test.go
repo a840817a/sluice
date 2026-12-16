@@ -32,7 +32,7 @@ func startProtectedPipeline(t *testing.T, pr Protection) protectedPipeline {
 	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	broker := queue.NewBroker(100)
 	pool := fetch.NewPool(fetch.NewFetcher(nil, nil, 1<<20, time.Second), broker, cfg.Worker.FetchWorkers)
-	p := NewProcessor(cfg, "ch", ci, broker)
+	p := NewProcessor(cfg, "ch", ci, broker, nil)
 	p.SetProtection(pr)
 	ctx, cancel := context.WithCancel(t.Context())
 	poolDone, done := make(chan struct{}), make(chan struct{})

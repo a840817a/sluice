@@ -62,8 +62,7 @@ func usageProcessor(t *testing.T, ret index.Retention) (*Processor, *diskusage.T
 		func(id string) bool { return id == "ch" }, nil)
 	tracker.Walk("ch")
 	p := NewProcessor(config.Config{Store: config.StoreConfig{DataDir: dir}}, "ch",
-		index.NewChannelIndex(index.PublishImmediately, ret), queue.NewBroker(16))
-	p.SetUsage(tracker.Meter("ch"))
+		index.NewChannelIndex(index.PublishImmediately, ret), queue.NewBroker(16), tracker.Meter("ch"))
 	return p, tracker, dir
 }
 

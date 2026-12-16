@@ -121,10 +121,11 @@ func TestHistoryByteRuleAtTheLimitAsksNoWalk(t *testing.T) {
 	}
 }
 
-// A walk that counted files the restart then removed without a loss
-// report (the rebuild's sweep of temp files) is not used by the restarted
-// trimmer: the byte rule waits for a walk begun after the runtime started.
-func TestHistoryByteRuleRestartWaitsForAWalkOfItsOwn(t *testing.T) {
+// The rebuild's sweep of temp files is reported lost, so a figure whose walk
+// counted them is right again once the channel has started: the restarted
+// trimmer uses it at once, asks for no walk, and deletes nothing on account of
+// files that are gone.
+func TestHistoryByteRuleUsesTheFigureThroughARestart(t *testing.T) {
 	gw := trimGateway(t)
 	dir := gw.Store.DataDir
 	for _, r := range dashTrimReps {
@@ -132,29 +133,40 @@ func TestHistoryByteRuleRestartWaitsForAWalkOfItsOwn(t *testing.T) {
 	}
 	probe := newTestManager(t, gw)
 	probe.usage.Walk("ch")
+	whole := mediaBytes(t, probe)
 	// Room for the origin MPD the accept saves.
-	limit := mediaBytes(t, probe) + 8192
+	limit := whole + 8192
+	const tempSize = 100_000
 	killed := filepath.Join(dashTrimReps[0].loc(dir, "ch", "p0").Dir(), ".tmp-killed")
-	if err := os.WriteFile(killed, make([]byte, 100_000), 0o644); err != nil {
+	if err := os.WriteFile(killed, make([]byte, tempSize), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m := newTestManager(t, gw)
 	t.Cleanup(m.StopAll)
 	m.usage.Walk("ch")
-	if got := mediaBytes(t, m); got <= limit {
-		t.Fatalf("the walk found %d, want the temp file counted and over %d", got, limit)
+	if got := mediaBytes(t, m); got != whole+tempSize {
+		t.Fatalf("the walk found %d, want the temp file counted: %d", got, whole+tempSize)
 	}
 	rt := trimTestChannel(t, m, "ch", limitedDASH("", strconv.FormatInt(limit, 10)+"B"))
-	acceptMPD(t, rt, "p0")
-	t.Cleanup(protectedFiles(t, dir, "ch", "p0"))
 	if _, err := os.Stat(killed); !os.IsNotExist(err) {
 		t.Fatalf("the rebuild left the temp file: %v", err)
 	}
+	if got := mediaBytes(t, m); got != whole {
+		t.Errorf("the figure is %d after the sweep, want %d", got, whole)
+	}
+	acceptMPD(t, rt, "p0")
+	t.Cleanup(protectedFiles(t, dir, "ch", "p0"))
 	mustPass(t, rt)
 	assertHeld(t, rt, dir, span(0, 299))
-	m.usage.Walk("ch")
+	if f, walked := m.usage.Measured("ch"); !walked || f.Overlapped {
+		t.Errorf("walked %v, overlapped %v: the restart asked for a walk it does not need", walked, f.Overlapped)
+	}
+	// Over the limit, the same figure is acted on at once.
+	m.usage.Meter("ch").Gained(tempSize)
 	mustPass(t, rt)
-	assertHeld(t, rt, dir, span(0, 299))
+	if rt.trimmer.counters().files == 0 {
+		t.Error("over the limit, the first pass after a restart deleted nothing")
+	}
 }
 
 // A figure the tracker calls Overlapped is never acted on: the trimmer asks
@@ -623,5 +635,50 @@ func TestHistoryAheadHealthyTracksNeverWarn(t *testing.T) {
 	}
 	if !aheadWarns(t, []float64{2}, []float64{2}, 30, 200*time.Second) {
 		t.Error("audio 30 s ahead does not warn")
+	}
+}
+
+// A VOD is rebuilt from disk when its channel starts and again when segments
+// are fetched back into it. The temp files either rebuild sweeps leave the
+// channel's figure with no walk.
+func TestVODRebuildReportsTheTempFilesItSweeps(t *testing.T) {
+	m := managerForTransition(t)
+	dir := m.gwCfg.Store.DataDir
+	seedClearPeriod(t, dir, "ch", "p")
+	m.usage.Walk("ch")
+	whole := mediaBytes(t, m)
+	leaveTemp := func() {
+		t.Helper()
+		killed := filepath.Join(exportLoc(dir, "ch", "p", clearReps[0]).Dir(), ".tmp-killed")
+		if err := os.WriteFile(killed, make([]byte, 100_000), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m.usage.Walk("ch")
+		if got := mediaBytes(t, m); got <= whole {
+			t.Fatalf("the walk found %d, want the temp file counted beside %d", got, whole)
+		}
+	}
+
+	leaveTemp()
+	cfg := Config{SourceURL: "http://127.0.0.1:1/manifest.mpd", Enabled: true, IsVOD: true}
+	restoreIndex(channelGatewayConfig(m.gwCfg, cfg), "ch", cfg, m.usage.Meter("ch").Lost)
+	if got := mediaBytes(t, m); got != whole {
+		t.Errorf("the figure is %d after a start, want %d", got, whole)
+	}
+
+	rt := registerRuntime(t, m, "ch", ModeVOD)
+	vodCI, err := rebuildVODIndex(dir, "ch", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.enterVOD(vodCI, false)
+	m.usage.Walk("ch")
+	before := mediaBytes(t, m)
+	leaveTemp()
+	if _, published := m.publishVOD(context.Background(), rt, publishRefetched); !published {
+		t.Fatal("refetched publication not whole")
+	}
+	if got := mediaBytes(t, m); got != before {
+		t.Errorf("the figure is %d after a republish, want %d", got, before)
 	}
 }

@@ -68,9 +68,9 @@ type fetchStore struct {
 }
 
 // newFetchStore builds a fetchStore for channel id that stores into ci and
-// sends headers with every request. It sets no protection and no progress:
-// those are its caller's.
-func newFetchStore(chGwCfg gocfg.Config, id string, ci *index.ChannelIndex, headers *fetch.AtomicHeaders) fetchStore {
+// sends headers with every request. usage is told what it writes and expires.
+// It sets no protection and no progress: those are its caller's.
+func newFetchStore(chGwCfg gocfg.Config, id string, ci *index.ChannelIndex, headers *fetch.AtomicHeaders, usage pipeline.Usage) fetchStore {
 	broker := queue.NewBroker(cmp.Or(chGwCfg.Worker.QueueSize, gocfg.DefaultQueueSize))
 	// Every request for the channel's video carries its headers and the
 	// gateway auth header, whatever host it goes to, except the sensitive
@@ -81,7 +81,7 @@ func newFetchStore(chGwCfg gocfg.Config, id string, ci *index.ChannelIndex, head
 		origin:    origin,
 		broker:    broker,
 		pool:      fetch.NewPool(fetcher, broker, chGwCfg.Worker.FetchWorkers),
-		processor: pipeline.NewProcessor(chGwCfg, id, ci, broker),
+		processor: pipeline.NewProcessor(chGwCfg, id, ci, broker, usage),
 	}
 }
 
@@ -170,21 +170,23 @@ func publishPolicy(cfg Config) index.PublishPolicy {
 // what the live ring still held. fMP4 timing comes from each segment's tfdt
 // box, and MPEG-TS and WebVTT timing from the per-representation sidecar, so
 // every format reconstructs fully. On error the index holds what the rebuild
-// read before it failed.
-func rebuildVODIndex(dataDir, id string) (*index.ChannelIndex, error) {
+// read before it failed. lost is told of the files it removes
+// (index.RebuildFromDisk).
+func rebuildVODIndex(dataDir, id string, lost func(size int64)) (*index.ChannelIndex, error) {
 	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{})
-	return ci, index.RebuildFromDisk(ci, dataDir, id)
+	return ci, index.RebuildFromDisk(ci, dataDir, id, lost)
 }
 
 // restoreIndex rebuilds the channel's segment index from what is already on
-// disk, so a restart resumes instead of re-fetching.
+// disk, so a restart resumes instead of re-fetching. lost is told of the files
+// the rebuild removes.
 //
 // A rebuild failure is logged and not returned: an empty index means the
 // channel re-ingests, which is recoverable, whereas refusing to start leaves it
 // down until someone intervenes.
-func restoreIndex(chGwCfg gocfg.Config, id string, cfg Config) *index.ChannelIndex {
+func restoreIndex(chGwCfg gocfg.Config, id string, cfg Config, lost func(size int64)) *index.ChannelIndex {
 	if cfg.IsVOD {
-		ci, err := rebuildVODIndex(chGwCfg.Store.DataDir, id)
+		ci, err := rebuildVODIndex(chGwCfg.Store.DataDir, id, lost)
 		if err != nil {
 			slog.Warn("VOD disk rebuild failed", "channel", id, "err", err)
 		}
@@ -193,7 +195,7 @@ func restoreIndex(chGwCfg gocfg.Config, id string, cfg Config) *index.ChannelInd
 	// The rebuilt index is the one the processor commits to, so it keeps what
 	// the channel's live retention says.
 	ci := index.NewChannelIndex(publishPolicy(cfg), pipeline.Retention(chGwCfg))
-	if err := index.RebuildFromDisk(ci, chGwCfg.Store.DataDir, id); err != nil {
+	if err := index.RebuildFromDisk(ci, chGwCfg.Store.DataDir, id, lost); err != nil {
 		slog.Warn("disk rebuild failed", "channel", id, "err", err)
 	}
 	return ci
@@ -208,18 +210,19 @@ func restoreIndex(chGwCfg gocfg.Config, id string, cfg Config) *index.ChannelInd
 // from four call sites: the index is restored before the processor is built, so
 // the processor is handed the restored index and the progress counters are
 // seeded from it, and the source is attached last because it configures the
-// processor it is handed.
-func newIngestPipeline(gwCfg gocfg.Config, id string, cfg Config, decrypt *dashdecrypt.Registry) *ingestPipeline {
+// processor it is handed. usage is told the media bytes all of this writes and
+// removes, the rebuild included.
+func newIngestPipeline(gwCfg gocfg.Config, id string, cfg Config, decrypt *dashdecrypt.Registry, usage pipeline.Usage) *ingestPipeline {
 	// One config from here down. The merged copy differs from the gateway's only
 	// in the fields this channel overrides, so passing both would be two names
 	// for the same values and an invitation to read the wrong one.
 	chGwCfg := channelGatewayConfig(gwCfg, cfg)
-	ci := restoreIndex(chGwCfg, id, cfg)
+	ci := restoreIndex(chGwCfg, id, cfg, usage.Lost)
 
 	// One provider shared by the fetcher, the watcher and the key cache, so a
 	// credential rotation applied via UpdateConfig reaches all three at once.
 	headers := fetch.NewAtomicHeaders(HeaderMap(cfg.FetchHeaders))
-	fs := newFetchStore(chGwCfg, id, ci, headers)
+	fs := newFetchStore(chGwCfg, id, ci, headers, usage)
 
 	// Progress counts from this start onwards, so the segments the rebuild
 	// restored from disk are seeded in rather than re-counted as fresh work.

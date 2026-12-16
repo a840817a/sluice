@@ -71,12 +71,13 @@ type Intake struct {
 	usage Usage
 }
 
-func newIntake(cfg config.Config, channelID string, ci *index.ChannelIndex, inits *initPreparer) *Intake {
+func newIntake(cfg config.Config, channelID string, ci *index.ChannelIndex, inits *initPreparer, usage Usage) *Intake {
 	return &Intake{
 		cfg:            cfg,
 		channelID:      channelID,
 		ci:             ci,
 		inits:          inits,
+		usage:          usage,
 		sidecarAppends: make(map[string]int),
 	}
 }

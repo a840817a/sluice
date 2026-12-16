@@ -76,7 +76,7 @@ func (f fakeKeys) Get(context.Context, string) ([]byte, error) { return f.key, f
 // intakeOf returns the Intake a channel's Processor stores segments with,
 // wired as NewProcessor wires it.
 func intakeOf(cfg config.Config, channelID string, ci *index.ChannelIndex) *Intake {
-	return NewProcessor(cfg, channelID, ci, queue.NewBroker(16)).intake
+	return NewProcessor(cfg, channelID, ci, queue.NewBroker(16), nil).intake
 }
 
 func newTestIntake(t *testing.T) (*Intake, *index.ChannelIndex, string) {
@@ -447,7 +447,7 @@ func TestProcessorActsOnTheOutcome(t *testing.T) {
 			}
 			broker := queue.NewBroker(4)
 			prog := progress.New()
-			p := NewProcessor(config.Config{Store: config.StoreConfig{DataDir: dir}}, "ch", index.NewChannelIndex(index.PublishImmediately, index.Retention{}), broker)
+			p := NewProcessor(config.Config{Store: config.StoreConfig{DataDir: dir}}, "ch", index.NewChannelIndex(index.PublishImmediately, index.Retention{}), broker, nil)
 			p.SetProgress(prog)
 			task := videoTask(1, queue.FormatTS)
 

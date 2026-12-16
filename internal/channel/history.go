@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -143,12 +142,6 @@ func (m *Manager) newHistoryTrimmer(rt *channelRuntime) *historyTrimmer {
 	}
 	if rt.decrypt != nil {
 		h.trimmed = rt.decrypt.Trimmed
-	}
-	if rt.history.MaxBytesValue > 0 {
-		// The rebuild that built this runtime's index removed temp files
-		// without reporting them lost, and a figure from before may count
-		// them: the byte rule waits for a walk begun from here.
-		h.askWalk()
 	}
 	if age := rt.history.MaxAgeDuration; age > 0 && age < floor {
 		slog.Warn("history_max_age is shorter than the live window span; the span applies instead",
@@ -939,7 +932,7 @@ func (h *historyTrimmer) removePeriod(tp *trimPeriod) bool {
 			filepath.Join(tr.dir, store.InitFileName),
 			filepath.Join(tr.dir, store.SidecarFileName),
 		}, h.lost)
-		h.removeTempFiles(tr.dir)
+		store.RemoveTempFiles(tr.dir, h.lost)
 		removeIfEmpty(tr.dir)
 	}
 	periodDir := ""
@@ -951,24 +944,6 @@ func (h *historyTrimmer) removePeriod(tp *trimPeriod) bool {
 		removeIfEmpty(periodDir)
 	}
 	return removed
-}
-
-// removeTempFiles removes the temp files (store.TempPrefix) of a killed or
-// abandoned write in dir, reporting each one lost: a walk may have counted
-// it. One never reported gained only makes the figure smaller, which keeps
-// more.
-func (h *historyTrimmer) removeTempFiles(dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	var paths []string
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), store.TempPrefix) && e.Type().IsRegular() {
-			paths = append(paths, filepath.Join(dir, e.Name()))
-		}
-	}
-	store.RemoveFiles(paths, h.lost)
 }
 
 // removeIfEmpty removes dir if it is an empty directory. It never removes

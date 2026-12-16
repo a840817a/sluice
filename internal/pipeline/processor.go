@@ -88,22 +88,18 @@ func (p *Processor) SetProgress(c *progress.Counters) {
 	p.inits.prog = c
 }
 
-// SetUsage sets who is told the bytes of the segments the processor writes
-// and expires; without it, no one is. Must be called before Run.
-func (p *Processor) SetUsage(u Usage) {
-	p.usage = u
-	p.intake.usage = u
-}
-
-// NewProcessor creates a Processor.
-func NewProcessor(cfg config.Config, channelID string, ci *index.ChannelIndex, broker *queue.Broker) *Processor {
+// NewProcessor creates a Processor that stores into ci what broker's tasks
+// fetch. usage is told the bytes of the segments it writes and expires; nil
+// tells no one.
+func NewProcessor(cfg config.Config, channelID string, ci *index.ChannelIndex, broker *queue.Broker, usage Usage) *Processor {
 	inits := newInitPreparer(cfg, ci)
 	return &Processor{
 		cfg:       cfg,
 		ci:        ci,
 		broker:    broker,
 		channelID: channelID,
-		intake:    newIntake(cfg, channelID, ci, inits),
+		intake:    newIntake(cfg, channelID, ci, inits, usage),
+		usage:     usage,
 		inits:     inits,
 		keyCtx:    context.Background(),
 		exclusive: make(chan exclusiveWork),

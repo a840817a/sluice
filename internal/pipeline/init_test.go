@@ -31,7 +31,7 @@ func startInitPipeline(t *testing.T, dir string, tasks ...*queue.SegmentTask) in
 	t.Helper()
 	cfg := config.Config{Store: config.StoreConfig{DataDir: dir}, Worker: config.WorkerConfig{FetchWorkers: 2, MaxRetriesStatic: 1}}
 	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
-	if err := index.RebuildFromDisk(ci, dir, "ch"); err != nil {
+	if err := index.RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	broker := queue.NewBroker(100)
@@ -41,7 +41,7 @@ func startInitPipeline(t *testing.T, dir string, tasks ...*queue.SegmentTask) in
 		}
 	}
 	pool := fetch.NewPool(fetch.NewFetcher(nil, nil, 1<<20, time.Second), broker, cfg.Worker.FetchWorkers)
-	p := NewProcessor(cfg, "ch", ci, broker)
+	p := NewProcessor(cfg, "ch", ci, broker, nil)
 	prog := progress.New()
 	p.SetProgress(prog)
 	ctx, cancel := context.WithCancel(t.Context())

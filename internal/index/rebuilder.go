@@ -43,7 +43,11 @@ import (
 // time-aligned segments under the A/V barrier, all of them under
 // PublishImmediately, and all of them where the audio and the video both play
 // under PublishFinished.
-func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string) error {
+//
+// It first removes the temp files a killed write left in each Representation's
+// directory, and reports each to lost (which may be nil), so that the
+// channel's disk figure follows.
+func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string, lost func(size int64)) error {
 	periods, err := store.ScanChannel(dataDir, channelID)
 	if err != nil {
 		return err
@@ -55,9 +59,7 @@ func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string) error {
 		ps := ci.Period(pd.ID)
 		for _, ad := range pd.AdaptationSets {
 			for _, loc := range ad.Reps {
-				if err := store.RemoveTempFiles(loc.Dir()); err != nil {
-					slog.Warn("removing leftover temp files failed", "rep", loc.RepID, "err", err)
-				}
+				store.RemoveTempFiles(loc.Dir(), lost)
 				segs, err := loc.Segments()
 				if err != nil {
 					slog.Warn("skipping representation: segments unreadable", "rep", loc.RepID, "err", err)

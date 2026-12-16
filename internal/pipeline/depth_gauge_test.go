@@ -18,7 +18,7 @@ func TestProcessorRunRemovesItsDepthGauge(t *testing.T) {
 	const id = "depth-gauge-channel"
 	broker := queue.NewBroker(4)
 	pool := fetch.NewPool(fetch.NewFetcher(nil, fetch.NewOrigin(nil, "", ""), 0, 0), broker, 1)
-	p := NewProcessor(config.Config{}, id, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), broker)
+	p := NewProcessor(config.Config{}, id, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), broker, nil)
 	metrics.BrokerDepth.WithLabelValues(id).Set(5)
 
 	ctx, cancel := context.WithCancel(context.Background())

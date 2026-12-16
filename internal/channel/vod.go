@@ -233,7 +233,7 @@ func (m *Manager) publishVOD(ctx context.Context, rt *channelRuntime, kind vodPu
 
 	vodCI := rt.VODIndex()
 	if kind != publishConverted {
-		vodCI, err = rebuildVODIndex(m.gwCfg.Store.DataDir, rt.ID)
+		vodCI, err = rebuildVODIndex(m.gwCfg.Store.DataDir, rt.ID, m.usage.Meter(rt.ID).Lost)
 		if err != nil {
 			if !first {
 				// The VOD index already served stays: it is what was stored

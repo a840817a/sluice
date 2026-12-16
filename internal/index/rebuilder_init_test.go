@@ -97,7 +97,7 @@ func TestRebuildExcludesUnreadyInit(t *testing.T) {
 					retention = Retention{}
 				}
 				ci := NewChannelIndex(PublishAVBarrier, retention)
-				if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+				if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 					t.Fatal(err)
 				}
 				if rep := ci.FindRep("p", "1", "a"); rep != nil && len(rep.Published())+len(rep.Committed()) != 0 {
@@ -142,7 +142,7 @@ func TestRebuildPublishesTextUnderTheAVBarrier(t *testing.T) {
 				retention = Retention{}
 			}
 			ci := NewChannelIndex(PublishAVBarrier, retention)
-			if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+			if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 				t.Fatal(err)
 			}
 			for _, tr := range tracks {
@@ -175,7 +175,7 @@ func TestRebuildGivesIsolatedTextSegmentsALength(t *testing.T) {
 			}
 		}
 		ci := NewChannelIndex(PublishAVBarrier, Retention{})
-		if err := RebuildFromDisk(ci, dir, "ch"); err != nil {
+		if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 			t.Fatal(err)
 		}
 		rep := ci.FindRep("p", "2", "t")

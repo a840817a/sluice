@@ -43,7 +43,7 @@ func TestVODPlaybackWarningFollowsTheHole(t *testing.T) {
 		t.Fatal(err)
 	}
 	vodCI := index.NewChannelIndex(publishPolicy(rt.Config()), index.Retention{})
-	if err := index.RebuildFromDisk(vodCI, dataDir, "ch"); err != nil {
+	if err := index.RebuildFromDisk(vodCI, dataDir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	rt.enterVOD(vodCI, false)
@@ -120,7 +120,7 @@ func TestVODWarningNamesARepresentationWithNothingStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	vodCI := index.NewChannelIndex(publishPolicy(rt.Config()), index.Retention{})
-	if err := index.RebuildFromDisk(vodCI, dataDir, "ch"); err != nil {
+	if err := index.RebuildFromDisk(vodCI, dataDir, "ch", nil); err != nil {
 		t.Fatal(err)
 	}
 	rt.enterVOD(vodCI, false)
