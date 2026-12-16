@@ -2399,6 +2399,27 @@ test('Quality preference: a saved height the channel does not offer is dropped',
   }
 });
 
+test('Quality preference: a height keeps the audio that is playing, down to its roles, channels and codec', async t => {
+  const main = { label: 'Main', audioRoles: ['main', 'dub'], channelsCount: 2, audioCodec: 'mp4a.40.2' };
+  // What else is at 1080p, every one of a higher bandwidth than the main audio.
+  const others = [{ language: 'ja' }, { label: 'Kids' }, { audioRoles: ['commentary'] }, { channelsCount: 6 }, { audioCodec: 'ec-3' }];
+  for (const other of others) {
+    const h = await qualityHarness(t, { tracks: [variant(1, 720, { ...main, active: true }),
+      variant(2, 1080, { ...main, audioRoles: ['dub', 'main'], codecs: 'avc1.640028,mp4a.40.2' }), variant(3, 1080, { ...main, ...other, bandwidth: 9e6 })] });
+    h.quality.loaded(true);
+    h.quality.choose(1080);
+    assert.deepEqual(h.player.selections.map(s => s.track.id), [2], JSON.stringify(other));
+  }
+});
+
+test('Quality preference: a height that has the audio only in another codec plays that one, not another language', async t => {
+  const h = await qualityHarness(t, { tracks: [variant(1, 1080, { active: true, language: 'ja', audioCodec: 'mp4a.40.2' }),
+    variant(2, 360, { language: 'ja', audioCodec: 'mp4a.40.5' }), variant(3, 360, { language: 'en', audioCodec: 'mp4a.40.5', bandwidth: 9e6 })] });
+  h.quality.loaded(true);
+  h.quality.choose(360);
+  assert.deepEqual(h.player.selections.map(s => s.track.id), [2]);
+});
+
 test('Quality preference: a pinned height survives its own disappearance', async t => {
   const h = await qualityHarness(t, { tracks: ladder() });
   h.quality.loaded(true);
@@ -3870,7 +3891,7 @@ function avStream(player, { audio = DASH_AUDIO(), heights = [54, 90] } = {}) {
   player.audioTracks = audio;
   player.tracks = audio.flatMap((a, i) => heights.map(height => ({
     id: i * 10 + height, height, bandwidth: height * 1000 + i, language: a.language, audioRoles: a.roles,
-    label: a.label, channelsCount: a.channelsCount, audio: i, active: false })));
+    label: a.label, channelsCount: a.channelsCount, audioCodec: a.codecs, audio: i, active: false })));
   player.startVariants();
 }
 async function audioHarness(t, { stored, storage = mapStorage(stored === undefined ? {} : { [TKEY]: stored }), audio, pinned, text = [], flags = {} } = {}) {
@@ -4234,6 +4255,21 @@ test('the Quality preference and the audio choice both hold, in every order', as
       r.player.emit('trackschanged');
       assert.deepEqual(playing(r), [1, pinned], name);
     }
+  }
+});
+
+test('with a height pinned, two codecs of one audio are two choices: the load keeps the stream\'s own, and a choice stays', async t => {
+  const audio = () => [audioTrack('en', { roles: ['main'], channelsCount: 2, codecs: 'mp4a.40.2', primary: true }),
+    audioTrack('en', { roles: ['main'], channelsCount: 2, codecs: 'ec-3' })];
+  for (const pinned of [undefined, 90]) {
+    const h = await audioHarness(t, { audio: audio(), pinned });
+    await h.playback.start();
+    assert.deepEqual(playing(h), [0, 90], `the load, pinned ${pinned}`);
+    h.playback.chooseAudio(idOf(h, '英文（Dolby Digital Plus）'));
+    assert.deepEqual(playing(h), [1, 90]);
+    h.playback.chooseAudio(idOf(h, '英文（AAC）'));
+    assert.deepEqual(playing(h), [0, 90]);
+    assert.deepEqual(audioView(h).items.map(i => i.checked), [true, false]);
   }
 });
 

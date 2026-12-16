@@ -8,23 +8,11 @@
 // getItem/setItem/removeItem object, or null for no persistence; a storage
 // that throws never stops the preference from working for this session.
 
+import { audioIdentity } from './tracks.mjs';
+
 // Keep nearby buffered media when manually switching quality, but drop farther
 // future buffer so the new quality takes effect without a full rebuffer.
 export const QUALITY_SWITCH_SAFE_MARGIN = 3;
-
-function listKey(value) {
-  return Array.isArray(value) ? value.slice().sort().join(',') : (value || '');
-}
-
-function trackAudioKey(track) {
-  if (!track) return '';
-  return [
-    track.language || '',
-    track.label || '',
-    listKey(track.audioRoles || track.roles),
-    track.channelsCount || '',
-  ].join('|');
-}
 
 function chooseHighestBandwidth(tracks) {
   return tracks.reduce((best, t) => {
@@ -33,14 +21,16 @@ function chooseHighestBandwidth(tracks) {
   }, null);
 }
 
-// The variant a height means: the one whose audio matches the active track's,
+// The variant a height means: the one with the audio that is playing, else with
+// the same audio in another codec (a low height may come in one of its own),
 // else the highest bandwidth of that height.
 function bestTrackForHeight(tracks, height) {
   const candidates = tracks.filter(t => (t.height || 0) === height);
   if (!candidates.length) return null;
-  const refAudio = trackAudioKey(tracks.find(t => t.active));
-  if (refAudio) {
-    const sameAudio = candidates.filter(t => trackAudioKey(t) === refAudio);
+  const active = tracks.find(t => t.active);
+  for (const codec of active ? [true, false] : []) {
+    const wanted = audioIdentity(active, { codec });
+    const sameAudio = candidates.filter(t => audioIdentity(t, { codec }) === wanted);
     if (sameAudio.length) return chooseHighestBandwidth(sameAudio);
   }
   return chooseHighestBandwidth(candidates);

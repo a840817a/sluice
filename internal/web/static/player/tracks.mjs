@@ -174,6 +174,21 @@ export function audioNames(tracks) {
   return numbered(parts.map(written));
 }
 
+// What an audio says about itself: two tracks with the same identity are the
+// same audio. It takes an audio track, or a variant for the audio it plays;
+// a variant names that audio's roles and codec apart from its own. Without
+// the codec, the same programme in another encoding counts as the same.
+export function audioIdentity(track, { codec = true } = {}) {
+  const ofVariant = 'audioCodec' in track || 'audioRoles' in track;
+  const roles = ofVariant ? track.audioRoles : track.roles;
+  const codecs = ofVariant ? track.audioCodec : track.codecs;
+  return [
+    canonical(languageOf(track)), track.label || '',
+    Array.isArray(roles) ? roles.map(String).sort().join(',') : '',
+    track.channelsCount || '', (codec && codecs) || '',
+  ].join('|');
+}
+
 // A row key for each audio track, in order. Shaka gives an audio track no id,
 // so the key is what the track says about itself, and a count among tracks
 // that say the same: it survives a new list of the same tracks, and which one
@@ -181,8 +196,7 @@ export function audioNames(tracks) {
 export function audioKeys(tracks) {
   const seen = new Map();
   return tracks.map(track => {
-    const roles = Array.isArray(track.roles) ? track.roles.map(String).sort().join(',') : '';
-    const key = [canonical(languageOf(track)), track.label || '', roles, track.channelsCount || '', track.codecs || ''].join('|');
+    const key = audioIdentity(track);
     seen.set(key, (seen.get(key) || 0) + 1);
     return `${key}#${seen.get(key)}`;
   });
