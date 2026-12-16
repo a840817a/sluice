@@ -71,7 +71,7 @@ on a verified host, but the script itself has not been executed as a whole.
 ### On a host with no checkout
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/a840817a/Sluice/main/deploy/bootstrap.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/a840817a/sluice/main/deploy/bootstrap.sh | sudo bash
 ```
 
 Same result as `install-quadlet.sh`, but it carries the unit inline instead of

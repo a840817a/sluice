@@ -52,10 +52,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # A GHCR reference must be lowercase, and this repository is
-      # "a840817a/Sluice" with a capital S. The idiomatic
-      # ghcr.io/${{ github.repository }} would fail to push here — quietly
-      # correct on most repositories, and wrong on this one.
+      # A GHCR reference must be lowercase. This repository's name is, but the
+      # account a fork lives under may not be, and the idiomatic
+      # ghcr.io/${{ github.repository }} would then fail to push.
       - name: Resolve image name
         id: img
         run: echo "name=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
