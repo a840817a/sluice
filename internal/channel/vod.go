@@ -18,9 +18,9 @@ import (
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
-// channelVOD is the VOD state of one runtime, and nothing outside this file
-// writes it. Its fields are written by the VOD transition, the refetch and
-// the restore while HTTP handlers read them, so they are atomics.
+// channelVOD is the VOD state of one runtime. The VOD transition, the refetch
+// and the restore write it through its methods while HTTP handlers read it,
+// so its fields are atomics.
 type channelVOD struct {
 	vodOnce sync.Once
 	vodDone chan struct{} // closed when the VOD index is ready

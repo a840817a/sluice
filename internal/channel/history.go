@@ -87,7 +87,9 @@ type historyTrimmer struct {
 	// now reads the clock that ages segment files; tests replace it.
 	now   func() time.Time
 	lstat func(string) (fs.FileInfo, error)
-	// removeFiles is store.RemoveFiles; tests watch what it is given.
+	// removeFiles is store.RemoveFiles for the segments a step trims; tests
+	// watch what it is given. What else a trimmed Period leaves goes to
+	// store.RemoveFiles directly.
 	removeFiles func(paths []string, lost func(size int64))
 	// stepFiles is historyStepFiles; tests lower it.
 	stepFiles int
