@@ -129,7 +129,7 @@ per running channel. Four of its fields have semantics that are easy to misread:
 | Field | Meaning |
 |-------|---------|
 | `segments_stored` | Cumulative segments written **since the gateway last started this channel**. Not since creation: counters are not persisted, and a restart re-seeds this from what the disk rebuild restored. |
-| `total_segments` / `total_known` | Only set for a bounded source (static MPD, HLS VOD). A live channel reports `total_known: false` and no total — it does not have one, so no percentage should be derived. `total_capped: true` means the value is a *floor* (origin enumeration hit an internal cap), and `eta_seconds` is withheld. |
+| `total_segments` / `total_known` | Only set for a bounded source (static MPD, HLS VOD). A live channel reports `total_known: false` and a `total_segments` of 0 — it has no total, so no percentage should be derived. `total_capped: true` means the value is a *floor* (origin enumeration hit an internal cap), and `eta_seconds` is withheld. |
 | `segments_failed` | Failed **attempts**. Most are retried and succeed, so a segment that needed three tries adds three here and still arrives. |
 | `segments_dropped` | Work genuinely abandoned — expired, evicted under queue pressure, or out of retries. This, not `segments_failed`, is what explains a gap between `segments_stored` and `total_segments`. |
 
