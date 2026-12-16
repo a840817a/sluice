@@ -6,6 +6,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	ch "github.com/a840817a/sluice/internal/channel"
@@ -69,6 +70,65 @@ func TestLicenseProxyFailuresAreCountedPerDRM(t *testing.T) {
 		k := metricstest.Key("sluice_license_proxy_errors_total", "channel=lic", "drm="+drm)
 		if got := after[k] - before[k]; got != want {
 			t.Errorf("%s errors grew by %v, want %v", drm, got, want)
+		}
+	}
+}
+
+// A viewer's request that fails once its channel has been deleted leaves no
+// series behind: a new channel of the same ID would start with its count.
+func TestAFailureAfterTheDeleteIsNotCounted(t *testing.T) {
+	f := newFixture(t)
+	arrived, release := make(chan struct{}, 8), make(chan struct{})
+	var block atomic.Bool
+	inner := startEncryptedOrigin(t, 3, true, nil)
+	target, _ := url.Parse(inner.URL)
+	mux := http.NewServeMux()
+	mux.Handle("/", httputil.NewSingleHostReverseProxy(target))
+	fail := func(w http.ResponseWriter, r *http.Request) {
+		if block.Load() {
+			arrived <- struct{}{}
+			<-release
+		}
+		panic(http.ErrAbortHandler) // no answer: what asked has failed
+	}
+	mux.HandleFunc("/key.bin", fail)
+	mux.HandleFunc("/license", fail)
+	origin := httptest.NewServer(mux)
+	t.Cleanup(origin.Close)
+
+	f.createChannel("enc", encChannelConfig(origin.URL))
+	f.waitPlaylist(encPlaylistPath, 3)
+	f.createChannel("lic", ch.Config{
+		SourceURL:          "http://127.0.0.1:1/live.mpd",
+		WidevineLicenseURL: origin.URL + "/license",
+		EnableWidevine:     ch.BoolPtr(true),
+		Enabled:            true,
+	})
+	block.Store(true)
+
+	requests := map[string]*http.Request{
+		"enc": httptest.NewRequest(http.MethodGet, "/v1/channels/enc/key/"+hlskey.KeyID(origin.URL+"/key.bin"), nil),
+		"lic": httptest.NewRequest(http.MethodPost, "/v1/channels/lic/license/widevine", strings.NewReader("challenge")),
+	}
+	codes := make(chan int, len(requests))
+	for _, r := range requests {
+		go func() { codes <- f.do(r).Code }()
+		<-arrived
+	}
+	for id := range requests {
+		if w := f.admin(http.MethodDelete, "/admin/api/channels/"+id, nil); w.Code >= 300 {
+			t.Fatalf("delete %s = %d %s", id, w.Code, w.Body)
+		}
+	}
+	close(release)
+	for range requests {
+		if code := <-codes; code != http.StatusBadGateway {
+			t.Fatalf("a request whose server gave no answer = %d, want 502", code)
+		}
+	}
+	for id := range requests {
+		if left := metricstest.Channel(f.scrape(), id); len(left) != 0 {
+			t.Errorf("the deleted channel %s has series: %v", id, left)
 		}
 	}
 }

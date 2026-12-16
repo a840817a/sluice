@@ -95,7 +95,9 @@ func (s *Server) handleKeyProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.Warn("key proxy fetch failed", "channel", channelID, "err", err)
-		metrics.KeyProxyErrors.WithLabelValues(channelID).Inc()
+		if s.channelExists(channelID) {
+			metrics.KeyProxyErrors.WithLabelValues(channelID).Inc()
+		}
 		http.Error(w, "key unavailable", http.StatusBadGateway)
 		return
 	}
