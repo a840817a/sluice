@@ -64,7 +64,7 @@ A successful request answers JSON:
 | Stop, restore to live | 200 | `id`, `status` (`stopped`, `live`) |
 | Transition to VOD | 202 | `id`, `status` (`transitioning`) |
 | Add keys | 200 | `added_kids` |
-| Start or cancel an Export | 202 | The Export |
+| Start or cancel an Export | 202 | [The Export](export.md#the-export-in-the-api) |
 | Delete a channel or an Export | 204 | None |
 
 `GET /admin/api/channels` answers an object keyed by channel ID. Each entry has the channel's

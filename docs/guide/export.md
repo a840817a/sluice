@@ -14,9 +14,9 @@ curl -u admin:changeme -X POST http://localhost:8080/admin/api/channels/my-chann
 
 ## Checking a selection first
 
-`POST .../exports/preflight` takes the same body and always answers 200: whether it is
-`eligible`, the `reasons` if not, the selectable `options`, the segments it lacks (`holes`),
-`estimated_bytes` and the free space.
+`POST .../exports/preflight` takes the same body and answers 200 whether or not the selection can
+be exported. The answer says whether it is `eligible`, the `reasons` if not, the selectable
+`options`, the segments it lacks (`holes`), `estimated_bytes` and the free space.
 
 - An empty body evaluates the default selection: the highest quality video and the preferred
   audio.
@@ -86,8 +86,18 @@ The demuxer serves Export only; ingest and playback still never parse TS (ADR-00
 
 ## Why an Export is refused
 
+A refused start answers 409 with the code `export_rejected` and lists why in `reasons`, and the
+missing segments in `holes`. It answers 507 instead when disk space is the only reason. The preflight
+lists the same `reasons`. Each has a `code`, and where they apply a `detail` for people, the `rep_id`
+and the `period_id`.
+
 | Reason | When |
 |---|---|
+| `channel_not_running` | The channel is stopped, or failed to start |
+| `not_vod` | The channel is not in VOD mode |
+| `rep_unknown` | No Representation has that ID, or it is of the other kind: an audio one as `video_rep`, or a video one in `audio_reps` |
+| `rep_ambiguous` | The same Representation ID appears in more than one AdaptationSet |
+| `rep_missing_in_period` | A selected Representation has no segments in a Period the file would hold, or its init there is not stored or cannot be read. Every Period of the channel counts unless `period_id` names one |
 | `missing_key` | A KID, or an AES-128 key, the gateway does not hold. A KID that only a media segment's own sample group names is found while the job runs, and fails it with the same code |
 | `passthrough_encrypted` | Encrypted DASH in key mode `passthrough` |
 | `unsupported_scheme` | Any scheme but `cenc` and `cbcs`, and an init with more than one encrypted track, as the channel's own decryption refuses it |
@@ -96,6 +106,41 @@ The demuxer serves Export only; ingest and playback still never parse TS (ADR-00
 | `codec_params_differ` | Codec parameters that differ from the previous Period's |
 | `discontinuity_mismatch` | The selected Representations' discontinuities do not line up |
 | `ts_sample_aes` | SAMPLE-AES and SAMPLE-AES-CTR, detected from the encrypted stream types in the programme map (0xdb, 0xcf, 0xc1, 0xc2) |
+| `holes` | Segments are missing between the first and the last one known. The only reason `"allow_holes": true` lifts |
+| `disk_insufficient` | The filesystem under `export_dir` has less free than the estimated size (the exact one, once the job has worked it out) plus 2 % and 64 MiB |
+
+The selection is checked again when the job starts, so an Export that was queued can still fail with
+one of these.
+
+## The Export in the API
+
+Starting, cancelling, reading and listing Exports all answer with this object, and a channel's
+status carries its latest one, in any state, as `export`.
+
+| Field | Meaning |
+|---|---|
+| `id`, `channel_id` | The Export, and the channel it was made from |
+| `state` | `queued`, `running`, `completed`, `failed` or `canceled` |
+| `selection` | What was asked for: `video_rep`, `audio_reps`, `period_id`, `allow_holes` |
+| `filename` | The file's name, on disk and as a download |
+| `estimated_bytes`, `size_bytes` | The estimate made at the start, and the file's size once it is completed |
+| `created_at`, `started_at`, `finished_at` | Times in UTC; the last two are left out until they happen |
+| `progress` | `done_bytes` and `total_bytes`, only while it runs |
+| `error` | Why it `failed`: `code`, `detail`, and `reasons` when the selection could no longer be exported |
+| `orphaned` | `true` when the channel was deleted |
+
+Besides the reasons above, `error.code` can be:
+
+| Code | When |
+|---|---|
+| `gateway_restarted` | The gateway stopped or crashed while the Export was queued or running |
+| `channel_stopped` | The channel stopped while the Export ran |
+| `disk_full` | The disk filled up while the file was written |
+| `file_missing` | The Export had completed, and its file is gone from `export_dir` |
+| `timeline_regression` | A stored decode time runs back past the start of the sample before it |
+| `malformed_media` | The stored media cannot be parsed, or has timing or sizes the file cannot hold |
+| `io_error` | Any other failure to read or write a file |
+| `internal` | A fault of the gateway |
 
 ## What the file does not say
 

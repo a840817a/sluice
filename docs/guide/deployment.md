@@ -8,7 +8,7 @@ Settings are in [Configuration](configuration.md), and what the disk needs in
 ## Podman
 
 ```bash
-./deploy/install-quadlet.sh          # or: ./deploy/install-quadlet.sh 0.1.1
+./deploy/install-quadlet.sh          # or: ./deploy/install-quadlet.sh 0.3.0
 ```
 
 Installs [`deploy/sluice.container`](../../deploy/sluice.container) as a systemd
@@ -52,9 +52,13 @@ Verified on Podman 5.8.2, rootful and rootless, with SELinux enforcing.
 | `/data` | Segments and channel state | `DATA_MOUNT`, default `./data` | `SLUICE_DATA_DIR`, default `$SLUICE_DIR/data` |
 | `/exports` | Exported videos | `EXPORT_MOUNT`, default `./exports` | `SLUICE_EXPORT_DIR`, default `$SLUICE_DIR/exports` |
 
-`install-quadlet.sh` uses `$SLUICE_DIR/data` and `$SLUICE_DIR/exports`. The two directories may be
-on different disks, but neither may lie inside the other. The gateway refuses to start when it
-cannot write to one of them.
+`install-quadlet.sh` uses `$SLUICE_DIR/data` and `$SLUICE_DIR/exports`. `$SLUICE_DIR` is also where
+both scripts keep the `.env`. Set it in the environment of the first run; a later run keeps the
+installed one unless it is set again. It defaults to `$HOME/sluice`, and to `/srv/sluice` for
+`bootstrap.sh` under rootful Podman.
+
+The two directories may be on different disks, but neither may lie inside the other. The gateway
+refuses to start when it cannot write to one of them.
 
 ## Docker on Linux
 
