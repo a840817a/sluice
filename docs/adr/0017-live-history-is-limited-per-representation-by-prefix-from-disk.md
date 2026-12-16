@@ -10,7 +10,7 @@ Age is media time, not one time shared by all tracks. A segment is old when the 
 
 Beyond gaps under that range (below), the rule keeps more, never less, when its input is odd: only the operator's two limits raise a cut, and every other term lowers it. Those terms are the live window (a track's newest `window.depth` plus `window.safe_edge_buffer` of media is never cut), each track's own depth, the reference's time bound above, and a guard on file modification time. A file modified less than `max(history_max_age, window span)` ago stops the prefix (the byte rule: the window span), so files copied in or restored keep until they age. A modification time that is zero or unreadable counts as just modified.
 
-Never trimmed: a channel that is not Live (Static ingesting, Transitioning, VOD, VOD failed), a DASH runtime that has not yet accepted an MPD, and the live window. A VOD is a fixed asset. Of the files, a trim deletes only segment files and, for a period it removes whole, `init.mp4`, `segments.jsonl`, `.tmp-*` files and then directories that are empty. So the channel's and each period's `origin.mpd`, `decrypt.json`, `keys.json`, `hls-source.json`, `exports/`, `manifest.mpd` and the local playlists stay.
+Never trimmed: a channel that is not Live (Static ingesting, Transitioning, VOD, VOD failed), a DASH runtime that has not yet accepted an MPD, and the live window. A VOD is a fixed asset. Of the files, a trim deletes only segment files and, for a period it removes whole, `init.mp4`, `segments.jsonl`, `.tmp-*` files and then directories that are empty. So the channel's and each period's `origin.mpd`, `decrypt.json`, `keys.json`, `hls-source.json`, `manifest.mpd` and the local playlists stay.
 
 ## Listed and unlisted periods
 
@@ -41,7 +41,7 @@ A `window` channel under `store.cleanup: on_expire` rebuilds into a ring of 120 
 - A gateway default of `limited` trims every inheriting channel at its next start.
 - A step deletes at most 2000 files on the processor's goroutine, so ingest pauses for each step. A switch from `all` to `limited` on a large store is many steps.
 - A trimmed segment does not come back: a restart does not fetch it again, and raising a limit restores nothing. A VOD made from a limited channel starts where the trim left it.
-- `data_bytes` counts every file in the channel directory except Exports, so a channel can sit over a byte limit by what is not segments.
+- `data_bytes` counts every file in the channel directory, so a channel can sit over a byte limit by what is not segments.
 
 ## Known limits
 

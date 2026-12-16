@@ -22,8 +22,10 @@ a generated password is one nobody recorded.
 To try the image without systemd:
 
 ```bash
+mkdir -p data exports
 podman run -d --name sluice -p 8080:8080 \
   -v "$PWD/data:/data:Z" \
+  -v "$PWD/exports:/exports:Z" \
   -e SLUICE_ADMIN_PASSWORD=pick-something \
   --health-cmd '["/sluice","-config","/etc/sluice/config.yaml","-healthcheck"]' \
   ghcr.io/a840817a/sluice:latest
@@ -31,9 +33,9 @@ podman run -d --name sluice -p 8080:8080 \
 
 Verified on Podman 5.8.2, rootful and rootless, with SELinux enforcing.
 
-- Rootless needs `UserNS=keep-id:uid=65532,gid=65532` for the bind mount. The
-  data directory then stays owned by you and is writable inside.
-- **Rootful** needs `chmod 0775` on the data directory instead: the container
+- Rootless needs `UserNS=keep-id:uid=65532,gid=65532` for the bind mounts. The
+  data and export directories then stay owned by you and are writable inside.
+- **Rootful** needs `chmod 0775` on both directories instead: the container
   runs as uid 65532 group 0, and a root-owned `0755` directory is not writable.
 - On SELinux the mount needs `:Z` — it is denied without it.
 - **Podman does not read the image's `HEALTHCHECK`.** The Quadlet unit declares
@@ -43,8 +45,20 @@ Verified on Podman 5.8.2, rootful and rootless, with SELinux enforcing.
 - Rootless cannot bind ports below 1024, so `addr: ":443"` needs a proxy, a port
   mapping, or `net.ipv4.ip_unprivileged_port_start`.
 
+## Volumes
+
+| In the container | Holds | compose (`.env`) | `bootstrap.sh` |
+|---|---|---|---|
+| `/data` | Segments and channel state | `DATA_MOUNT`, default `./data` | `SLUICE_DATA_DIR`, default `$SLUICE_DIR/data` |
+| `/exports` | Exported videos | `EXPORT_MOUNT`, default `./exports` | `SLUICE_EXPORT_DIR`, default `$SLUICE_DIR/exports` |
+
+`install-quadlet.sh` uses `$SLUICE_DIR/data` and `$SLUICE_DIR/exports`. The two directories may be
+on different disks, but neither may lie inside the other. The gateway refuses to start when it
+cannot write to one of them.
+
 ## Docker on Linux
 
-The container runs as uid 65532, while a bind-mounted `./data` belongs to you.
+The container runs as uid 65532, while a bind-mounted `./data` or `./exports`
+belongs to you.
 Set `SLUICE_UID=$(id -u)` — `make up` does it for you. Docker Desktop on macOS
 maps ownership and does not need this.

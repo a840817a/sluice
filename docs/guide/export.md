@@ -104,9 +104,14 @@ cannot be detected, so the file can be shorter than the original.
 
 ## Files and jobs
 
-- Files live in `{data_dir}/{channelID}/exports/` next to their metadata (`{id}.json`), are
-  created `0600`, and hold clear media.
-- They are kept until deleted, and deleting a channel does not remove them: the admin page lists
+- Files live in `{export_dir}/{channelID}/` (`store.export_dir`, default `./exports`) next to
+  their metadata (`{id}.json`), are created `0600`, and hold clear media.
+- A file is named `{title}-{first 8 characters of the Export ID}.mp4`, on disk and as a
+  download: `晚間新聞-3f2b8c1e.mp4`. Characters a filesystem may refuse, such as `/` and `:`, become
+  `_`, and a long title is cut. A channel without a title gives its ID instead. Renaming the
+  channel later does not rename the file.
+- Files are kept until deleted, and deleting a channel does not remove them, with or without its
+  data: the admin page lists
   the Exports of removed channels so they can be deleted.
 - One Export runs at a time and the rest queue. While one is active, restart, restore-to-live and
   a config update that restarts the channel are refused with 409.

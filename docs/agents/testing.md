@@ -200,7 +200,7 @@ the page, so fake a close as `video.pause()` next to
 
 ## Checking a built gateway end to end
 
-Run the gateway on its own port with a scratch `data_dir`; restarting it on
+Run the gateway on its own port with a scratch `data_dir` and `export_dir`; restarting it on
 the same `data_dir` exercises the rebuild path. It serves `/player/{id}`
 itself, so no stub is needed here.
 

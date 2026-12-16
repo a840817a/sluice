@@ -1,5 +1,14 @@
 # Upgrade notes
 
+- Exports have a directory of their own, `store.export_dir`: `/exports` in the image, `./exports`
+  otherwise. They were in `{data_dir}/{channelID}/exports/`.
+  - A container needs a second volume at `/exports`. Re-run `bootstrap.sh` or
+    `install-quadlet.sh`, or `make up`, and it is there. A read-only container without it refuses
+    to start, and one that is not read-only loses its Exports when it is removed.
+  - Earlier Exports are no longer listed. Their files stay where they are, count as the channel's
+    data, and go when the channel is deleted with its data. To keep one listed, stop the gateway, move
+    its `.mp4` and `.json` to `{export_dir}/{channelID}/`, and rename the `.mp4` to the `filename`
+    in the `.json`.
 - A `channels.json` that still has `keep_all_segments: false` for a channel no longer
   gets the sliding window: the key is ignored, without a warning, and the channel keeps
   everything until it is edited to `history: window` (or the gateway's `store.history` is

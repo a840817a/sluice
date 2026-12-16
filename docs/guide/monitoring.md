@@ -8,7 +8,7 @@
 | `sluice_segments_published_total` | Counter | `channel`, `media_type` | Segments that passed the A/V barrier |
 | `sluice_broker_queue_depth` | Gauge | `channel` | Current task queue depth |
 | `sluice_segment_write_duration_seconds` | Histogram | — | Atomic write latency |
-| `sluice_channel_disk_bytes` | Gauge | `channel`, `kind` | Bytes a configured channel's directory holds; `kind` is `data` or `exports`. Removed when the channel is deleted |
+| `sluice_channel_disk_bytes` | Gauge | `channel`, `kind` | Bytes a configured channel holds; `kind` is `data` (under `data_dir`) or `exports` (under `export_dir`). Removed when the channel is deleted |
 | `sluice_data_dir_free_bytes` | Gauge | — | Bytes an unprivileged process can still write on the filesystem under `data_dir`; kept as it was where unknown |
 | `sluice_data_dir_total_bytes` | Gauge | — | Size of that filesystem; kept as it was where unknown |
 | `sluice_data_dir_low_space_state` | Gauge | — | `0` ok, `1` below `store.low_space.warn`, `2` below `store.low_space.stop` and not yet back to twice it (ingest held) |
