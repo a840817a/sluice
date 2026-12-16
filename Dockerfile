@@ -56,6 +56,7 @@ COPY --from=builder /out/sluice /sluice
 COPY --from=builder --chown=65532:0 --chmod=0775 /out/data /data
 COPY --from=builder --chown=65532:0 --chmod=0775 /out/exports /exports
 COPY deploy/config.container.yaml /etc/sluice/config.yaml
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.txt /licenses/
 USER 65532:0
 EXPOSE 8080 8443
 # The runtime image has no curl or wget, so the gateway probes itself. See
@@ -84,6 +85,7 @@ COPY --from=builder /out/sluice /sluice
 COPY --from=builder --chown=65532:0 --chmod=0775 /out/data /data
 COPY --from=builder --chown=65532:0 --chmod=0775 /out/exports /exports
 COPY deploy/config.container.yaml /etc/sluice/config.yaml
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.txt /licenses/
 EXPOSE 8080 8443
 # The runtime image has no curl or wget, so the gateway probes itself. See
 # cmd/gateway/healthcheck.go.
