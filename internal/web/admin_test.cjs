@@ -5641,7 +5641,7 @@ const loadCatalogues = async () => ({
 // the interface (a label, a lead), [args, en, ja, jaArgs]. A count a sentence
 // pluralises on follows the formatted number it prints, as the page passes it.
 const SAY = {
-  diskFreeLabelOf: [[['500 GiB'], 'Disk free (of 500 GiB)', 'ディスク空き（全体 500 GiB）']],
+  diskFreeLabelOf: [[['500 GiB'], 'Disk free (of 500 GiB)', 'ディスク空き（総容量 500 GiB）']],
   leftoverBoth: [[['1.0 KiB', '2.0 KiB'], 'Data 1.0 KiB · Export 2.0 KiB', 'データ 1.0 KiB · Export 2.0 KiB']],
   leftoverExport: [[['2.0 KiB'], 'Export 2.0 KiB', 'Export 2.0 KiB']],
   lowSpaceWarn: [
@@ -5654,14 +5654,14 @@ const SAY = {
     [['', '5.0 GiB'], 'Not enough disk space, so ingest is paused on all channels. Stored content stays playable and nothing is deleted. Ingest resumes automatically once free space is back to 5.0 GiB.',
       'ディスクの空き容量が不足しています。すべてのチャンネルの取得を一時停止しました。保存済みのコンテンツは再生でき、データは削除されません。空き容量が 5.0 GiB に戻ると自動で再開します。'],
   ],
-  playlistsEnded: [[['1', '3', 3], '1/3 playlists ended', '1/3 件のプレイリストが終了'], [['1', '1', 1], '1/1 playlist ended', '1/1 件のプレイリストが終了']],
+  playlistsEnded: [[['1', '3', 3], '1/3 playlists ended', '終了したプレイリスト 1/3'], [['1', '1', 1], '1/1 playlist ended', '終了したプレイリスト 1/1']],
   ingestHeld: [
-    [['Low disk space', '12-22 15:25'], 'Ingest paused: Low disk space (since 12-22 15:25)', '取得を一時停止：ディスク容量不足（12-22 15:25 から）', ['ディスク容量不足', '12-22 15:25']],
+    [['low disk space', '12-22 15:25'], 'Ingest paused: low disk space (since 12-22 15:25)', '取得を一時停止：ディスク容量不足（12-22 15:25 から）', ['ディスク容量不足', '12-22 15:25']],
     [['', ''], 'Ingest paused', '取得を一時停止'],
   ],
   startFailed: [[['12-22 15:25'], 'Last start failed (12-22 15:25)', '前回の起動に失敗（12-22 15:25）'], [[''], 'Last start failed', '前回の起動に失敗']],
   warnCount: [[[1], '1 warning', '警告 1 件'], [[2], '2 warnings', '警告 2 件']],
-  quantity: [[['3.2', 'seg/s'], '3.2 seg/s', '3.2 セグメント/秒', ['3.2', 'セグメント/秒']]],
+  quantity: [[['3.2', 'seg/s'], '3.2 seg/s', '3.2 seg/秒', ['3.2', 'seg/秒']]],
   unitBytesPerSec: [[['MiB'], 'MiB/s', 'MiB/秒']],
   unitSegments: [[[1], 'segment', 'セグメント'], [[75], 'segments', 'セグメント']],
   unitSegmentsPct: [[[30, 4000], 'segments (30%)', 'セグメント（30%）'], [[100, 1], 'segment (100%)', 'セグメント（100%）']],
@@ -5670,12 +5670,12 @@ const SAY = {
   progVodDone: [[['1,200'], 'Done · 1,200', '完了 · 1,200']],
   progProcessed: [[['1,200'], 'Processed 1,200', '処理済み 1,200']],
   processedSegments: [[['48,213', 48213], 'Processed 48,213 segments', '処理済み 48,213 セグメント'], [['1', 1], 'Processed 1 segment', '処理済み 1 セグメント']],
-  rateWithBytes: [[['3.2 seg/s', '1.3 MiB/s'], '3.2 seg/s (1.3 MiB/s)', '3.2 セグメント/秒（1.3 MiB/秒）', ['3.2 セグメント/秒', '1.3 MiB/秒']]],
+  rateWithBytes: [[['3.2 seg/s', '1.3 MiB/s'], '3.2 seg/s (1.3 MiB/s)', '3.2 seg/秒（1.3 MiB/秒）', ['3.2 seg/秒', '1.3 MiB/秒']]],
   etaRemaining: [[['5 min'], 'About 5 min left', '残り約 5 分', ['5 分']]],
   queueDepth: [[['4'], 'Queue 4', 'キュー 4']],
   uptime: [[['2 h 5 min'], 'Uptime 2 h 5 min', '稼働時間 2 時間 5 分', ['2 時間 5 分']]],
-  segmentsDropped: [[['1', 1], 'Dropped 1 segment', '破棄 1 セグメント'], [['2', 2], 'Dropped 2 segments', '破棄 2 セグメント']],
-  segmentsFailed: [[['1', 1], 'Failed 1 time', '失敗 1 回'], [['3', 3], 'Failed 3 times', '失敗 3 回']],
+  segmentsDropped: [[['1', 1], 'Dropped 1 segment', '1 セグメントを破棄'], [['2', 2], 'Dropped 2 segments', '2 セグメントを破棄']],
+  segmentsFailed: [[['1', 1], 'Failed 1 time', '1 回失敗'], [['3', 3], 'Failed 3 times', '3 回失敗']],
   durSeconds: [[[45], '45 s', '45 秒']],
   durDays: [[[2], '2 d', '2 日']],
   durDaysHours: [[[2, 3], '2 d 3 h', '2 日 3 時間']],
@@ -5691,16 +5691,16 @@ const SAY = {
   decryptLine: [
     [['1', 'video', 'The decryption keys for these KIDs are missing.', ['k1', 'k2']], 'Decryption warning (period 1, track group video): The decryption keys for these KIDs are missing. (KID: k1, k2)',
       '復号の警告（ピリオド 1、トラックグループ video）：これらの KID の復号キーがありません。（KID：k1、k2）', ['1', 'video', 'これらの KID の復号キーがありません。', ['k1', 'k2']]],
-    [['', '', 'It cannot be decrypted.', []], 'Decryption warning: It cannot be decrypted.', '復号の警告：復号できません。', ['', '', '復号できません。', []]],
+    [['', '', 'The content cannot be decrypted.', []], 'Decryption warning: The content cannot be decrypted.', '復号の警告：復号できません。', ['', '', '復号できません。', []]],
   ],
   segmentErrorLine: [
     [['Downloading a segment failed', 'v1', 7], 'Latest segment error: Downloading a segment failed (v1 #7)', '直近のセグメントエラー：セグメントのダウンロードに失敗（v1 #7）', ['セグメントのダウンロードに失敗', 'v1', 7]],
     [['Processing a segment failed', '', 0], 'Latest segment error: Processing a segment failed', '直近のセグメントエラー：セグメントの処理に失敗', ['セグメントの処理に失敗', '', 0]],
   ],
-  vodWarningFailed: [[[1], 'VOD conversion failed, with 1 problem along the way.', 'VOD 変換に失敗しました。途中で 1 件の問題がありました。'], [[2], 'VOD conversion failed, with 2 problems along the way.', 'VOD 変換に失敗しました。途中で 2 件の問題がありました。']],
+  vodWarningFailed: [[[1], 'VOD conversion failed, with 1 issue along the way.', 'VOD 変換に失敗しました。途中で 1 件の問題がありました。'], [[2], 'VOD conversion failed, with 2 issues along the way.', 'VOD 変換に失敗しました。途中で 2 件の問題がありました。']],
   vodWarningDone: [
-    [[1], 'Converted to VOD, but with 1 problem along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 1 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
-    [[2], 'Converted to VOD, but with 2 problems along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 2 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
+    [[1], 'Converted to VOD, but with 1 issue along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 1 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
+    [[2], 'Converted to VOD, but with 2 issues along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 2 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
   ],
   askActionTitle: [[['Restart', 'Sports'], 'Restart "Sports"?', '「Sports」を再起動しますか？', ['再起動', 'Sports']]],
   stopTitle: [[['Sports'], 'Stop "Sports"?', '「Sports」を停止しますか？']],
@@ -5711,7 +5711,7 @@ const SAY = {
     '保存するとこのチャンネルを再起動します（ソース URL、最長保持期間 を変更）。再生は一時的に中断されます。', [['ソース URL', '最長保持期間']]]],
   channelAdded: [[['Sports'], 'Channel "Sports" added', 'チャンネル「Sports」を追加しました']],
   savedRestartedFields: [[[['Source URL']], 'Saved and restarted (Source URL changed)', '保存して再起動しました（ソース URL を変更）', [['ソース URL']]]],
-  fixField: [[['Could not save', 'Source URL'], 'Could not save: please fix "Source URL".', '保存できません：「ソース URL」を修正してください。', ['保存できません', 'ソース URL']]],
+  fixField: [[['Could not save', 'Source URL'], 'Could not save: please fix "Source URL".', '保存できませんでした：「ソース URL」を修正してください。', ['保存できませんでした', 'ソース URL']]],
   keysAdded: [[[1], 'Added 1 key', 'キーを 1 個追加しました'], [[2], 'Added 2 keys', 'キーを 2 個追加しました']],
   saveDeleteTitle: [[['Sports'], 'Save "Sports" and delete old segments?', '「Sports」を保存し、古いセグメントを削除しますか？']],
   historyToLimited: [
@@ -5727,9 +5727,9 @@ const SAY = {
   ],
   historyToWindow: [
     [[false], '"How much history to keep" changes to "Live window only": after the channel restarts, segments outside the live window are deleted as soon as a new segment is stored.',
-      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：チャンネルの再起動後、新しいセグメントを保存した時点でライブウィンドウより外の古いセグメントが削除されます。'],
+      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：チャンネルの再起動後、新しいセグメントを保存した時点でライブウィンドウ外の古いセグメントが削除されます。'],
     [[true], '"How much history to keep" changes to "Live window only": this takes effect once the channel is restored to live, and then segments outside the live window are deleted as soon as a new segment is stored.',
-      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：この設定はチャンネルをライブに戻したあとに有効になり、その後新しいセグメントを保存した時点でライブウィンドウより外の古いセグメントが削除されます。'],
+      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：この設定はチャンネルをライブに戻したあとに有効になり、その後新しいセグメントを保存した時点でライブウィンドウ外の古いセグメントが削除されます。'],
   ],
   exportLimitsSummary: [[[3], 'Export limits (3)', 'エクスポートの制限（3）']],
   holeLine: [
@@ -5737,8 +5737,8 @@ const SAY = {
     [['v1', '', '1', '#3', 1], 'Track v1: 1 segment missing (#3)', 'トラック v1：1 セグメントが欠落（#3）'],
   ],
   holeRanges: [[[['#3–5', '#9'], false], '#3–5, #9', '#3–5、#9'], [[['#1', '#2'], true], '#1, #2…', '#1、#2…']],
-  sizeLine: [[['2.0 GiB', '10 GiB'], 'Estimated up to 2.0 GiB · free space 10 GiB', '最大 2.0 GiB と推定 · 空き容量 10 GiB'], [['2.0 GiB', ''], 'Estimated up to 2.0 GiB · free space unknown', '最大 2.0 GiB と推定 · 空き容量は不明']],
-  estimatedMax: [[['2.0 GiB'], 'Estimated up to 2.0 GiB', '最大 2.0 GiB と推定']],
+  sizeLine: [[['2.0 GiB', '10 GiB'], 'Estimated up to 2.0 GiB · free space 10 GiB', '推定最大 2.0 GiB · 空き容量 10 GiB'], [['2.0 GiB', ''], 'Estimated up to 2.0 GiB · free space unknown', '推定最大 2.0 GiB · 空き容量は不明']],
+  estimatedMax: [[['2.0 GiB'], 'Estimated up to 2.0 GiB', '推定最大 2.0 GiB']],
   segmentCount: [[['1', 1], '1 segment', '1 セグメント'], [['1,800', 1800], '1,800 segments', '1,800 セグメント']],
   optionMuxed: [[['AAC'], 'Muxed (embedded audio AAC)', '映像・音声一体（埋め込み音声 AAC）'], [[''], 'Muxed (embedded audio)', '映像・音声一体（埋め込み音声）']],
   includedLine: [
@@ -5756,7 +5756,7 @@ const SAY = {
     [['Unsupported codec', 'v1', 'p1'], 'Unsupported codec (track v1, period p1)', '対応していないコーデックです（トラック v1、ピリオド p1）', ['対応していないコーデックです', 'v1', 'p1']],
     [['x', 'v1', ''], 'x (track v1)', 'x（トラック v1）'], [['x', '', 'p1'], 'x (period p1)', 'x（ピリオド p1）'],
   ],
-  exportCancelBody: [[['a.mp4'], 'What has been written of "a.mp4" is deleted, and exporting again starts from the beginning.', '「a.mp4」のこれまでに書き込んだ分は削除され、もう一度エクスポートするには最初からやり直しになります。']],
+  exportCancelBody: [[['a.mp4'], 'The part of "a.mp4" written so far is deleted; exporting again starts from the beginning.', '「a.mp4」のこれまでに書き込んだ分は削除され、もう一度エクスポートするには最初からやり直しになります。']],
   exportDeleteBody: [[['a.mp4'], '"a.mp4" is removed from disk and cannot be recovered.', '「a.mp4」はディスクから削除され、元に戻せません。']],
   pollBadResponse: [[['HTTP 502'], 'Unexpected gateway response (HTTP 502)', 'gateway の応答が異常です（HTTP 502）']],
   causeWithDetail: [[['Could not get the channel status', 'boom'], 'Could not get the channel status: boom', 'チャンネルの状態を取得できません：boom', ['チャンネルの状態を取得できません', 'boom']]],
@@ -5912,7 +5912,7 @@ test('the page picks its language at start-up: a valid ?lang=, else the browser\
     [{ search: '', storage: undefined, languages: ['fr'] }, 'en'],
     [{ search: '', storage: undefined, languages: [] }, 'en'],
   ];
-  const rate = { en: 'seg/s', ja: 'セグメント/秒', 'zh-Hant': '段/秒' };
+  const rate = { en: 'seg/s', ja: 'seg/秒', 'zh-Hant': '段/秒' };
   const duration = { en: '2 h 5 min', ja: '2 時間 5 分', 'zh-Hant': '2 小時 5 分' };
   for (const [given, code] of cases) {
     i18nNs.setLanguage(code === 'en' ? 'ja' : 'en'); // a start-up does not depend on what the module held before
@@ -5966,7 +5966,7 @@ test('a row, a state tag, the warnings and a failed start say what they hold in 
       stopped: { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] },
     },
     ja: {
-      live: { rate: '2.0 セグメント/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      live: { rate: '2.0 seg/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
       idle: { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: ['rate', 'bw'] },
       total: { rate: null, bw: null, head: '1,200 / 4,000 セグメント（30%）', bar: true, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
       floor: { rate: null, bw: null, head: '1,200 / ≥4,000 セグメント（ソース側の数が多すぎるため、合計は下限値）', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
@@ -6027,7 +6027,7 @@ test('a row, a state tag, the warnings and a failed start say what they hold in 
 test('durations, rates and stored sizes read in English and in Japanese as the language writes them, and the figure and its unit come apart without splitting text', () => {
   const cases = {
     en: { sec: '45 s', dh: '2 d 3 h', d: '2 d', h: '3 h', hm: '3 h 5 min', m: '5 min', seg: '2.0 seg/s', segBig: '12 seg/s', bytes: '1.5 MiB/s', parts: ['seg/s', 'MiB/s'] },
-    ja: { sec: '45 秒', dh: '2 日 3 時間', d: '2 日', h: '3 時間', hm: '3 時間 5 分', m: '5 分', seg: '2.0 セグメント/秒', segBig: '12 セグメント/秒', bytes: '1.5 MiB/秒', parts: ['セグメント/秒', 'MiB/秒'] },
+    ja: { sec: '45 秒', dh: '2 日 3 時間', d: '2 日', h: '3 時間', hm: '3 時間 5 分', m: '5 分', seg: '2.0 seg/秒', segBig: '12 seg/秒', bytes: '1.5 MiB/秒', parts: ['seg/秒', 'MiB/秒'] },
     'zh-Hant': { sec: '45 秒', dh: '2 天 3 小時', d: '2 天', h: '3 小時', hm: '3 小時 5 分', m: '5 分', seg: '2.0 段/秒', segBig: '12 段/秒', bytes: '1.5 MiB/秒', parts: ['段/秒', 'MiB/秒'] },
   };
   for (const [code, want] of Object.entries(cases)) {
@@ -6156,7 +6156,7 @@ test('Export rows and lines say each state in English and in Japanese', () => {
       canceled: ['Aborted', '', 'Export aborted'],
     },
     ja: {
-      queued: ['待機中', '最大 4.9 KiB と推定', 'エクスポート待機中'],
+      queued: ['待機中', '推定最大 4.9 KiB', 'エクスポート待機中'],
       running: ['エクスポート中', '1.0 KiB / 4.0 KiB', 'エクスポート中 25% · 1.0 KiB / 4.0 KiB'],
       completed: ['完了', '4.0 KiB', 'エクスポート完了 · 4.0 KiB'],
       failed: ['失敗', '', 'エクスポート失敗：ディスクがいっぱいです。容量を空けてからエクスポートし直してください'],
