@@ -18,6 +18,12 @@ const LIVE_STREAMING_CFG = {
 const VOD_STREAMING_CFG = {
   bufferingGoal: 30, rebufferingGoal: 10, liveSync: { enabled: false },
 };
+// A segment is given the time the link needs. On a link much slower than the
+// stream one segment takes longer than the 30 s Shaka allows a request, and
+// each try that ends there starts again from nothing. A request that brings
+// nothing for 5 s, or no answer for 10 s, is still given up and tried again:
+// those limits of Shaka stay.
+const SEGMENT_REQUEST = { timeout: 0 };
 // An audio that stops further than this before the next of it, or before the
 // end of the VOD, has run out there. It is how much a VOD waits to have ahead,
 // so a shorter rest does not hold it.
@@ -775,7 +781,7 @@ export function createPlayback({ player, video, source, onEvent,
       checkAlive();
       sourceInfo = await source();
       checkAlive();
-      player.configure({ drm: { servers: sourceInfo.drmServers }, streaming: { bufferingGoal: 30, rebufferingGoal: 10 } });
+      player.configure({ drm: { servers: sourceInfo.drmServers }, streaming: { bufferingGoal: 30, rebufferingGoal: 10, retryParameters: SEGMENT_REQUEST } });
       installListeners();
       await tracks.load(() => loadWithRetry());
       checkAlive();

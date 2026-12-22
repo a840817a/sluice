@@ -1943,15 +1943,64 @@ test('the link watch owes an answer while a request is on its way or the last on
   w.started(a); w.failed(a, 1002, false); w.started(b);
   w.reset();
   assert.equal(w.owes(), false, 'a load starts over');
-  // A request whose end was never told is forgotten after a minute.
-  w.started(a); time += 60000;
-  assert.equal(w.owes(), true, 'a minute is not over');
-  time += 1;
+  // A request whose end was never told is forgotten after ten minutes.
+  w.started(a); time += 599000;
+  assert.equal(w.owes(), true, '9 minutes 59 seconds are not ten minutes');
+  time += 1001;
   assert.equal(w.owes(), false);
-  w.started(b); time += 59999; w.started(a);
+  w.started(b); time += 599999; w.started(a);
   assert.equal(w.owes(), true, 'each counts from its own start');
   time += 2;
   assert.equal(w.owes(), true, 'the newer is still on its way');
+});
+
+// A segment is given the time the link needs: Shaka's limit on a whole
+// request is lifted, and the playback goes on waiting for what is on its way.
+// What every configure call said about retryParameters, merged as Shaka does.
+const retryParametersOf = h => Object.assign({}, ...h.player.configs.map(c => c.streaming?.retryParameters));
+test('the player is told, before the first load, that a segment request has no time limit, and nothing later says otherwise', async t => {
+  const sessions = {
+    'a live stream': async () => { const h = await harness(t, { live: true }); await h.playback.start(); return h; },
+    'a VOD': async () => { const h = await harness(t); await h.playback.start(); return h; },
+    'a live stream that turns VOD': async () => {
+      const h = await harness(t, { live: true });
+      await h.playback.start(); await h.clock.advance(400);
+      h.player.live = false; await h.clock.advance(4600);
+      assert.equal(h.state().live, false);
+      return h;
+    },
+    'a reload': async () => {
+      const h = await harness(t);
+      await h.playback.start(); h.video.currentTime = 35;
+      h.player.emit('error', { severity: 2 });
+      await h.clock.advance(5000);
+      assert.equal(h.player.unloads, 1);
+      return h;
+    },
+  };
+  for (const [name, session] of Object.entries(sessions)) {
+    const h = await harness(t, { live: name.startsWith('a live') });
+    let atFirstLoad = null;
+    h.player.loadHandler = async () => { atFirstLoad ??= retryParametersOf(h); };
+    await h.playback.start();
+    assert.deepEqual(atFirstLoad, { timeout: 0 }, `${name}: configured before the first load`);
+    const later = await session();
+    assert.equal(retryParametersOf(later).timeout, 0, name);
+    for (const [i, c] of later.player.configs.entries()) {
+      const timeout = c.streaming?.retryParameters?.timeout;
+      assert.ok(timeout === undefined || timeout === 0, `${name}: configure call ${i} sets the timeout to ${timeout}`);
+    }
+  }
+});
+
+test('a VOD that stands with a segment on its way for minutes is not reloaded until the link watch forgets the request after ten', async t => {
+  const h = await standing(t, { ahead: 5 });
+  h.player.request(SEGMENT, segmentRequest());
+  await waitsFor(h, 'a segment of 9 minutes', [120, 180, 240]); // after 2, 5 and 9 minutes
+  const at = await reloadsWithin(h, 100);
+  assert.ok(at.length > 0, 'reloaded after the request was forgotten');
+  assert.ok(at[0] > 60 && at[0] <= 80, `the request has been on its way for ten minutes at 60 s from here: ${at}`);
+  assert.equal(toasts(h)[0]?.message.startsWith('播放卡住，正在嘗試恢復…'), true);
 });
 
 // timeline.mjs: the bar's rules, on its own.
