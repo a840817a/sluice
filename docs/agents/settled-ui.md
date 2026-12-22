@@ -122,7 +122,9 @@ the Japanese. These terms are fixed:
 - Menus stay inside the player and scroll. They may cover the progress bar, and
   are fitted on open and on resize only.
 - `zh-Hans` and `zh-Hant` match by their base language when a subtitle preference
-  is applied. The menu does not repeat a role that the label already names.
+  is applied. The menu does not repeat a role that the label already names in
+  the interface's language or in English; after a label in another language
+  the role follows. Chinese and Japanese each read the other's form of 解說.
 - The Live button of a paused live channel also starts playback, from the edge.
   While playing at the edge it does nothing.
 - An ended VOD turns the play button into 重播. The colours over the video stay
