@@ -136,6 +136,10 @@ The hand-check stub below must serve every `.mjs` under `/player-assets/player/`
 Shaka 5.3.7 does: a load starts on the preferred language and an audio switch
 keeps the playing height. Set `ignoresPreferredAudio` to test the correction
 made after a load, and `audioResetsHeight` for a Shaka that drops the height.
+For what playback waits for on a slow link, `player.request(type, request)`
+runs the request filters and `player.download('downloadcompleted' |
+'downloadfailed', fields)` reports its end, with the fields on the event
+itself as Shaka 5.3.7 has them; set `video.buffered` with `timeRanges([a, b])`.
 
 The page script is `static/player/page.js`. Page tests load all of it with
 `pageHarness` in `player_test.cjs`, which builds the fake document from
@@ -330,7 +334,11 @@ with the one on `main` after a change that registers or passes a new type.
   `recoverStall` in `playback.mjs`) needs a run in a real Chrome with a live
   source that stops for a minute and comes back. Shaka holds the rate at 0
   without a `waiting` event there and plays on by itself, and a reload plays
-  the last seconds again; the fake `Player` shows neither.
+  the last seconds again; the fake `Player` shows neither. It also needs a run
+  on a link slower than the stream that drops for 5, 15 and 45 s (a TCP proxy
+  that limits the total rate and holds everything during an outage): there
+  the page must show the spinner for every second the picture stands, and
+  load the channel once.
 - A manifest that lists as live (a live channel, and a live source that
   ended, until its VOD) lists nothing of a period while only its audio or
   only its video holds a segment, for the first 10 s stored, and then lists

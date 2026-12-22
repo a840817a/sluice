@@ -56,6 +56,8 @@ class Events extends EventTarget {
     this.dispatchEvent(event);
   }
 }
+// A TimeRanges of [start, end] pairs.
+function timeRanges(...pairs) { return { length: pairs.length, start: i => pairs[i][0], end: i => pairs[i][1] }; }
 class Video extends Events {
   paused = true;
   ended = false;
@@ -64,6 +66,8 @@ class Video extends Events {
   currentTime = 0;
   duration = 100;
   readyState = 4;
+  // What is buffered, as the video gives it: a TimeRanges.
+  buffered = timeRanges();
   played = [];
   playHandler = async () => {};
   async play() {
@@ -161,7 +165,20 @@ class Player extends Events {
   // presentation the shorter one's length; see uneven.
   playlists = null;
   responseFilters = [];
-  getNetworkingEngine() { return { registerResponseFilter: filter => this.responseFilters.push(filter) }; }
+  requestFilters = [];
+  getNetworkingEngine() {
+    return {
+      registerResponseFilter: filter => this.responseFilters.push(filter),
+      registerRequestFilter: filter => this.requestFilters.push(filter),
+    };
+  }
+  // What Shaka 5.3.7 tells of a download: the request filters run for every
+  // attempt as (type, request, context), and the player dispatches
+  // downloadcompleted and downloadfailed with the fields on the event itself.
+  retries = 0;
+  retryStreaming() { this.retries++; }
+  request(type, request) { for (const filter of this.requestFilters) filter(type, request, {}); }
+  download(name, fields) { this.dispatchEvent(Object.assign(new Event(name), fields)); }
   respond(type, text) { for (const filter of this.responseFilters) filter(type, { data: new TextEncoder().encode(text).buffer }); }
   loadPlaylists() {
     const ends = [this.playlists.video, this.playlists.audio[this.audioTracks.findIndex(a => a.active)]];
@@ -1621,6 +1638,305 @@ test('standstill counts from the look that first saw the place, and waits longer
   video.currentTime += 1; after(1000);
   assert.deepEqual([playsOn, stuckAfter()], [1, 8000]);
   s.reloading(); s.reset(); assert.equal(stuckAfter(), 8000);
+});
+
+// The spinner and the network. The playhead is what tells whether playback
+// plays: the video says 'playing' and 'canplay' while Shaka holds its rate at 0.
+test('the spinner shows once the playhead has stood for a second, whatever the video reports, and goes when it moves', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35;
+  assert.equal(h.state().busy, false);
+  await h.clock.advance(1000);
+  assert.equal(h.state().busy, false, 'not yet a second');
+  await h.clock.advance(500);
+  assert.equal(h.state().busy, true);
+  h.video.currentTime = 36; h.video.emit('timeupdate');
+  assert.equal(h.state().busy, false, 'it moved');
+  await playOn(h, 4);
+  assert.equal(h.state().busy, false, 'and goes on moving');
+  await h.clock.advance(1500);
+  assert.equal(h.state().busy, true, 'it stands again');
+  h.video.pause();
+  assert.equal(h.state().busy, false, 'a pause ends it');
+  await h.video.play(); await h.clock.advance(2000);
+  assert.equal(h.state().busy, true);
+  h.video.ended = true; h.video.emit('ended');
+  assert.equal(h.state().busy, false, 'so does the end');
+});
+
+test('a wait the video reported is not ended by it playing or seeking, only by the playhead moving', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35;
+  h.video.emit('waiting');
+  assert.equal(h.state().busy, true);
+  for (const type of ['canplay', 'playing', 'seeked']) {
+    h.video.emit(type);
+    assert.equal(h.state().busy, true, type);
+  }
+  await h.clock.advance(3000);
+  assert.equal(h.state().busy, true);
+  h.video.currentTime = 36; h.video.emit('timeupdate');
+  assert.equal(h.state().busy, false);
+});
+
+test('a playhead that stands while paused, ended or held shows no spinner', async t => {
+  const paused = await harness(t);
+  await paused.playback.start(); paused.video.currentTime = 35; paused.video.pause();
+  await paused.clock.advance(20000);
+  assert.equal(paused.state().busy, false, 'paused');
+  const ended = await harness(t);
+  await ended.playback.start(); ended.video.currentTime = 35; ended.video.ended = true;
+  await ended.clock.advance(20000);
+  assert.equal(ended.state().busy, false, 'ended');
+  ended.video.ended = false; ended.video.emit('play'); await ended.clock.advance(500);
+  assert.equal(ended.state().busy, false, 'and nothing of it is left once it plays again');
+  const held = await harness(t);
+  await held.playback.start(); held.video.currentTime = 35; held.context.isDragging = true;
+  const before = held.events.length;
+  await held.clock.advance(20000);
+  assert.equal(held.state().busy, false, 'held by the viewer');
+  assert.equal(held.events.length, before, 'and the page is told nothing meanwhile');
+  // A playhead that stood while paused has not stood since before: playing again starts the second anew.
+  await paused.video.play(); await paused.clock.advance(500);
+  assert.equal(paused.state().busy, false);
+  await paused.clock.advance(1500);
+  assert.equal(paused.state().busy, true);
+});
+
+// What Shaka reports of the network, and a playhead that stands.
+const SEGMENT = 1, MANIFEST = 0;
+const NETWORK = 1, BAD_STATUS = 1001, HTTP_ERROR = 1002, TIMEOUT = 1003;
+const segmentRequest = () => ({ uris: ['/s.m4s'] });
+const critical = (code, category = NETWORK) => ({ severity: 2, category, code });
+// A segment that got no answer, and the error Shaka raises once it has given up on it.
+function lose(h, code) {
+  const request = segmentRequest();
+  h.player.request(SEGMENT, request);
+  h.player.download('downloadfailed', { requestType: SEGMENT, request, error: { code }, aborted: false });
+  h.player.emit('error', critical(code));
+}
+const toasts = h => h.events.filter(e => e.type === 'toast');
+// Playback that stands with `ahead` seconds buffered in front of it.
+async function standing(t, { live = false, ahead }) {
+  const h = await harness(t, { live });
+  await h.playback.start();
+  await h.clock.advance(1000);
+  h.video.currentTime = live ? 95 : 35;
+  h.video.buffered = timeRanges([h.video.currentTime - 5, h.video.currentTime + ahead]);
+  return h;
+}
+// Said of h while it waits for the network: it is neither reloaded nor
+// complained of, however long it takes.
+async function waitsFor(h, what, seconds = [8, 8, 44]) {
+  for (const s of seconds) {
+    assert.deepEqual(await reloadsWithin(h, s), [], what);
+    assert.deepEqual([h.player.loads.length, toasts(h).length, h.state().busy, h.events.filter(e => e.type === 'error').length], [1, 0, true, 0], what);
+  }
+}
+const reloaded = async (h, what) => {
+  assert.equal((await reloadsWithin(h, 12)).length, 1, what);
+  assert.equal(toasts(h)[0]?.message.startsWith('播放卡住，正在嘗試恢復…'), true, what);
+};
+
+test('a VOD that stands with less than ten seconds ahead while a segment is on its way waits for it, without a reload or a message', async t => {
+  for (const ahead of [0, 5, 9.5]) {
+    const h = await standing(t, { ahead });
+    h.player.request(SEGMENT, segmentRequest());
+    await waitsFor(h, `${ahead} s ahead`);
+  }
+});
+
+test('a VOD that has ten seconds ahead is reloaded after eight seconds though a segment is on its way, as is one that waits for nothing', async t => {
+  for (const ahead of [10, 25]) {
+    const h = await standing(t, { ahead });
+    h.player.request(SEGMENT, segmentRequest());
+    await reloaded(h, `${ahead} s ahead`);
+  }
+  const idle = await standing(t, { ahead: 5 });
+  await reloaded(idle, 'nothing on its way');
+});
+
+test('a live stream waits for a segment while it has less than two seconds ahead, and is recovered at two', async t => {
+  const waits = await standing(t, { live: true, ahead: 1.5 });
+  waits.player.request(SEGMENT, segmentRequest());
+  await waitsFor(waits, 'live, 1.5 s ahead');
+  assert.equal(waits.video.currentTime, 95, 'and is not taken to the edge');
+  const goes = await standing(t, { live: true, ahead: 2 });
+  goes.player.request(SEGMENT, segmentRequest());
+  await goes.clock.advance(12000);
+  assert.equal(goes.video.currentTime, 99.5, 'taken to the edge first');
+  goes.video.buffered = timeRanges([98, 101.5]); // two seconds ahead of the edge as well
+  await goes.clock.advance(12000);
+  assert.equal(goes.player.unloads, 1, 'then reloaded');
+});
+
+test('the time a standstill counts as stuck is only what the network did not explain', async t => {
+  const h = await standing(t, { ahead: 5 });
+  const stamps = [], unload = h.player.unload.bind(h.player);
+  h.player.unload = async () => { stamps.push(h.clock.now()); return unload(); };
+  const first = segmentRequest(), second = segmentRequest();
+  h.player.request(SEGMENT, first); h.player.request(SEGMENT, second);
+  await h.clock.advance(4000);
+  h.player.download('downloadcompleted', { requestType: SEGMENT, request: first });
+  await h.clock.advance(13500); // 17.5 s: the looks are at the even seconds
+  assert.deepEqual(stamps, [], 'one of two requests is still on its way');
+  h.player.download('downloadcompleted', { requestType: SEGMENT, request: second });
+  await h.clock.advance(20000);
+  // The last look the network explained is the one at 16 s.
+  assert.equal(stamps.length, 1);
+  assert.ok(stamps[0] >= 24000 && stamps[0] <= 27000, `${stamps}`);
+});
+
+test('a segment that got no answer is waited for with nothing on its way, until one arrives; an answer of any other kind is not', async t => {
+  const cases = [
+    [HTTP_ERROR, false, true], [TIMEOUT, false, true],
+    [HTTP_ERROR, true, false], [TIMEOUT, true, false], [7001, true, false], [BAD_STATUS, false, false], [1004, false, false],
+  ];
+  for (const [code, aborted, waits] of cases) {
+    const h = await standing(t, { ahead: 5 }), request = segmentRequest(), what = `${code}${aborted ? ', aborted' : ''}`;
+    h.player.request(SEGMENT, request);
+    h.player.download('downloadfailed', { requestType: SEGMENT, request, error: { code }, aborted });
+    if (!waits) { await reloaded(h, what); continue; }
+    await waitsFor(h, what);
+    h.player.download('downloadcompleted', { requestType: SEGMENT, request: segmentRequest() });
+    await reloaded(h, `${what}, then a segment came`);
+  }
+});
+
+test('a request for a manifest is not a segment on its way, and its end changes nothing for one', async t => {
+  const flying = await standing(t, { ahead: 5 });
+  flying.player.request(MANIFEST, segmentRequest());
+  await reloaded(flying, 'on its way');
+  const failed = await standing(t, { ahead: 5 }), request = segmentRequest();
+  failed.player.request(MANIFEST, request);
+  failed.player.download('downloadfailed', { requestType: MANIFEST, request, error: { code: HTTP_ERROR }, aborted: false });
+  await reloaded(failed, 'failed');
+  const h = await standing(t, { ahead: 5 }), lost = segmentRequest();
+  h.player.request(SEGMENT, lost);
+  h.player.download('downloadfailed', { requestType: SEGMENT, request: lost, error: { code: TIMEOUT }, aborted: false });
+  await waitsFor(h, 'a segment got no answer', [30]);
+  h.player.download('downloadcompleted', { requestType: MANIFEST, request: segmentRequest() });
+  await waitsFor(h, 'a manifest came', [30]);
+});
+
+test('a reload forgets what the last load waited for', async t => {
+  for (const lost of [false, true]) {
+    const h = await standing(t, { ahead: 5 }), request = segmentRequest();
+    h.player.request(SEGMENT, request);
+    if (lost) h.player.download('downloadfailed', { requestType: SEGMENT, request, error: { code: TIMEOUT }, aborted: false });
+    await waitsFor(h, 'before', [20]);
+    h.player.emit('error', { severity: 2 });
+    await h.clock.advance(2000);
+    assert.equal(h.player.unloads, 1);
+    // Nothing is on its way of the new load, and what was buffered is under what it waits for.
+    h.video.buffered = timeRanges([30, 40]);
+    assert.equal((await reloadsWithin(h, 20)).length, 1, lost ? 'no answer' : 'on its way');
+  }
+});
+
+test('a critical network error after the load asks the stream again, after a second and then every two, and never gives up', async t => {
+  for (const code of [HTTP_ERROR, TIMEOUT]) {
+    const h = await harness(t);
+    await h.playback.start(); h.video.currentTime = 35;
+    assert.equal(h.state().busy, false);
+    lose(h, code);
+    assert.equal(h.state().busy, true, 'the spinner shows at once');
+    lose(h, code); // while one is pending
+    await h.clock.advance(999); assert.equal(h.player.retries, 0);
+    await h.clock.advance(1); assert.equal(h.player.retries, 1);
+    lose(h, code);
+    await h.clock.advance(1999); assert.equal(h.player.retries, 1);
+    await h.clock.advance(1); assert.equal(h.player.retries, 2);
+    lose(h, code);
+    await h.clock.advance(1999); assert.equal(h.player.retries, 2);
+    await h.clock.advance(1); assert.equal(h.player.retries, 3);
+    // A segment that came is a link that works: the next asking is after a second again.
+    h.player.download('downloadcompleted', { requestType: MANIFEST, request: segmentRequest() });
+    lose(h, code);
+    await h.clock.advance(1000); assert.equal(h.player.retries, 3, 'a manifest is no segment');
+    await h.clock.advance(1000); assert.equal(h.player.retries, 4);
+    h.player.download('downloadcompleted', { requestType: SEGMENT, request: segmentRequest() });
+    lose(h, code);
+    await h.clock.advance(999); assert.equal(h.player.retries, 4);
+    await h.clock.advance(1); assert.equal(h.player.retries, 5);
+    for (let i = 0; i < 20; i++) { lose(h, code); await h.clock.advance(2000); }
+    assert.equal(h.player.retries, 25);
+    assert.deepEqual([h.player.unloads, toasts(h).length, h.events.filter(e => e.type === 'error').length], [0, 0, 0], `${code}`);
+  }
+});
+
+test('every other critical error is still reloaded for, and a network error that only warns is not asked for again', async t => {
+  const cases = [critical(BAD_STATUS), critical(1004), critical(HTTP_ERROR, 4), { severity: 2 }, critical(TIMEOUT, 3)];
+  for (const detail of cases) {
+    const h = await harness(t);
+    await h.playback.start(); h.video.currentTime = 35;
+    h.player.emit('error', detail);
+    await h.clock.advance(1000);
+    assert.deepEqual([h.player.unloads, h.player.retries, h.player.loads.at(-1).start], [1, 0, 35], JSON.stringify(detail));
+    assert.equal(toasts(h)[0].message, '播放發生錯誤，正在重試… 1 秒後重試…');
+  }
+  const h = await harness(t);
+  await h.playback.start();
+  h.player.emit('error', { severity: 1, category: NETWORK, code: HTTP_ERROR });
+  await h.clock.advance(5000);
+  assert.deepEqual([h.player.unloads, h.player.retries, toasts(h).length], [0, 0, 0]);
+});
+
+test('a reload cancels the asking for the stream that is pending, and starts it from a second again', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 35;
+  h.player.emit('error', critical(HTTP_ERROR));
+  await h.clock.advance(1000); assert.equal(h.player.retries, 1);
+  h.player.emit('error', critical(HTTP_ERROR)); // asks in two seconds
+  h.player.emit('error', { severity: 2, category: 3, code: 3016 }); // a reload, in one
+  await h.clock.advance(5000);
+  assert.deepEqual([h.player.unloads, h.player.retries], [1, 1]);
+  h.player.emit('error', critical(HTTP_ERROR));
+  await h.clock.advance(1000);
+  assert.equal(h.player.retries, 2);
+});
+
+// linkwatch.mjs: the network's part of a standstill, on its own.
+test('the link watch owes an answer while a request is on its way or the last one got none, and forgets what never ended', async () => {
+  const { createLinkWatch } = await import('./static/player/linkwatch.mjs');
+  let time = 0;
+  const w = createLinkWatch({ now: () => time }), a = {}, b = {};
+  assert.equal(w.owes(), false);
+  w.started(a);
+  assert.equal(w.owes(), true, 'on its way');
+  w.started(b); w.completed(a);
+  assert.equal(w.owes(), true, 'another is still on its way');
+  w.completed(b);
+  assert.equal(w.owes(), false, 'it came');
+  // No answer: owed until one comes.
+  for (const code of [1002, 1003]) {
+    w.started(a); w.failed(a, code, false);
+    assert.equal(w.owes(), true, `${code}`);
+    w.started(b); w.completed(b);
+    assert.equal(w.owes(), false, `${code}, then one came`);
+  }
+  // An answer of another kind, or a request Shaka dropped itself, is not owed.
+  for (const [code, aborted] of [[1001, false], [1004, false], [7001, true], [1002, true], [1003, true]]) {
+    w.started(a); w.failed(a, code, aborted);
+    assert.equal(w.owes(), false, `${code}${aborted ? ', aborted' : ''}`);
+  }
+  // A failure that ends the last request of its kind does not hide an earlier one that got no answer.
+  w.started(a); w.failed(a, 1002, false); w.started(b); w.failed(b, 1001, false);
+  assert.equal(w.owes(), true, 'the last answer to be had was bad, the one before none');
+  w.reset();
+  assert.equal(w.owes(), false);
+  w.started(a); w.failed(a, 1002, false); w.started(b);
+  w.reset();
+  assert.equal(w.owes(), false, 'a load starts over');
+  // A request whose end was never told is forgotten after a minute.
+  w.started(a); time += 60000;
+  assert.equal(w.owes(), true, 'a minute is not over');
+  time += 1;
+  assert.equal(w.owes(), false);
+  w.started(b); time += 59999; w.started(a);
+  assert.equal(w.owes(), true, 'each counts from its own start');
+  time += 2;
+  assert.equal(w.owes(), true, 'the newer is still on its way');
 });
 
 // timeline.mjs: the bar's rules, on its own.
