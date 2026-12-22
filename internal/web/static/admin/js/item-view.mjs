@@ -63,7 +63,7 @@ export function sourceLabel(src) {
   if (!src) return '';
   if (src.origin_type) return fmt.codeText('origin', src.origin_type) || '';
   if (src.poll_targets) {
-    return t('playlistsEnded', fmt.int(src.ended_targets || 0), fmt.int(src.poll_targets));
+    return t('playlistsEnded', fmt.int(src.ended_targets || 0), fmt.int(src.poll_targets), Number(src.poll_targets));
   }
   return '';
 }
@@ -419,9 +419,9 @@ function progressView(set, status) {
   set('cellRate', { hidden: headed });
   set('cellBw', { hidden: headed });
 
-  figure(set, 'cellRate', 'statRate', 'statRateU', live ? fmt.segRate(p.segments_per_sec) : '');
-  figure(set, 'cellBw', 'statBw', 'statBwU', live ? fmt.byteRate(p.bytes_per_sec) : '');
-  figure(set, 'cellStored', 'statBytes', 'statBytesU', running && p && p.bytes_stored != null ? fmt.bytes(p.bytes_stored) : '');
+  figure(set, 'cellRate', 'statRate', 'statRateU', live ? fmt.segRateParts(p.segments_per_sec) : null);
+  figure(set, 'cellBw', 'statBw', 'statBwU', live ? fmt.byteRateParts(p.bytes_per_sec) : null);
+  figure(set, 'cellStored', 'statBytes', 'statBytesU', running && p && p.bytes_stored != null ? fmt.byteParts(p.bytes_stored) : null);
   // The uptime is not 0 when the gateway did not say: a running channel
   // without a start time shows a dash, and one that is not running, nothing.
   set('rowUp', { text: running ? (p && fmt.since(p.started_at)) || '—' : '' });
@@ -430,7 +430,7 @@ function progressView(set, status) {
     set('progMain', { text: headline.main });
     set('progUnit', { text: headline.unit || '' });
     set('progBar', headline.bar || { hidden: true });
-    const text = `${headline.main}${headline.unit ? ` ${headline.unit}` : ''}`;
+    const text = headline.unit ? t('quantity', headline.main, headline.unit) : headline.main;
     // The cell cuts what does not fit; the tooltip has all of it.
     set('cellHead', { attrs: { title: text, 'data-none': headline.main === '—' ? '' : null } });
     return text;
@@ -455,7 +455,7 @@ function progressView(set, status) {
     } else {
       headlineText = head({
         main: `${fmt.int(stored)} / ${fmt.int(total)}`,
-        unit: t('unitSegmentsPct', fmt.pct(stored, total)),
+        unit: t('unitSegmentsPct', fmt.pct(stored, total), total),
         bar: {
           hidden: false,
           attrs: { max: String(total), value: String(Math.min(stored, total)) },
@@ -476,13 +476,13 @@ function progressView(set, status) {
   } else if (mode === 'vod') {
     headlineText = head({
       main: t('progVodDone', fmt.int(stored)),
-      unit: hasTotal && total !== stored ? t('unitSegmentsOfTotal', fmt.int(total)) : t('unitSegments'),
+      unit: hasTotal && total !== stored ? t('unitSegmentsOfTotal', fmt.int(total), total) : t('unitSegments', stored),
     });
   } else if (!live) {
     // An ingest whose total is not known yet: a cumulative count, no bar.
-    headlineText = head({ main: t('progProcessed', fmt.int(stored)), unit: t('unitSegmentsBytes', fmt.bytes(p.bytes_stored || 0)) });
+    headlineText = head({ main: t('progProcessed', fmt.int(stored)), unit: t('unitSegmentsBytes', fmt.bytes(p.bytes_stored || 0), stored) });
   } else {
-    headlineText = t('processedSegments', fmt.int(stored));
+    headlineText = t('processedSegments', fmt.int(stored), stored);
     set('progMain', { text: '' });
     set('progUnit', { text: '' });
     set('progBar', { hidden: true });
@@ -491,7 +491,7 @@ function progressView(set, status) {
   // ── facts line of the detail ──
   // A live channel has no headline to count by, so the detail says how many
   // segments it has handled; the rate is in its row.
-  set('factSegs', { text: live ? t('processedSegments', fmt.int(stored)) : '' });
+  set('factSegs', { text: live ? t('processedSegments', fmt.int(stored), stored) : '' });
   // Live shows the rate in its row, so the line leaves it out.
   const rate = live ? '' : fmt.segRate(p.segments_per_sec);
   const bps = fmt.byteRate(p.bytes_per_sec);
@@ -514,8 +514,8 @@ function progressView(set, status) {
   // Only surface failures and drops when there are some: a permanent "0 failed"
   // is noise that trains the eye to skip the line where it matters.
   const extra = [];
-  if (p.segments_dropped) extra.push(t('segmentsDropped', fmt.int(p.segments_dropped)));
-  if (p.segments_failed) extra.push(t('segmentsFailed', fmt.int(p.segments_failed)));
+  if (p.segments_dropped) extra.push(t('segmentsDropped', fmt.int(p.segments_dropped), Number(p.segments_dropped)));
+  if (p.segments_failed) extra.push(t('segmentsFailed', fmt.int(p.segments_failed), Number(p.segments_failed)));
   set('metaExtra', { text: extra.join(' · ') });
 
   // ── errors ──
@@ -534,15 +534,15 @@ function progressView(set, status) {
 }
 
 /**
- * A formatted quantity such as "1.3 MiB/s" as a figure and a smaller unit, in
- * the cell named cellRef. A quantity that is idle or missing formats as '' and
- * shows as a dash; the cell is marked, so a phone can leave it out.
+ * A quantity such as 1.3 MiB/s, given as its figure and its unit ({ num, unit },
+ * from format.mjs), in the cell named cellRef: the figure, and the unit
+ * smaller. A quantity that is idle or missing is null and shows as a dash; the
+ * cell is marked, so a phone can leave it out.
  */
-function figure(set, cellRef, numRef, unitRef, formatted) {
-  const at = formatted.lastIndexOf(' ');
-  set(numRef, { text: formatted ? formatted.slice(0, at) : '—' });
-  set(unitRef, { text: formatted ? formatted.slice(at + 1) : '' });
-  set(cellRef, { attrs: { 'data-none': formatted ? null : '' } });
+function figure(set, cellRef, numRef, unitRef, parts) {
+  set(numRef, { text: parts ? parts.num : '—' });
+  set(unitRef, { text: parts ? parts.unit : '' });
+  set(cellRef, { attrs: { 'data-none': parts ? null : '' } });
 }
 
 /**
@@ -577,7 +577,7 @@ function historyTrimView(set, cfg, history) {
   const files = limited ? Number(history.trimmed_files) || 0 : 0;
   set('historyTrimmed', {
     hidden: files <= 0,
-    text: files > 0 ? t('historyTrimmed', fmt.int(files), fmt.bytes(history.trimmed_bytes)) : '',
+    text: files > 0 ? t('historyTrimmed', fmt.int(files), fmt.bytes(history.trimmed_bytes), files) : '',
   });
   const over = limited && !!history.over_limit;
   set('historyOver', { hidden: !over, text: over ? t('historyOver') : '' });

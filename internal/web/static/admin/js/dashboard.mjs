@@ -188,15 +188,16 @@ export function markFilter(pills, name) {
  * What the summary beside the page heading and the filter-chip counts say,
  * from one poll's summary. `hot` marks a value that deserves colour: it is
  * true only above zero, since a red 0 would say "act on this" about nothing.
- * Chip counts are keyed 'count.<chip>'. The throughput text is a figure, a
- * space and its unit (the rows' own words, segments/s and MiB/s), or a dash when
- * there is nothing to count.
+ * Chip counts are keyed 'count.<chip>'. The throughput is its text, and its
+ * figure (num) and its unit apart (the rows' own units), or a dash with no
+ * unit when there is nothing to count.
  */
 export function summaryView(s) {
+  const throughput = fmt.byteRateParts(s.bytesPerSec);
   const view = {
     total: { text: fmt.int(s.total), hot: false },
     running: { text: fmt.int(s.running), hot: s.running > 0 },
-    throughput: { text: fmt.byteRate(s.bytesPerSec) || '—', hot: false },
+    throughput: { text: fmt.byteRate(s.bytesPerSec) || '—', ...(throughput || { num: '—', unit: '' }), hot: false },
   };
   const counts = { all: s.total, live: s.live, ingesting: s.ingesting, vod: s.vod, degraded: s.degraded, stopped: s.stopped };
   for (const [key, n] of Object.entries(counts)) view[`count.${key}`] = { text: fmt.int(n), hot: n > 0 };

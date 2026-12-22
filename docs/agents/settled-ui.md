@@ -42,6 +42,8 @@ The interface is in Traditional Chinese. These terms are fixed:
   in the detail, and an ordinary row shows only the number of warnings. Several
   rows may be open.
 - Sorting is frozen between clicks, absent on phones, and reset on reload.
+- The admin page picks its language as the player does: a valid `?lang=`, else
+  this browser's `sluice.lang`, else the browser's languages.
 - A detail takes the row's whole width: what the channel does now and its
   buttons on the left, its lists (keys, Exports, tracks) on the right, and one
   column from 1100 px down. An Export is one line, except on phones.

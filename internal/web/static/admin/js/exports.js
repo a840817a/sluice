@@ -157,7 +157,7 @@ function renderVerdict(p) {
   fillReasons($('exportReasons'), reasons.map(fmt.reasonText));
   $('exportReasonBox').hidden = reasons.length === 0;
   fillList($('exportHoles'), holes.map(h =>
-    t('holeLine', h.rep_id, h.period_id || '', fmt.int(h.count), fmt.holeRanges(h))));
+    t('holeLine', h.rep_id, h.period_id || '', fmt.int(h.count), fmt.holeRanges(h), h.count)));
   $('exportHoleBox').hidden = holes.length === 0;
   $('exportProblems').hidden = reasons.length === 0 && holes.length === 0;
 
@@ -232,6 +232,9 @@ export function renderExports(all, channels) {
 
 export function initExports() {
   const form = $('exportForm');
+
+  // The summary counts the limits the list below it holds.
+  $('exportLimitsSummary').textContent = t('exportLimitsSummary', $('exportLimitsList').children.length);
 
   document.addEventListener('click', e => {
     if (e.target.closest('[data-action="close-export"]')) drawer.close();

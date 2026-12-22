@@ -11,15 +11,24 @@ import { initMenus } from './menu.js';
 import { confirmAction, initDialog } from './dialog.js';
 import { renderDisk } from './disk.js';
 import { announce, clearMsg, clearMsgIf, showMsg } from './toast.js';
-import { t, language, fillTexts } from './i18n.mjs';
+import { t, setLanguage, language, fillTexts } from './i18n.mjs';
+import { languageForPage } from './lang.mjs';
 
-// The markup carries keys, not words: this writes the words of the language in
-// use into the page, and into each <template> once, so every clone comes out
-// with its words. (Choosing the language comes later: the default is used.)
+// The language is chosen before anything is drawn: a valid ?lang=, else this
+// browser's saved preference, else the browser's languages. The markup carries
+// keys, not words: this writes the words of that language into the page, and
+// into each <template> once, so every clone comes out with its words.
+setLanguage(languageForPage({ search: location.search, storage: browserStorage(), languages: navigator.languages }));
 document.documentElement.lang = language();
 document.title = t('pageTitle');
 fillTexts(document);
 document.querySelectorAll('template').forEach(tpl => fillTexts(tpl.content));
+
+// Reading the property can itself throw (storage blocked), and then there is
+// simply no saved preference.
+function browserStorage() {
+  try { return localStorage; } catch (_) { return null; }
+}
 
 // ── poll loop ───────────────────────────────────────────────────────────────
 
@@ -116,14 +125,13 @@ function setCount(key, text) {
 }
 
 /**
- * Writes "figure unit" text with the unit in its own element, so it can be set
- * small without markup in the data.
+ * Writes a figure and its unit, with the unit in its own element, so it can be
+ * set small without markup in the data. The summary view gives them apart.
  */
-function setFigure(key, text) {
+function setFigure(key, { text, num, unit }) {
   const el = document.querySelector(`[data-sum="${key}"]`);
   if (el.dataset.v === text) return;
   el.dataset.v = text;
-  const [num, unit] = text.split(' ');
   el.textContent = '';
   el.append(num);
   if (unit) {
@@ -141,7 +149,7 @@ function renderSummary(s) {
   setSum('running', v.running.text);
   document.querySelector('[data-sum="running"]').classList.toggle('ok', v.running.hot);
   document.querySelector('[data-filter="degraded"]').classList.toggle('none', !v['count.degraded'].hot);
-  setFigure('throughput', v.throughput.text);
+  setFigure('throughput', v.throughput);
 
   for (const chip of ['all', 'live', 'ingesting', 'vod', 'degraded', 'stopped']) {
     setCount(chip, v[`count.${chip}`].text);

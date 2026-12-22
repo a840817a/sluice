@@ -2,7 +2,7 @@
 // each function can be reasoned about (and eyeballed in a console) on its own.
 
 import { codecName, languageName, languageUnknown, qualityName } from './track-names.mjs';
-import { t, language } from './i18n.mjs';
+import { t, hasText, language } from './i18n.mjs';
 
 // The words of a table keyed by a server's code (an error, a reason, a mode)
 // are the catalogue's keys `<table>:<code>`, the code as the server writes it.
@@ -10,12 +10,8 @@ import { t, language } from './i18n.mjs';
 // shown as the code itself, or by the server's own words.
 export function codeText(table, code, ...args) {
   if (code === undefined || code === null || code === '') return null;
-  try {
-    return t(`${table}:${code}`, ...args);
-  } catch (err) {
-    if (String(err.message).startsWith('no text for key')) return null;
-    throw err;
-  }
+  const key = `${table}:${code}`;
+  return hasText(key) ? t(key, ...args) : null;
 }
 
 // One formatter per interface language, made when first used.
@@ -30,30 +26,53 @@ export function int(n) {
 
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 
-/** Human byte size, e.g. 34.2 GiB. */
-export function bytes(n) {
+/** A byte size as its figure and its unit, e.g. { num: '34.2', unit: 'GiB' }. */
+export function byteParts(n) {
   let v = Number(n) || 0;
-  if (v < 1024) return `${Math.round(v)} B`;
+  if (v < 1024) return { num: String(Math.round(v)), unit: 'B' };
   let i = 0;
   while (v >= 1024 && i < BYTE_UNITS.length - 1) {
     v /= 1024;
     i++;
   }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${BYTE_UNITS[i]}`;
+  return { num: v.toFixed(v < 10 ? 1 : 0), unit: BYTE_UNITS[i] };
+}
+
+/** A figure with its unit as the interface language writes them: { num, unit } as one text. */
+export function quantity({ num, unit }) {
+  return t('quantity', num, unit);
+}
+
+/** Human byte size, e.g. 34.2 GiB. */
+export function bytes(n) {
+  return quantity(byteParts(n));
+}
+
+/** Throughput in segments per second as { num, unit }, or null when idle. */
+export function segRateParts(segPerSec) {
+  const v = Number(segPerSec) || 0;
+  if (v <= 0) return null;
+  return { num: v < 10 ? v.toFixed(1) : String(Math.round(v)), unit: t('unitSegPerSec') };
+}
+
+/** Throughput in bytes per second as { num, unit }, or null when idle. */
+export function byteRateParts(bps) {
+  const v = Number(bps) || 0;
+  if (v <= 0) return null;
+  const { num, unit } = byteParts(v);
+  return { num, unit: t('unitBytesPerSec', unit) };
 }
 
 /** Throughput in segments per second, or '' when idle. */
 export function segRate(segPerSec) {
-  const v = Number(segPerSec) || 0;
-  if (v <= 0) return '';
-  return t('segRate', v < 10 ? v.toFixed(1) : String(Math.round(v)));
+  const parts = segRateParts(segPerSec);
+  return parts ? quantity(parts) : '';
 }
 
 /** Throughput in bytes per second, or '' when idle. */
 export function byteRate(bps) {
-  const v = Number(bps) || 0;
-  if (v <= 0) return '';
-  return t('byteRate', bytes(v));
+  const parts = byteRateParts(bps);
+  return parts ? quantity(parts) : '';
 }
 
 /**
@@ -281,7 +300,7 @@ export function holeRanges(hole, limit = 6) {
 export function repOptionLabel(o) {
   const audio = o.kind === 'audio';
   const language = audio ? languageName(o.language) : o.muxed && !languageUnknown(o.language) ? languageName(o.language) : '';
-  const parts = [audio ? '' : qualityName(o.height), language, codecName(o.codec), bytes(o.bytes), t('segmentCount', int(o.segments))];
+  const parts = [audio ? '' : qualityName(o.height), language, codecName(o.codec), bytes(o.bytes), t('segmentCount', int(o.segments), Number(o.segments) || 0)];
   if (o.muxed) parts.push(t('optionMuxed', o.audio_codec ? codecName(o.audio_codec) : ''));
   if (o.encrypted) parts.push(t('optionEncrypted'));
   parts.push(o.rep_id);

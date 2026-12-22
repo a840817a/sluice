@@ -33,8 +33,8 @@ const SPECS = {
       : [t('restartBodyLive'), t('startBodyLive')];
     return {
       ask: { title: t('askActionTitle', label, name), body: [status.running ? restarts : starts] },
-      done: t('actionDone', label),
-      failed: t('actionFailedLead', label),
+      done: status.running ? t('actionDoneRestart') : t('actionDoneStart'),
+      failed: status.running ? t('actionFailedRestart') : t('actionFailedStart'),
     };
   },
 

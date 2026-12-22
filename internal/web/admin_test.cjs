@@ -181,9 +181,10 @@ const itemsImports = { './api.js': { exportFileURL: id => `/admin/api/exports/${
 // motion sees the DOM as it was before there was any; the tests of the motion
 // give their own (`manualTimers`).
 const syncTimers = { setTimeout: fn => { fn(); return 0; }, clearTimeout() {} };
-let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer, i18nNs, zhWords;
+let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer, i18nNs, langNs, zhWords;
 before(async () => {
   i18nNs = await import('./static/admin/js/i18n.mjs');
+  langNs = await import('./static/admin/js/lang.mjs');
   zhWords = (await import('./static/admin/js/i18n/zh-Hant.mjs')).default;
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
     trackSpec: [['TrackStats']], reasonText: [['Reason']], exportErrorText: [['Failure']],
@@ -231,6 +232,10 @@ before(async () => {
     './item-view.mjs': itemViewModule, './export-drawer.mjs': exportDrawer, './format.mjs': fmt,
   });
 });
+// What main.js reads from the browser to choose its language: the tests run in
+// zh-Hant, the language of a browser that says Chinese. A test of the choice
+// gives its own.
+const pageGlobals = ({ search = '', storage, languages = ['zh-TW'] } = {}) => ({ location: { search }, navigator: { languages }, localStorage: storage });
 // What itemView writes to each ref of channel c, titled T.
 const view = status => itemView('c', { title: 'T' }, status).refs;
 // What the page scripts' tests share: the harness, fakeEl, deferred and plain.
@@ -4397,9 +4402,9 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   const document = { getElementById: node, querySelector: node, querySelectorAll: () => [], documentElement: {}, createElement: fakeEl, hidden: false, addEventListener() {} };
   const noop = () => {};
   harness('admin/js/main.js', {
-    document,
+    document, ...pageGlobals(),
     imports: {
-      './i18n.mjs': i18nNs,
+      './i18n.mjs': i18nNs, './lang.mjs': langNs,
       './api.js': {
         listChannels: async signal => { seen.channels = signal; return { c: { config: {}, status: { running: false } } }; },
         listExports: async () => [],
@@ -4834,9 +4839,9 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   let opts = null, polls = 0;
   const said = [];
   harness('admin/js/main.js', {
-    document,
+    document, ...pageGlobals(),
     imports: {
-      './i18n.mjs': i18nNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
+      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
       './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
@@ -5385,12 +5390,17 @@ test('the stylesheet fades overlays and the toast both ways with transitions, ta
 // The admin page's words are one catalogue (js/i18n/zh-Hant.mjs), looked up
 // through t() from js/i18n.mjs when they are used. The tests above run in
 // zh-Hant, the default, and assert its words as they always were. These tests
-// hold the catalogue to its shape: no Chinese outside it, a text for every key
-// the markup or the code names, no key nobody uses, the shared modules in step
-// with the player's copies, and each sentence that takes values said whole.
+// hold the catalogues to their shape: no Chinese or Japanese outside them, a
+// text for every key the markup or the code names, no key nobody uses, the
+// shared modules in step with the player's copies, and each sentence that
+// takes values said whole, in each of the three languages.
 const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
 const ADMIN_DIR = `${__dirname}/static/admin`;
 const CATALOGUE_FILE = `${ADMIN_DIR}/js/i18n/zh-Hant.mjs`;
+const CATALOGUE_FILES = ['zh-Hant', 'en', 'ja'].map(code => `${ADMIN_DIR}/js/i18n/${code}.mjs`);
+// The interface language is a module-level setting: a test that changes it, and one
+// that fails half way, must not leave the next in English.
+afterEach(() => i18nNs.setLanguage('zh-Hant'));
 const adminScripts = () => {
   const found = [];
   const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).forEach(e => {
@@ -5400,7 +5410,7 @@ const adminScripts = () => {
   walk(`${ADMIN_DIR}/js`);
   return found;
 };
-const codeScripts = () => adminScripts().filter(f => f !== CATALOGUE_FILE);
+const codeScripts = () => adminScripts().filter(f => !CATALOGUE_FILES.includes(f));
 const rawIndexHTML = () => fs.readFileSync(`${ADMIN_DIR}/index.html`, 'utf8');
 // The keys the markup names: data-t="key" for text, data-t-<attribute>="key" for an attribute.
 const markupKeys = () => [...rawIndexHTML().matchAll(/\bdata-t(?:-[\w-]+)?="([^"]+)"/g)].map(m => m[1]);
@@ -5415,12 +5425,14 @@ const TABLE_LOOKUPS = {
   hold: /codeText\('hold'/, group: /t\(`group:\$\{key\}`\)/,
 };
 
-test('no Chinese is left in the markup, the stylesheet or the code outside the catalogue', () => {
+test('no Chinese or Japanese is left in the markup, the stylesheet or the code outside the zh-Hant and ja catalogues', () => {
   const files = adminScripts();
   assert.ok(files.length > 15 && files.includes(CATALOGUE_FILE), 'the admin scripts were found');
-  const left = [...codeScripts(), `${ADMIN_DIR}/index.html`, `${ADMIN_DIR}/admin.css`].filter(f => CJK.test(fs.readFileSync(f, 'utf8')));
+  assert.equal(files.filter(f => CATALOGUE_FILES.includes(f)).length, 3, 'and the three catalogues');
+  const own = CATALOGUE_FILES.filter(f => !f.endsWith('/en.mjs'));
+  const left = [...files.filter(f => !own.includes(f)), `${ADMIN_DIR}/index.html`, `${ADMIN_DIR}/admin.css`].filter(f => CJK.test(fs.readFileSync(f, 'utf8')));
   assert.deepEqual(left, []);
-  assert.ok(CJK.test(fs.readFileSync(CATALOGUE_FILE, 'utf8')), 'and the catalogue is where the words are');
+  for (const f of own) assert.ok(CJK.test(fs.readFileSync(f, 'utf8')), `${f} is where its words are`);
 });
 
 test('every key the markup or the code names has a text, and the filler and the lookup throw for one that has none', () => {
@@ -5438,7 +5450,7 @@ test('every key the markup or the code names has a text, and the filler and the 
   assert.throws(() => t('noSuchKey'), /noSuchKey/);
   assert.throws(() => setLanguage('fr'), /fr/);
   assert.equal(language(), 'zh-Hant', 'a refused language changes nothing');
-  assert.deepEqual([...LANGUAGES], ['zh-Hant']);
+  assert.deepEqual([...LANGUAGES], ['zh-Hant', 'en', 'ja']);
   // The filler writes the words in: the text, and an attribute.
   const written = { text: null, attrs: {} };
   const both = {
@@ -5460,9 +5472,9 @@ test('main.js writes the words into the page and into every template at start-up
     querySelectorAll: sel => (sel === 'template' ? [{ content }] : []), querySelectorAllCalls: 0,
   };
   harness('admin/js/main.js', {
-    document,
+    document, ...pageGlobals(),
     imports: {
-      './i18n.mjs': i18nNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
       './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
@@ -5494,7 +5506,7 @@ test('every catalogue key is used: named by the markup or the code, or looked up
 
 test('the admin page keeps its own copies of i18n.mjs and lang.mjs in step with the player', () => {
   // The pages are served from different roots, so each has its own copy. What may differ: the header
-  // comment, and the catalogues the language table imports (the player has three, the admin page one for now).
+  // comment, and the catalogues the language table imports (each page has its own).
   const normalise = text => text
     .replace(/^(\/\/[^\n]*\n)+/, '')
     .replace(/^import \w+ from '\.\/i18n\/[^']+';\n/gm, '')
@@ -5522,8 +5534,9 @@ const SENTENCES = {
   ingestHeld: [[['磁碟空間不足', '12-22 15:25'], '擷取暫停：磁碟空間不足（自 12-22 15:25 起）'], [['', ''], '擷取暫停']],
   startFailed: [[['12-22 15:25'], '上次啟動失敗（12-22 15:25）'], [[''], '上次啟動失敗']],
   warnCount: [[[3], '3 則警告']],
-  segRate: [[['3.2'], '3.2 段/秒']],
-  byteRate: [[['1.3 MiB'], '1.3 MiB/秒']],
+  quantity: [[['3.2', '段/秒'], '3.2 段/秒'], [['1.3', 'MiB/秒'], '1.3 MiB/秒']],
+  unitBytesPerSec: [[['MiB'], 'MiB/秒']],
+  unitSegments: [[[75], '段']],
   unitSegmentsPct: [[[42], '段（42%）']],
   unitSegmentsOfTotal: [[['1,200'], '/ 1,200 段']],
   unitSegmentsBytes: [[['3.0 GiB'], '段 · 3.0 GiB']],
@@ -5557,8 +5570,6 @@ const SENTENCES = {
   vodWarningFailed: [[[2], '轉成 VOD 失敗，過程中有 2 個問題。']],
   vodWarningDone: [[[2], '已轉成 VOD，但過程中有 2 個問題，部分內容可能無法播放，或在重啟後遺失。']],
   askActionTitle: [[['重啟', '體育台'], '重啟「體育台」？']],
-  actionDone: [[['重啟'], '已重啟']],
-  actionFailedLead: [[['重啟'], '重啟失敗']],
   stopTitle: [[['體育台'], '停止「體育台」？']],
   vodTitle: [[['體育台'], '把「體育台」轉成 VOD？']],
   vodRetryTitle: [[['體育台'], '再試一次把「體育台」轉成 VOD？']],
@@ -5581,6 +5592,7 @@ const SENTENCES = {
     [[false], '「保留多少歷史」改為「只保留直播視窗」：頻道重新啟動後，一存入新片段就會刪除直播視窗以外的舊片段。'],
     [[true], '「保留多少歷史」改為「只保留直播視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除直播視窗以外的舊片段。'],
   ],
+  exportLimitsSummary: [[[3], '匯出限制（3）']],
   holeLine: [[['v1', 'p1', '1,000', '#3–5、#9'], '軌道 v1，時段 p1：缺 1,000 段（#3–5、#9）'], [['v1', '', '2', '#3'], '軌道 v1：缺 2 段（#3）']],
   holeRanges: [[[['#3–5', '#9'], false], '#3–5、#9'], [[['#1', '#2'], true], '#1、#2…']],
   sizeLine: [[['2.0 GiB', '10 GiB'], '預估最多 2.0 GiB · 可用空間 10 GiB'], [['2.0 GiB', ''], '預估最多 2.0 GiB · 可用空間未知']],
@@ -5614,6 +5626,605 @@ test('every sentence of the catalogue that takes values says, whole, what the pa
   for (const [key, cases] of Object.entries(SENTENCES)) {
     for (const [args, expected] of cases) assert.equal(i18nNs.t(key, ...args), expected, `${key}(${JSON.stringify(args)})`);
   }
+});
+
+// ── The three languages of the admin page ───────────────────────────────────
+// en and ja have the keys of zh-Hant, in the same shapes; what they say is held
+// whole, below, for every sentence that takes values and for the page's rows.
+const loadCatalogues = async () => ({
+  'zh-Hant': zhWords,
+  en: (await import('./static/admin/js/i18n/en.mjs')).default,
+  ja: (await import('./static/admin/js/i18n/ja.mjs')).default,
+});
+// A function of the catalogue called with real values, for each language that
+// takes them. [args, en, ja] and, where a value passed in is itself a word of
+// the interface (a label, a lead), [args, en, ja, jaArgs]. A count a sentence
+// pluralises on follows the formatted number it prints, as the page passes it.
+const SAY = {
+  diskFreeLabelOf: [[['500 GiB'], 'Disk free (of 500 GiB)', 'ディスク空き（全体 500 GiB）']],
+  leftoverBoth: [[['1.0 KiB', '2.0 KiB'], 'Data 1.0 KiB · Export 2.0 KiB', 'データ 1.0 KiB · Export 2.0 KiB']],
+  leftoverExport: [[['2.0 KiB'], 'Export 2.0 KiB', 'Export 2.0 KiB']],
+  lowSpaceWarn: [
+    [['12 GiB', '20 GiB'], 'Low disk space: 12 GiB free, below the warning threshold of 20 GiB', 'ディスクの空き容量が少なくなっています：空き 12 GiB、警告のしきい値 20 GiB を下回っています'],
+    [['', '20 GiB'], 'Low disk space: below the warning threshold of 20 GiB', 'ディスクの空き容量が少なくなっています：警告のしきい値 20 GiB を下回っています'],
+  ],
+  lowSpaceHeld: [
+    [['1.0 GiB', '5.0 GiB'], 'Not enough disk space (1.0 GiB free), so ingest is paused on all channels. Stored content stays playable and nothing is deleted. Ingest resumes automatically once free space is back to 5.0 GiB.',
+      'ディスクの空き容量が不足しています（空き 1.0 GiB）。すべてのチャンネルの取得を一時停止しました。保存済みのコンテンツは再生でき、データは削除されません。空き容量が 5.0 GiB に戻ると自動で再開します。'],
+    [['', '5.0 GiB'], 'Not enough disk space, so ingest is paused on all channels. Stored content stays playable and nothing is deleted. Ingest resumes automatically once free space is back to 5.0 GiB.',
+      'ディスクの空き容量が不足しています。すべてのチャンネルの取得を一時停止しました。保存済みのコンテンツは再生でき、データは削除されません。空き容量が 5.0 GiB に戻ると自動で再開します。'],
+  ],
+  playlistsEnded: [[['1', '3', 3], '1/3 playlists ended', '1/3 件のプレイリストが終了'], [['1', '1', 1], '1/1 playlist ended', '1/1 件のプレイリストが終了']],
+  ingestHeld: [
+    [['Low disk space', '12-22 15:25'], 'Ingest paused: Low disk space (since 12-22 15:25)', '取得を一時停止：ディスク容量不足（12-22 15:25 から）', ['ディスク容量不足', '12-22 15:25']],
+    [['', ''], 'Ingest paused', '取得を一時停止'],
+  ],
+  startFailed: [[['12-22 15:25'], 'Last start failed (12-22 15:25)', '前回の起動に失敗（12-22 15:25）'], [[''], 'Last start failed', '前回の起動に失敗']],
+  warnCount: [[[1], '1 warning', '警告 1 件'], [[2], '2 warnings', '警告 2 件']],
+  quantity: [[['3.2', 'seg/s'], '3.2 seg/s', '3.2 セグメント/秒', ['3.2', 'セグメント/秒']]],
+  unitBytesPerSec: [[['MiB'], 'MiB/s', 'MiB/秒']],
+  unitSegments: [[[1], 'segment', 'セグメント'], [[75], 'segments', 'セグメント']],
+  unitSegmentsPct: [[[30, 4000], 'segments (30%)', 'セグメント（30%）'], [[100, 1], 'segment (100%)', 'セグメント（100%）']],
+  unitSegmentsOfTotal: [[['1,200', 1200], '/ 1,200 segments', '/ 1,200 セグメント'], [['1', 1], '/ 1 segment', '/ 1 セグメント']],
+  unitSegmentsBytes: [[['3.0 GiB', 75], 'segments · 3.0 GiB', 'セグメント · 3.0 GiB'], [['2.0 KiB', 1], 'segment · 2.0 KiB', 'セグメント · 2.0 KiB']],
+  progVodDone: [[['1,200'], 'Done · 1,200', '完了 · 1,200']],
+  progProcessed: [[['1,200'], 'Processed 1,200', '処理済み 1,200']],
+  processedSegments: [[['48,213', 48213], 'Processed 48,213 segments', '処理済み 48,213 セグメント'], [['1', 1], 'Processed 1 segment', '処理済み 1 セグメント']],
+  rateWithBytes: [[['3.2 seg/s', '1.3 MiB/s'], '3.2 seg/s (1.3 MiB/s)', '3.2 セグメント/秒（1.3 MiB/秒）', ['3.2 セグメント/秒', '1.3 MiB/秒']]],
+  etaRemaining: [[['5 min'], 'About 5 min left', '残り約 5 分', ['5 分']]],
+  queueDepth: [[['4'], 'Queue 4', 'キュー 4']],
+  uptime: [[['2 h 5 min'], 'Uptime 2 h 5 min', '稼働時間 2 時間 5 分', ['2 時間 5 分']]],
+  segmentsDropped: [[['1', 1], 'Dropped 1 segment', '破棄 1 セグメント'], [['2', 2], 'Dropped 2 segments', '破棄 2 セグメント']],
+  segmentsFailed: [[['1', 1], 'Failed 1 time', '失敗 1 回'], [['3', 3], 'Failed 3 times', '失敗 3 回']],
+  durSeconds: [[[45], '45 s', '45 秒']],
+  durDays: [[[2], '2 d', '2 日']],
+  durDaysHours: [[[2, 3], '2 d 3 h', '2 日 3 時間']],
+  durHours: [[[3], '3 h', '3 時間']],
+  durHoursMinutes: [[[3, 5], '3 h 5 min', '3 時間 5 分']],
+  durMinutes: [[[5], '5 min', '5 分']],
+  historyLimited: [[[['7 d', '500 GiB']], 'Limit 7 d · 500 GiB', '上限 7 日 · 500 GiB', [['7 日', '500 GiB']]], [[['500 GiB']], 'Limit 500 GiB', '上限 500 GiB']],
+  historyTrimmed: [[['1', '1.0 GiB', 1], 'Deleted 1 old segment (1.0 GiB)', '古いセグメントを 1 個削除（1.0 GiB）'], [['3', '1.0 GiB', 3], 'Deleted 3 old segments (1.0 GiB)', '古いセグメントを 3 個削除（1.0 GiB）']],
+  tracksSummary: [[[2], 'Per-track details (2)', 'トラック別の詳細（2）']],
+  exportsSummary: [[[1], 'Exports (1)', 'エクスポートファイル（1）']],
+  keysSummary: [[[2], 'Decryption keys (2)', '復号キー（2）']],
+  technicalDetail: [[['boom'], 'Technical details: boom', '技術的な詳細：boom']],
+  decryptLine: [
+    [['1', 'video', 'The decryption keys for these KIDs are missing.', ['k1', 'k2']], 'Decryption warning (period 1, track group video): The decryption keys for these KIDs are missing. (KID: k1, k2)',
+      '復号の警告（ピリオド 1、トラックグループ video）：これらの KID の復号キーがありません。（KID：k1、k2）', ['1', 'video', 'これらの KID の復号キーがありません。', ['k1', 'k2']]],
+    [['', '', 'It cannot be decrypted.', []], 'Decryption warning: It cannot be decrypted.', '復号の警告：復号できません。', ['', '', '復号できません。', []]],
+  ],
+  segmentErrorLine: [
+    [['Downloading a segment failed', 'v1', 7], 'Latest segment error: Downloading a segment failed (v1 #7)', '直近のセグメントエラー：セグメントのダウンロードに失敗（v1 #7）', ['セグメントのダウンロードに失敗', 'v1', 7]],
+    [['Processing a segment failed', '', 0], 'Latest segment error: Processing a segment failed', '直近のセグメントエラー：セグメントの処理に失敗', ['セグメントの処理に失敗', '', 0]],
+  ],
+  vodWarningFailed: [[[1], 'VOD conversion failed, with 1 problem along the way.', 'VOD 変換に失敗しました。途中で 1 件の問題がありました。'], [[2], 'VOD conversion failed, with 2 problems along the way.', 'VOD 変換に失敗しました。途中で 2 件の問題がありました。']],
+  vodWarningDone: [
+    [[1], 'Converted to VOD, but with 1 problem along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 1 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
+    [[2], 'Converted to VOD, but with 2 problems along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 2 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
+  ],
+  askActionTitle: [[['Restart', 'Sports'], 'Restart "Sports"?', '「Sports」を再起動しますか？', ['再起動', 'Sports']]],
+  stopTitle: [[['Sports'], 'Stop "Sports"?', '「Sports」を停止しますか？']],
+  vodTitle: [[['Sports'], 'Convert "Sports" to VOD?', '「Sports」を VOD に変換しますか？']],
+  vodRetryTitle: [[['Sports'], 'Try converting "Sports" to VOD again?', '「Sports」の VOD 変換をもう一度試しますか？']],
+  restoreTitle: [[['Sports'], 'Restore "Sports" to live?', '「Sports」をライブに戻しますか？']],
+  restartNote: [[[['Source URL', 'Maximum age']], 'Saving restarts this channel (Source URL, Maximum age changed), and playback is briefly interrupted.',
+    '保存するとこのチャンネルを再起動します（ソース URL、最長保持期間 を変更）。再生は一時的に中断されます。', [['ソース URL', '最長保持期間']]]],
+  channelAdded: [[['Sports'], 'Channel "Sports" added', 'チャンネル「Sports」を追加しました']],
+  savedRestartedFields: [[[['Source URL']], 'Saved and restarted (Source URL changed)', '保存して再起動しました（ソース URL を変更）', [['ソース URL']]]],
+  fixField: [[['Could not save', 'Source URL'], 'Could not save: please fix "Source URL".', '保存できません：「ソース URL」を修正してください。', ['保存できません', 'ソース URL']]],
+  keysAdded: [[[1], 'Added 1 key', 'キーを 1 個追加しました'], [[2], 'Added 2 keys', 'キーを 2 個追加しました']],
+  saveDeleteTitle: [[['Sports'], 'Save "Sports" and delete old segments?', '「Sports」を保存し、古いセグメントを削除しますか？']],
+  historyToLimited: [
+    [[false], '"How much history to keep" changes to "Limited": after the channel restarts, segments over the limit are deleted within about a minute.',
+      '「履歴の保持量」を「上限あり」に変更します：チャンネルの再起動後、約 1 分以内に上限を超えた古いセグメントが削除されます。'],
+    [[true], '"How much history to keep" changes to "Limited": this takes effect once the channel is restored to live, and then segments over the limit are deleted within about a minute.',
+      '「履歴の保持量」を「上限あり」に変更します：この設定はチャンネルをライブに戻したあとに有効になり、その後約 1 分以内に上限を超えた古いセグメントが削除されます。'],
+  ],
+  historyLowered: [
+    [[false], 'Lowering the limit: after the channel restarts, segments over the new limit are deleted within about a minute.', '上限を下げます：チャンネルの再起動後、約 1 分以内に新しい上限を超えた古いセグメントが削除されます。'],
+    [[true], 'Lowering the limit: this takes effect once the channel is restored to live, and then segments over the new limit are deleted within about a minute.',
+      '上限を下げます：この設定はチャンネルをライブに戻したあとに有効になり、その後約 1 分以内に新しい上限を超えた古いセグメントが削除されます。'],
+  ],
+  historyToWindow: [
+    [[false], '"How much history to keep" changes to "Live window only": after the channel restarts, segments outside the live window are deleted as soon as a new segment is stored.',
+      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：チャンネルの再起動後、新しいセグメントを保存した時点でライブウィンドウより外の古いセグメントが削除されます。'],
+    [[true], '"How much history to keep" changes to "Live window only": this takes effect once the channel is restored to live, and then segments outside the live window are deleted as soon as a new segment is stored.',
+      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：この設定はチャンネルをライブに戻したあとに有効になり、その後新しいセグメントを保存した時点でライブウィンドウより外の古いセグメントが削除されます。'],
+  ],
+  exportLimitsSummary: [[[3], 'Export limits (3)', 'エクスポートの制限（3）']],
+  holeLine: [
+    [['v1', 'p1', '1,000', '#3–5, #9', 1000], 'Track v1, period p1: 1,000 segments missing (#3–5, #9)', 'トラック v1、ピリオド p1：1,000 セグメントが欠落（#3–5、#9）', ['v1', 'p1', '1,000', '#3–5、#9', 1000]],
+    [['v1', '', '1', '#3', 1], 'Track v1: 1 segment missing (#3)', 'トラック v1：1 セグメントが欠落（#3）'],
+  ],
+  holeRanges: [[[['#3–5', '#9'], false], '#3–5, #9', '#3–5、#9'], [[['#1', '#2'], true], '#1, #2…', '#1、#2…']],
+  sizeLine: [[['2.0 GiB', '10 GiB'], 'Estimated up to 2.0 GiB · free space 10 GiB', '最大 2.0 GiB と推定 · 空き容量 10 GiB'], [['2.0 GiB', ''], 'Estimated up to 2.0 GiB · free space unknown', '最大 2.0 GiB と推定 · 空き容量は不明']],
+  estimatedMax: [[['2.0 GiB'], 'Estimated up to 2.0 GiB', '最大 2.0 GiB と推定']],
+  segmentCount: [[['1', 1], '1 segment', '1 セグメント'], [['1,800', 1800], '1,800 segments', '1,800 セグメント']],
+  optionMuxed: [[['AAC'], 'Muxed (embedded audio AAC)', '映像・音声一体（埋め込み音声 AAC）'], [[''], 'Muxed (embedded audio)', '映像・音声一体（埋め込み音声）']],
+  includedLine: [
+    [['Video', '', '1080p · H.264 · v1080'], 'Video: 1080p · H.264 · v1080', '映像：1080p · H.264 · v1080', ['映像', '', '1080p · H.264 · v1080']],
+    [['Audio', 'v-mux', 'English · AAC'], 'Audio (embedded in v-mux): English · AAC', '音声（v-mux に埋め込み）：英語 · AAC', ['音声', 'v-mux', '英語 · AAC']],
+  ],
+  exportLineRunning: [[[42, '1.0 GiB', '2.0 GiB'], 'Exporting 42% · 1.0 GiB / 2.0 GiB', 'エクスポート中 42% · 1.0 GiB / 2.0 GiB']],
+  exportLineDone: [[['2.0 KiB'], 'Export completed · 2.0 KiB', 'エクスポート完了 · 2.0 KiB']],
+  exportLineFailed: [[['The disk is full; free up some space and export again'], 'Export failed: The disk is full; free up some space and export again',
+    'エクスポート失敗：ディスクがいっぱいです。容量を空けてからエクスポートし直してください', ['ディスクがいっぱいです。容量を空けてからエクスポートし直してください']]],
+  exportLineOther: [[['Queued'], 'Export queued', 'エクスポート待機中', ['待機中']]],
+  exportFailedUnknown: [[['x'], 'Unknown error (x)', '不明なエラー（x）']],
+  sentenceList: [[[['A', 'B']], 'A; B', 'A；B']],
+  reasonAt: [
+    [['Unsupported codec', 'v1', 'p1'], 'Unsupported codec (track v1, period p1)', '対応していないコーデックです（トラック v1、ピリオド p1）', ['対応していないコーデックです', 'v1', 'p1']],
+    [['x', 'v1', ''], 'x (track v1)', 'x（トラック v1）'], [['x', '', 'p1'], 'x (period p1)', 'x（ピリオド p1）'],
+  ],
+  exportCancelBody: [[['a.mp4'], 'What has been written of "a.mp4" is deleted, and exporting again starts from the beginning.', '「a.mp4」のこれまでに書き込んだ分は削除され、もう一度エクスポートするには最初からやり直しになります。']],
+  exportDeleteBody: [[['a.mp4'], '"a.mp4" is removed from disk and cannot be recovered.', '「a.mp4」はディスクから削除され、元に戻せません。']],
+  pollBadResponse: [[['HTTP 502'], 'Unexpected gateway response (HTTP 502)', 'gateway の応答が異常です（HTTP 502）']],
+  causeWithDetail: [[['Could not get the channel status', 'boom'], 'Could not get the channel status: boom', 'チャンネルの状態を取得できません：boom', ['チャンネルの状態を取得できません', 'boom']]],
+  willRetry: [[['Getting the channel status timed out'], 'Getting the channel status timed out; will keep retrying…', 'チャンネルの状態の取得がタイムアウトしました。再試行を続けます…', ['チャンネルの状態の取得がタイムアウトしました']]],
+  'error:content_keys/malformed_key': [[[1], 'Key 1 is not valid: one kid:key per line, each 32 hex digits.', '1 組目のキーの形式が正しくありません。1 行に 1 組の kid:key で、それぞれ 32 桁の 16 進数です。']],
+  'error:content_keys/duplicate_kid': [[[3], 'The KID of key 3 repeats an earlier one.', '3 組目のキーの KID が前のものと重複しています。']],
+  'error:content_keys/key_exists': [[[2], 'The KID of key 2 already has a key and cannot be changed.', '2 組目のキーの KID にはすでにキーがあり、変更できません。']],
+  withLead: [[['Restart failed', 'This channel was not found; it may have been deleted.'], 'Restart failed: This channel was not found; it may have been deleted.',
+    '再起動失敗：このチャンネルが見つかりません。すでに削除された可能性があります。', ['再起動失敗', 'このチャンネルが見つかりません。すでに削除された可能性があります。']]],
+  leadOnly: [[['Restart failed'], 'Restart failed.', '再起動失敗。', ['再起動失敗']]],
+};
+// Each call of SAY, per language: [key, args, expected].
+const sayCases = code => Object.entries(SAY).flatMap(([key, cases]) => cases.map(([args, en, ja, jaArgs]) =>
+  code === 'en' ? [key, args, en] : [key, jaArgs || args, ja]));
+const functionKeys = c => Object.keys(c['zh-Hant']).filter(k => typeof c['zh-Hant'][k] === 'function');
+// Every text of a catalogue: the strings, and each function called with its samples.
+const textsOfCatalogue = (c, code) => [
+  ...Object.entries(c[code]).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, v, []]),
+  ...sayCases(code).map(([key, args]) => [key, c[code][key](...args), args]),
+];
+
+test('the three catalogues have the same keys, a key is a function in all three or in none, with the same parameters, and each function has samples', async () => {
+  const c = await loadCatalogues();
+  const keys = Object.keys(c['zh-Hant']).sort();
+  assert.ok(keys.length > 350, 'the catalogue was read');
+  for (const code of ['en', 'ja']) assert.deepEqual(Object.keys(c[code]).sort(), keys, code);
+  for (const key of keys) {
+    const shapes = Object.values(c).map(cat => (typeof cat[key] === 'function' ? cat[key].length : null));
+    assert.equal(new Set(shapes).size, 1, `${key}: ${shapes}`);
+    assert.ok(['string', 'function'].includes(typeof c['zh-Hant'][key]), key);
+  }
+  assert.deepEqual(Object.keys(SAY).sort(), functionKeys(c).sort(), 'a function has no sample, or a sample has no function');
+  for (const key of Object.keys(SAY)) for (const [args] of SAY[key]) assert.equal(args.length, c['zh-Hant'][key].length, `${key}: a sample gives every parameter`);
+  // Every key the markup or the code names is in all three (the zh-Hant case is tested above).
+  for (const key of [...markupKeys(), ...codeKeys()]) for (const code of ['en', 'ja']) assert.ok(Object.hasOwn(c[code], key), `${code} lacks ${key}`);
+});
+
+// Texts that are the same in Traditional Chinese and in Japanese, for the samples above: the same
+// two characters (停止, 字幕, 失敗, 正常, 異常, 中止, 容量上限, a figure with 分 or 秒), Latin
+// words both pages keep (VOD, Export), and a sentence that only joins its values with the
+// full-width punctuation both use (、 ： （ ）, a slash), where the values are the same.
+const SAME_IN_JAPANESE = [
+  'abort', 'actionStop', 'causeWithDetail', 'durMinutes', 'durSeconds', 'exportFailedPlain', 'exportState:failed', 'field:history_max_bytes',
+  'group:healthy', 'historyLimited', 'holeRanges', 'leadOnly', 'leftoverExport', 'media:subtitle', 'media:text', 'mode:degraded', 'mode:vod',
+  'quantity', 'rateWithBytes', 'sentenceList', 'stopFailed', 'unitBytesPerSec', 'withLead',
+];
+
+test('en has no Chinese, Japanese or full-width character, and ja repeats no Traditional Chinese text but a short list of the same words', async () => {
+  const c = await loadCatalogues();
+  for (const [key, text] of textsOfCatalogue(c, 'en')) {
+    assert.ok(!CJK.test(text), `en ${key}: ${text}`);
+    assert.ok(text.trim(), `en ${key} is empty`);
+  }
+  const zh = new Map();
+  for (const [key, text, args] of textsOfCatalogue(c, 'ja')) {
+    assert.ok(text.trim(), `ja ${key} is empty`);
+    // Chinese, called with the values Japanese was: the same word or the same words in both?
+    zh.set(key, typeof c['zh-Hant'][key] === 'function' ? c['zh-Hant'][key](...args) : c['zh-Hant'][key]);
+  }
+  const same = [...new Set(textsOfCatalogue(c, 'ja').filter(([key, text]) => zh.get(key) === text).map(([key]) => key))];
+  assert.deepEqual(same.sort(), [...SAME_IN_JAPANESE].sort());
+  // ja leaves in Latin letters what the Chinese page does: its words are Japanese, not copied from the Chinese page.
+  assert.ok(textsOfCatalogue(c, 'ja').filter(([, text]) => /[\u3040-\u30ff]/.test(text)).length > 300, 'ja is mostly kana');
+});
+
+test('every sentence that takes values, whole, in English and in Japanese; the English plurals settle themselves', async () => {
+  const { t, setLanguage } = i18nNs;
+  for (const code of ['en', 'ja']) {
+    setLanguage(code);
+    for (const [key, args, expected] of sayCases(code)) assert.equal(t(key, ...args), expected, `${code} ${key}(${JSON.stringify(args)})`);
+  }
+  // The English cases name both numbers of a count; the plural never depends on the formatted text.
+  setLanguage('en');
+  assert.deepEqual([0, 1, 2].map(n => t('warnCount', n)), ['0 warnings', '1 warning', '2 warnings']);
+  assert.deepEqual([[0, '0'], [1, '1'], [1200, '1,200']].map(([n, shown]) => t('segmentCount', shown, n)), ['0 segments', '1 segment', '1,200 segments']);
+});
+
+test('the server\'s codes read as text in every language: its errors, Export reasons and failures, channel modes and Export states', async () => {
+  const { setLanguage } = i18nNs;
+  const c = await loadCatalogues();
+  const serverErrors = new Set(names.errors.map(errorKey));
+  const exportCodes = new Set([...names.export_reason_codes, ...names.export_failure_codes]);
+  for (const code of Object.keys(c)) {
+    setLanguage(code);
+    // An error: a text of its own (the server's words only as the detail), unless it is one the operator does not meet.
+    for (const err of names.errors) {
+      const key = errorKey(err);
+      const f = fmt.failureText('', { message: 'server words', code: err.code, field: err.field, item: 1 });
+      if (NO_TEXT[key]) { assert.equal(f.detail, 'server words', `${code} ${key} has text now`); continue; }
+      assert.equal(f.detail, '', `${code} ${key} has no text`);
+      assert.ok(f.text && !f.text.includes(err.code), `${code} ${key} reads as ${JSON.stringify(f.text)}`);
+    }
+    // An Export's reason or failure.
+    for (const exportCode of exportCodes) {
+      for (const err of [{ code: exportCode }, { code: exportCode, detail: 'd' }]) {
+        const { text } = fmt.exportErrorText(err);
+        assert.ok(text && !text.includes(exportCode), `${code} ${exportCode} renders as ${JSON.stringify(text)}`);
+      }
+    }
+    for (const mode of names.modes) assert.notEqual(fmt.modeLabel(mode), mode, `${code} ${mode} has no label`);
+    for (const state of names.export_states) assert.notEqual(fmt.exportStateLabel(state), state, `${code} ${state} has no label`);
+    // The tables hold only codes the server has, written as it writes them, and the same codes in each language.
+    const codes = table => Object.keys(c[code]).filter(k => k.startsWith(`${table}:`)).map(k => k.slice(table.length + 1));
+    for (const e of codes('error')) assert.ok(serverErrors.has(e) || e === 'unauthorized' || !e.includes('/'), `${code} error:${e} is not a code the Go side defines`);
+    for (const table of ['reason', 'failure']) for (const e of codes(table)) assert.ok(exportCodes.has(e), `${code} ${table}:${e} is not an Export code of the Go side`);
+    assert.deepEqual(codes('exportState').sort(), [...names.export_states].sort(), code);
+    for (const mode of names.modes) assert.ok(codes('mode').includes(mode), `${code} mode:${mode}`);
+  }
+});
+
+// What main.js does at start-up, on a document with one template, for the language the browser gives it.
+function bootMain(globals) {
+  const noop = () => {};
+  const node = () => Object.assign(fakeEl(), { querySelector: () => null });
+  const filled = [];
+  const content = { querySelectorAll: () => [{ getAttributeNames: () => ['data-t'], getAttribute: () => 'cancel', set textContent(v) { filled.push(v); } }] };
+  const documentElement = {};
+  const document = {
+    getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener: noop, documentElement,
+    querySelectorAll: sel => (sel === 'template' ? [{ content }] : []),
+  };
+  harness('admin/js/main.js', {
+    document, ...globals,
+    imports: {
+      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
+      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
+      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
+      './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+    },
+  });
+  return { documentElement, document, filled };
+}
+
+test('the page picks its language at start-up: a valid ?lang=, else the browser\'s saved preference, else its languages; <html lang>, the title, a template and a row follow', async () => {
+  const c = await loadCatalogues();
+  const store = value => ({ getItem: key => (key === 'sluice.lang' ? value : 'other') });
+  const throwing = { getItem() { throw new Error('blocked'); } };
+  const status = { running: true, mode: 'live', progress: { segments_per_sec: 2 } };
+  const cases = [
+    // [what the browser gives, the language it comes out in]
+    [{ search: '?lang=en', storage: store('ja'), languages: ['zh-TW'] }, 'en'],
+    [{ search: '?lang=ja', storage: store('en'), languages: ['zh-TW'] }, 'ja'],
+    [{ search: '?lang=zh-Hant', storage: store('en'), languages: ['ja'] }, 'zh-Hant'],
+    [{ search: '?lang=fr', storage: store('ja'), languages: ['en'] }, 'ja'],
+    [{ search: '', storage: store('ja'), languages: ['zh-TW'] }, 'ja'],
+    [{ search: '', storage: store('en'), languages: ['ja'] }, 'en'],
+    [{ search: '', storage: store('xx'), languages: ['fr', 'ja'] }, 'ja'],
+    [{ search: '', storage: store(null), languages: ['en-GB', 'ja'] }, 'en'],
+    [{ search: '', storage: throwing, languages: ['zh-TW'] }, 'zh-Hant'],
+    [{ search: '', storage: undefined, languages: ['zh-CN'] }, 'zh-Hant'],
+    [{ search: '', storage: undefined, languages: ['fr'] }, 'en'],
+    [{ search: '', storage: undefined, languages: [] }, 'en'],
+  ];
+  const rate = { en: 'seg/s', ja: 'セグメント/秒', 'zh-Hant': '段/秒' };
+  const duration = { en: '2 h 5 min', ja: '2 時間 5 分', 'zh-Hant': '2 小時 5 分' };
+  for (const [given, code] of cases) {
+    i18nNs.setLanguage(code === 'en' ? 'ja' : 'en'); // a start-up does not depend on what the module held before
+    const { documentElement, document, filled } = bootMain(pageGlobals(given));
+    const label = JSON.stringify({ ...given, storage: given.storage && 'storage' });
+    assert.equal(i18nNs.language(), code, label);
+    assert.equal(documentElement.lang, code, label);
+    assert.equal(document.title, c[code].pageTitle, label);
+    assert.deepEqual(filled, [c[code].cancel], label);
+    // A row and a time written after it are in that language.
+    assert.equal(itemView('c', { title: 'T' }, status).refs.statRateU.text, rate[code], label);
+    assert.equal(fmt.duration(7500), duration[code], label);
+  }
+});
+
+test('the language of the page is chosen before anything is drawn: main.js sets it ahead of the first fill and the first request', () => {
+  const src = fs.readFileSync(`${ADMIN_DIR}/js/main.js`, 'utf8');
+  const at = text => { const i = src.indexOf(text); assert.ok(i >= 0, text); return i; };
+  assert.ok(at('setLanguage(languageForPage({ search: location.search, storage: browserStorage(), languages: navigator.languages }))') < at('fillTexts(document)'));
+  assert.ok(at('fillTexts(document)') < at('const poller = createPoller'));
+  assert.ok(at('document.documentElement.lang = language()') < at('document.title = t('));
+});
+
+// The rows the page draws, in English and in Japanese, from the same data as the Chinese rows above.
+test('a row, a state tag, the warnings and a failed start say what they hold in English and in Japanese', () => {
+  const ago = (3 * 3600 + 21 * 60 + 5) * 1000;
+  const p = { segments_stored: 1200, bytes_stored: 5 * 1024 ** 3, segments_per_sec: 2, bytes_per_sec: 1048576, started_at: new Date(Date.now() - ago).toISOString() };
+  const status = {
+    live: { running: true, mode: 'live', progress: p },
+    idle: { running: true, mode: 'live', progress: { ...p, segments_per_sec: 0, bytes_per_sec: 0 } },
+    total: { running: true, mode: 'static_ingesting', progress: { ...p, total_segments: 4000, total_known: true } },
+    floor: { running: true, mode: 'static_ingesting', progress: { ...p, total_segments: 4000, total_known: true, total_capped: true } },
+    none: { running: true, mode: 'static_ingesting', progress: { ...p, bytes_stored: 2048 } },
+    one: { running: true, mode: 'static_ingesting', progress: { ...p, segments_stored: 1, bytes_stored: 2048 } },
+    transitioning: { running: true, mode: 'transitioning', progress: p },
+    vod: { running: true, mode: 'vod', progress: { ...p, total_segments: 1200, total_known: true } },
+    fewer: { running: true, mode: 'vod', progress: { ...p, total_segments: 1500, total_known: true } },
+    stopped: { running: false, stopped: true, mode: 'live', progress: p },
+  };
+  const want = {
+    en: {
+      live: { rate: '2.0 seg/s', bw: '1.0 MiB/s', head: null, bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      idle: { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: ['rate', 'bw'] },
+      total: { rate: null, bw: null, head: '1,200 / 4,000 segments (30%)', bar: true, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      floor: { rate: null, bw: null, head: '1,200 / ≥4,000 segments (the source has too many, so the total is a lower bound)', bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      none: { rate: null, bw: null, head: 'Processed 1,200 segments · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 h 21 min', none: [] },
+      one: { rate: null, bw: null, head: 'Processed 1 segment · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 h 21 min', none: [] },
+      transitioning: { rate: null, bw: null, head: 'Converting to VOD…', bar: true, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      vod: { rate: null, bw: null, head: 'Done · 1,200 segments', bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      fewer: { rate: null, bw: null, head: 'Done · 1,200 / 1,500 segments', bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      stopped: { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] },
+    },
+    ja: {
+      live: { rate: '2.0 セグメント/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      idle: { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: ['rate', 'bw'] },
+      total: { rate: null, bw: null, head: '1,200 / 4,000 セグメント（30%）', bar: true, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      floor: { rate: null, bw: null, head: '1,200 / ≥4,000 セグメント（ソース側の数が多すぎるため、合計は下限値）', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      none: { rate: null, bw: null, head: '処理済み 1,200 セグメント · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 時間 21 分', none: [] },
+      one: { rate: null, bw: null, head: '処理済み 1 セグメント · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 時間 21 分', none: [] },
+      transitioning: { rate: null, bw: null, head: 'VOD に変換中…', bar: true, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      vod: { rate: null, bw: null, head: '完了 · 1,200 セグメント', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      fewer: { rate: null, bw: null, head: '完了 · 1,200 / 1,500 セグメント', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      stopped: { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] },
+    },
+  };
+  const tags = {
+    en: { live: 'Live', degraded: 'Problem', stopped: 'Stopped', not_running: 'Not running', vod: 'VOD', static_ingesting: 'Downloading', transitioning: 'Converting to VOD', vod_failed: 'VOD conversion failed' },
+    ja: { live: 'ライブ', degraded: '異常', stopped: '停止済み', not_running: '未稼働', vod: 'VOD', static_ingesting: 'ダウンロード中', transitioning: 'VOD に変換中', vod_failed: 'VOD 変換失敗' },
+  };
+  const groups = { en: ['Needs attention', 'Healthy', 'Not running'], ja: ['要対応', '正常', '未稼働'] };
+  const decrypt = [
+    { period: '', adaptation_set: '1', kind: 'missing_key', kids: ['2020'], message: 'no content key held for these KIDs' },
+    { period: '', kind: 'key_unmatched', kids: ['3030'], message: 'no init segment of this channel uses these keys' },
+  ];
+  const at = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
+  const failedStart = { running: false, stopped: false, actions: ['restart', 'delete'], start_failure: { message: 'recover: both exist', at } };
+  const warnings = {
+    en: { one: '1 warning', two: '2 warnings', decrypt: ['Decryption warning (period —, track group 1): The decryption keys for these KIDs are missing, so the content stays encrypted or is skipped. Add them under "Decryption keys" below. (KID: 2020)'],
+      start: `Last start failed (${fmt.shortTime(at)})`, label: 'Technical details: recover: both exist', button: 'Start' },
+    ja: { one: '警告 1 件', two: '警告 2 件', decrypt: ['復号の警告（ピリオド —、トラックグループ 1）：これらの KID の復号キーがないため、コンテンツは暗号化されたままか、スキップされます。下の「復号キー」から追加してください。（KID：2020）'],
+      start: `前回の起動に失敗（${fmt.shortTime(at)}）`, label: '技術的な詳細：recover: both exist', button: '起動' },
+  };
+  for (const code of ['en', 'ja']) {
+    i18nNs.setLanguage(code);
+    for (const [name, st] of Object.entries(status)) assert.deepEqual(rowOf(st), want[code][name], `${code} ${name}`);
+    // The tag of a state, the group headings, the figure cells' hidden names.
+    for (const [mode, text] of Object.entries(tags[code])) assert.equal(fmt.modeLabel(mode), text, `${code} ${mode}`);
+    assert.equal(view({ running: true, mode: 'live', progress: p }).modeBadge.text, tags[code].live);
+    assert.equal(view({ running: false, stopped: true }).modeBadge.text, tags[code].stopped);
+    assert.equal(view({ running: false, stopped: false }).modeBadge.text, tags[code].not_running);
+    assert.equal(view({ running: true, mode: 'live', progress: { ...p, source_error: { stage: 'manifest', message: 'm' } } }).modeBadge.text, tags[code].degraded);
+    assert.deepEqual(itemViewModule.groupChannels({ a: { config: {}, status: { running: true, progress: { source_error: { stage: 'manifest' } } } }, b: { config: {}, status: { running: true } }, c: { config: {}, status: { running: false } } }).map(g => g.label), groups[code]);
+    // A live channel counts its segments in the detail, one or many.
+    assert.deepEqual([1, 48213].map(n => view({ running: true, mode: 'live', progress: { ...p, segments_stored: n } }).factSegs.text),
+      code === 'en' ? ['Processed 1 segment', 'Processed 48,213 segments'] : ['処理済み 1 セグメント', '処理済み 48,213 セグメント'], code);
+    // One warning and two: the count in the row.
+    const one = view({ running: true, mode: 'live', decrypt_warnings: [decrypt[0]] });
+    const two = view({ running: true, mode: 'live', decrypt_warnings: decrypt });
+    assert.deepEqual([one.warnCount.text, two.warnCount.text], [warnings[code].one, warnings[code].two], code);
+    assert.deepEqual(entriesOf(one.decryptWarning), [[warnings[code].decrypt[0], 'no content key held for these KIDs']], code);
+    // A failed start: the sentence, the server's words, and the label that names them.
+    const failed = view(failedStart);
+    assert.deepEqual(entriesOf(failed.startFailure), [[warnings[code].start, 'recover: both exist']], code);
+    assert.equal(failed.primaryBtn.text, warnings[code].button, code);
+    assert.equal(i18nNs.t('technicalDetail', 'recover: both exist'), warnings[code].label, code);
+    const toast = toastDom();
+    toast.ctx.showMsg('x', 'err', { detail: 'channel is not in VOD mode' });
+    assert.equal(toast.el('msgDetail').textContent, `${code === 'en' ? 'Technical details' : '技術的な詳細'}${code === 'en' ? ': ' : '：'}channel is not in VOD mode`, code);
+  }
+});
+
+test('durations, rates and stored sizes read in English and in Japanese as the language writes them, and the figure and its unit come apart without splitting text', () => {
+  const cases = {
+    en: { sec: '45 s', dh: '2 d 3 h', d: '2 d', h: '3 h', hm: '3 h 5 min', m: '5 min', seg: '2.0 seg/s', segBig: '12 seg/s', bytes: '1.5 MiB/s', parts: ['seg/s', 'MiB/s'] },
+    ja: { sec: '45 秒', dh: '2 日 3 時間', d: '2 日', h: '3 時間', hm: '3 時間 5 分', m: '5 分', seg: '2.0 セグメント/秒', segBig: '12 セグメント/秒', bytes: '1.5 MiB/秒', parts: ['セグメント/秒', 'MiB/秒'] },
+    'zh-Hant': { sec: '45 秒', dh: '2 天 3 小時', d: '2 天', h: '3 小時', hm: '3 小時 5 分', m: '5 分', seg: '2.0 段/秒', segBig: '12 段/秒', bytes: '1.5 MiB/秒', parts: ['段/秒', 'MiB/秒'] },
+  };
+  for (const [code, want] of Object.entries(cases)) {
+    i18nNs.setLanguage(code);
+    assert.deepEqual([45, 2 * 86400 + 3 * 3600, 2 * 86400, 3 * 3600, 3 * 3600 + 5 * 60 + 40, 5 * 60 + 20].map(fmt.duration),
+      [want.sec, want.dh, want.d, want.h, want.hm, want.m], code);
+    assert.deepEqual([fmt.segRate(2), fmt.segRate(12), fmt.byteRate(1.5 * 1048576), fmt.segRate(0), fmt.byteRate(0)], [want.seg, want.segBig, want.bytes, '', ''], code);
+    // The figure and the unit are two values, whatever order the language puts them in.
+    assert.deepEqual(plain([fmt.segRateParts(2), fmt.byteRateParts(1.5 * 1048576), fmt.byteParts(34.2 * 1024 ** 3), fmt.segRateParts(0), fmt.byteRateParts(0)]),
+      [{ num: '2.0', unit: want.parts[0] }, { num: '1.5', unit: want.parts[1] }, { num: '34', unit: 'GiB' }, null, null], code);
+    const live = view({ running: true, mode: 'live', progress: { segments_per_sec: 2, bytes_per_sec: 1.5 * 1048576, bytes_stored: 3 * 1024 ** 2 } });
+    assert.deepEqual([live.statRate.text, live.statRateU.text, live.statBw.text, live.statBwU.text, live.statBytes.text, live.statBytesU.text],
+      ['2.0', want.parts[0], '1.5', want.parts[1], '3.0', 'MiB'], code);
+    const sum = dashboard.summaryView({ total: 1, running: 1, bytesPerSec: 1.5 * 1048576, degraded: 0, live: 1, ingesting: 0, vod: 0, stopped: 0 }).throughput;
+    assert.deepEqual(plain(sum), { text: want.bytes, num: '1.5', unit: want.parts[1], hot: false }, code);
+    assert.deepEqual(plain(dashboard.summaryView({ total: 0, running: 0, bytesPerSec: 0, degraded: 0, live: 0, ingesting: 0, vod: 0, stopped: 0 }).throughput), { text: '—', num: '—', unit: '', hot: false }, code);
+  }
+  // No code cuts a formatted text at a space to find the figure and the unit.
+  for (const file of ['item-view.mjs', 'dashboard.mjs', 'main.js', 'format.mjs']) {
+    assert.doesNotMatch(fs.readFileSync(`${ADMIN_DIR}/js/${file}`, 'utf8'), /lastIndexOf\(' '\)|\.split\(' '\)|indexOf\(' '\)/, `${file} splits a text at a space`);
+  }
+});
+
+test('the summary writes the figure and its unit as two pieces from the view, not from a text', async () => {
+  const p = rowsPage();
+  p.poll({ c: { config: { title: 'T' }, status: { running: true, mode: 'live', progress: { segments_per_sec: 2, bytes_per_sec: 1.5 * 1048576, bytes_stored: 1 } } } });
+  const sum = p.node('any');
+  assert.deepEqual(sum.children.map(c => c.textContent), ['1.5', ' MiB/秒']);
+  assert.equal(sum.dataset.v, '1.5 MiB/秒');
+  p.poll({ c: { config: { title: 'T' }, status: { running: false } } });
+  assert.equal(sum.children.at(-1).textContent, '—', 'with nothing to count, a dash and no unit');
+  assert.equal(sum.dataset.v, '—');
+});
+
+test('what belongs to a language is in its catalogue: the spacing of a cell\'s hidden name, a heading before its name, the count of the Export limits', async () => {
+  const c = await loadCatalogues();
+  const html = rawIndexHTML();
+  // A hidden name sits directly before the figure it names: each language ends it with its own space.
+  for (const key of [...html.matchAll(/class="vh" data-t="([^"]+)"/g)].map(m => m[1])) {
+    for (const code of Object.keys(c)) assert.match(c[code][key], / $/, `${code} ${key} ends in a space`);
+  }
+  // A heading sits directly before the element that holds the name.
+  const headings = [...html.matchAll(/<span data-t="(\w+Heading)"><\/span><span id="\w+Title">/g)].map(m => m[1]);
+  assert.deepEqual(headings.sort(), ['deleteHeading', 'editHeading', 'exportHeading']);
+  for (const key of headings) {
+    assert.match(c['zh-Hant'][key], /：$/, key);
+    assert.match(c.en[key], /: $/, `en ${key}`);
+    assert.match(c.ja[key], /：$/, `ja ${key}`);
+  }
+  // The Export limits' summary counts the list under it: three items now, however many there are.
+  const list = html.match(/<ul class="hint" id="exportLimitsList">([\s\S]*?)<\/ul>/)[1];
+  const items = [...list.matchAll(/<li data-t="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(items, ['exportLimit1', 'exportLimit2', 'exportLimit3']);
+  const h = exportsDom();
+  const listNode = h.node('exportLimitsList');
+  listNode.children = items.map(() => fakeEl('li'));
+  h.ctx.initExports();
+  assert.equal(h.node('exportLimitsSummary').textContent, '匯出限制（3）');
+  listNode.children = items.slice(0, 2).map(() => fakeEl('li'));
+  h.ctx.initExports();
+  assert.equal(h.node('exportLimitsSummary').textContent, '匯出限制（2）', 'it counts what the list holds');
+  i18nNs.setLanguage('en');
+  h.ctx.initExports();
+  assert.equal(h.node('exportLimitsSummary').textContent, 'Export limits (2)');
+  assert.doesNotMatch(c['zh-Hant'].exportLimitsSummary(0), /3/);
+});
+
+test('track names in English and in Japanese agree with the player\'s', async () => {
+  const names = await import('./static/admin/js/track-names.mjs');
+  const player = await import('./static/player/i18n.mjs');
+  const { audioNames } = await import('./static/player/tracks.mjs');
+  const tags = ['zh', 'zh-TW', 'zh-Hant', 'zh_HANT', 'en', 'en-US', 'ja', 'fr', 'eng', 'zho', 'jpn', 'und', 'UND', '', undefined, null, ' ', 'qaa', 'xx', 'x-nonsense', 'zz-ZZ', '123', 'xx-zz-nonsense'];
+  const expect = {
+    en: { zh: 'Chinese', en: 'English', ja: 'Japanese', und: 'Unknown language', '': 'Unknown language' },
+    ja: { zh: '中国語', en: '英語', ja: '日本語', und: '不明な言語', '': '不明な言語' },
+    'zh-Hant': { zh: '中文', en: '英文', ja: '日文', und: '未知語言', '': '未知語言' },
+  };
+  try {
+    for (const code of ['zh-Hant', 'en', 'ja']) {
+      i18nNs.setLanguage(code);
+      player.setLanguage(code);
+      for (const tag of tags) assert.equal(names.languageName(tag), audioNames([{ language: tag }])[0], `${code} language ${JSON.stringify(tag)}`);
+      for (const [tag, name] of Object.entries(expect[code])) assert.equal(names.languageName(tag), name, `${code} ${tag}`);
+    }
+  } finally { player.setLanguage('zh-Hant'); }
+});
+
+test('hasText and inEveryLanguage behave alike in the admin page\'s and the player\'s i18n.mjs', async () => {
+  const player = await import('./static/player/i18n.mjs');
+  const pages = [[i18nNs, 'cancel', { 'zh-Hant': '取消', en: 'Cancel', ja: 'キャンセル' }], [player, 'retry', { 'zh-Hant': '重試', en: 'Retry', ja: '再試行' }]];
+  try {
+    for (const [mod, key, words] of pages) {
+      assert.deepEqual([...mod.LANGUAGES], ['zh-Hant', 'en', 'ja']);
+      for (const code of mod.LANGUAGES) {
+        mod.setLanguage(code);
+        assert.equal(mod.hasText(key), true, `${code} ${key}`);
+        assert.equal(mod.hasText('noSuchKey'), false);
+        // A name every object has is no key.
+        assert.deepEqual(['toString', 'constructor', '__proto__', 'hasOwnProperty'].map(mod.hasText), [false, false, false, false]);
+        assert.equal(mod.t(key), words[code]);
+        // The one in use first, then the others in the table's order.
+        assert.deepEqual(mod.inEveryLanguage(key), [words[code], ...mod.LANGUAGES.filter(l => l !== code).map(l => words[l])], code);
+        assert.throws(() => mod.inEveryLanguage('noSuchKey'), /noSuchKey/);
+      }
+    }
+  } finally { player.setLanguage('zh-Hant'); }
+  i18nNs.setLanguage('zh-Hant');
+  assert.equal(fmt.codeText('mode', 'live'), '直播');
+  assert.equal(fmt.codeText('mode', 'brand_new'), null);
+  assert.equal(fmt.codeText('mode', ''), null);
+  i18nNs.setLanguage('en');
+  assert.equal(fmt.codeText('mode', 'live'), 'Live');
+  assert.equal(fmt.codeText('nosuchtable', 'x'), null);
+});
+
+test('Export rows and lines say each state in English and in Japanese', () => {
+  const { exportRowView } = exportDrawer;
+  const running = job('e3', 'running', { progress: { done_bytes: 1024, total_bytes: 4096 } });
+  const failed = job('e2', 'failed', { error: { code: 'disk_full', detail: 'd' } });
+  const want = {
+    en: {
+      queued: ['Queued', 'Estimated up to 4.9 KiB', 'Export queued'],
+      running: ['Exporting', '1.0 KiB / 4.0 KiB', 'Exporting 25% · 1.0 KiB / 4.0 KiB'],
+      completed: ['Completed', '4.0 KiB', 'Export completed · 4.0 KiB'],
+      failed: ['Failed', '', 'Export failed: The disk is full; free up some space and export again'],
+      canceled: ['Aborted', '', 'Export aborted'],
+    },
+    ja: {
+      queued: ['待機中', '最大 4.9 KiB と推定', 'エクスポート待機中'],
+      running: ['エクスポート中', '1.0 KiB / 4.0 KiB', 'エクスポート中 25% · 1.0 KiB / 4.0 KiB'],
+      completed: ['完了', '4.0 KiB', 'エクスポート完了 · 4.0 KiB'],
+      failed: ['失敗', '', 'エクスポート失敗：ディスクがいっぱいです。容量を空けてからエクスポートし直してください'],
+      canceled: ['中止済み', '', 'エクスポートを中止しました'],
+    },
+  };
+  const jobs = { queued: job('e1', 'queued'), running, completed: job('e4', 'completed'), failed, canceled: job('e5', 'canceled') };
+  for (const code of ['en', 'ja']) {
+    i18nNs.setLanguage(code);
+    for (const [state, j] of Object.entries(jobs)) {
+      const row = exportRowView(j, false).refs;
+      assert.deepEqual([row.state.text, row.size.text, fmt.exportLine(j)], want[code][state], `${code} ${state}`);
+    }
+  }
+});
+
+test('channels sort by name in the order of the interface language', () => {
+  const { sortGroups, groupChannels } = itemViewModule;
+  const titles = ['新聞台', '兒童台', '音樂台', '體育台', '電影台', 'Cherry', 'apple'];
+  const order = () => {
+    const data = Object.fromEntries(titles.map((t, i) => [`id${i}`, { config: { title: t }, status: { running: true, mode: 'live' } }]));
+    return plain(sortGroups(groupChannels(data), data, { key: 'name', dir: 'asc' }))[0].ids.map(id => data[id].config.title);
+  };
+  // The three collations put these titles in three orders; none is code point order.
+  const want = {
+    'zh-Hant': ['兒童台', '音樂台', '新聞台', '電影台', '體育台', 'apple', 'Cherry'].sort((a, b) => a.localeCompare(b, 'zh-Hant')),
+    en: ['apple', 'Cherry', '兒童台', '新聞台', '電影台', '音樂台', '體育台'],
+    ja: ['apple', 'Cherry', '音樂台', '新聞台', '電影台', '兒童台', '體育台'],
+  };
+  for (const code of ['en', 'ja', 'zh-Hant']) {
+    i18nNs.setLanguage(code);
+    assert.deepEqual(order(), want[code], code);
+  }
+  assert.notDeepEqual(want.en, want.ja);
+  assert.notDeepEqual(want.en, [...titles].sort(), 'not code point order');
+});
+
+test('what an action is called and asks, says and refuses with, in English and in Japanese', () => {
+  const spec = (action, info, cleanup) => channelActions.actionSpec(action, 'ch1', info, cleanup);
+  const isVOD = { is_vod: true };
+  const cases = [
+    ['restart', infoOf(LIVE), 'Restart', 'Restarted', 'Restart failed', '再起動', '再起動しました', '再起動失敗', 'Playback is briefly interrupted. The channel reconnects to the source.', '再生は一時的に中断されます。チャンネルはソースに再接続します。'],
+    ['restart', infoOf(VOD, isVOD), 'Restart', 'Restarted', 'Restart failed', '再起動', '再起動しました', '再起動失敗', 'Playback is briefly interrupted. The channel reloads the recorded VOD.', '再生は一時的に中断されます。チャンネルは録画済みの VOD を読み込み直します。'],
+    ['restart', infoOf(NOT_RUNNING), 'Start', 'Started', 'Start failed', '起動', '起動しました', '起動失敗', 'The channel starts ingesting the source, and starts by itself whenever the gateway restarts.', 'チャンネルはソースの取得を始めます。gateway の再起動後も自動で起動します。'],
+    ['restart', infoOf(NOT_RUNNING, isVOD), 'Start', 'Started', 'Start failed', '起動', '起動しました', '起動失敗', 'The channel serves the recorded VOD again, and starts by itself whenever the gateway restarts.', 'チャンネルは録画済みの VOD を再び配信します。gateway の再起動後も自動で起動します。'],
+  ];
+  const sports = { en: 'Sports', ja: 'スポーツ' };
+  for (const code of ['en', 'ja']) {
+    i18nNs.setLanguage(code);
+    const at = code === 'en' ? 2 : 5;
+    for (const [action, info, ...rest] of cases) {
+      const [label, done, failed] = rest.slice(at - 2, at + 1), body = rest[code === 'en' ? 6 : 7];
+      const title = code === 'en' ? `${label} "${sports.en}"?` : `「${sports.ja}」を${label}しますか？`;
+      assert.deepEqual(plain(spec(action, { ...info, config: { ...info.config, title: sports[code] } })), { ask: { title, body: [body], confirmLabel: label }, done, failed }, `${code} ${label}`);
+    }
+  }
+  i18nNs.setLanguage('en');
+  assert.deepEqual(plain(spec('stop', infoOf(LIVE))), { ask: { title: 'Stop "體育台"?', body: ['Once stopped, viewers cannot play this channel. Its settings and recorded data are kept; press "Start" to run it again later.'], confirmLabel: 'Stop' }, done: 'Stopped', failed: 'Stop failed' });
+  assert.deepEqual(plain(spec('vod', infoOf({ running: true, mode: 'vod_failed' }))).ask.confirmLabel, 'Retry');
+  assert.equal(spec('vod', infoOf(LIVE)).ask.confirmLabel, 'Convert to VOD');
+  assert.equal(spec('restore-live', infoOf(VOD, isVOD), 'on_expire').ask.confirmLabel, 'Restore to live');
+  assert.deepEqual([spec('vod', infoOf(LIVE)).done, spec('vod', infoOf(LIVE)).failed], ['VOD conversion started', 'VOD conversion failed']);
+  i18nNs.setLanguage('ja');
+  assert.deepEqual(plain(spec('stop', infoOf(LIVE))), { ask: { title: '「體育台」を停止しますか？', body: ['停止すると、視聴者はこのチャンネルを再生できなくなります。チャンネルの設定と録画済みのデータは残り、あとで「起動」を押すと再開できます。'], confirmLabel: '停止' }, done: '停止しました', failed: '停止失敗' });
+  assert.equal(spec('vod', infoOf({ running: true, mode: 'vod_failed' })).ask.confirmLabel, '再試行');
+  assert.equal(spec('vod', infoOf(LIVE)).ask.confirmLabel, 'VOD に変換');
+  assert.equal(spec('restore-live', infoOf(VOD, isVOD), 'on_expire').ask.confirmLabel, 'ライブに戻す');
+  assert.deepEqual([spec('vod', infoOf(LIVE)).done, spec('vod', infoOf(LIVE)).failed], ['VOD への変換を開始しました', 'VOD 変換失敗']);
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a
