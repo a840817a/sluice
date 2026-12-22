@@ -8,30 +8,37 @@ is in [`settled-gateway.md`](settled-gateway.md); how to look at the pages is in
 
 ## Words
 
-The interface is in Traditional Chinese. These terms are fixed:
+The interface is in Traditional Chinese, English and Japanese. The Chinese is
+the source the other two are translated from, and no native reader has checked
+the Japanese. These terms are fixed:
 
-| Term | Meaning |
-|---|---|
-| 解密金鑰, 金鑰 for short | Content key. The input format stays `kid:key` |
-| 軌道 (影像軌, 音軌) | Representation |
-| 軌道群組 | AdaptationSet |
-| 時段 | Period |
-| 片段, 片段編號 | Segment, segment number |
-| 直播視窗 | Live window |
-| 歷史保留, 保留多少歷史 | History |
-| 轉成 VOD, 還原成直播 | Transition to VOD, restore to live |
-| 新增, 儲存 | Add something; save an edit |
-| 重試 | The action on a channel whose VOD failed |
-| 啟動失敗, 重啟失敗 | A start that failed; a restart that failed |
-| 已停止 | Stopped by the operator |
-| 未執行 | Not running, for any reason (the group and the pill) |
-| 異常, 需要處理 | The tag; the group |
-| 中止 | Stop a running Export; asks first |
-| 取消 | Only closes a drawer or a dialog |
+| zh-Hant | English | 日本語 | Meaning |
+|---|---|---|---|
+| 解密金鑰, 金鑰 for short | Decryption key, key for short | 復号キー, キー for short | Content key. The input format stays `kid:key` |
+| 軌道 (影像軌, 音軌) | Track (video track, audio track) | トラック (映像トラック, 音声トラック) | Representation |
+| 軌道群組 | Track group | トラックグループ | AdaptationSet |
+| 時段 | Period | ピリオド | Period |
+| 片段, 片段編號 | Segment, segment number | セグメント, セグメント番号 | Segment, segment number |
+| 直播視窗 | Live window | ライブウィンドウ | Live window |
+| 歷史保留, 保留多少歷史 | History, How much history to keep | 履歴の保持, 履歴の保持量 | History |
+| 轉成 VOD, 還原成直播 | Convert to VOD, Restore to live | VOD に変換, ライブに戻す | Transition to VOD, restore to live |
+| 新增, 儲存 | Add, Save | 追加, 保存 | Add something; save an edit |
+| 重試 | Retry | 再試行 | The action on a channel whose VOD failed |
+| 啟動失敗, 重啟失敗 | Start failed, Restart failed | 起動失敗, 再起動失敗 | A start that failed; a restart that failed |
+| 已停止 | Stopped | 停止済み | Stopped by the operator |
+| 未執行 | Not running | 未稼働 | Not running, for any reason (the group and the pill) |
+| 異常, 需要處理 | Problem, Needs attention | 異常, 要対応 | The tag; the group |
+| 中止 | Abort | 中止 | Stop a running Export; asks first |
+| 取消 | Cancel | キャンセル | Only closes a drawer or a dialog |
 
-- `gateway` is lower case. "Export" and 技術細節 stay as they are.
-- An error is one line in Chinese, with the server's own words smaller under
-  技術細節. Codes without a text of their own, such as `internal`, stay so.
+- `gateway` is lower case. "Export" and 技術細節 stay as they are. Whatever the
+  Chinese interface writes in Latin letters (gateway, Export, VOD, DASH, HLS,
+  KID, DRM, URL, KiB/MiB/GiB, Mbps, fps) is written the same in English and
+  Japanese. So Japanese keeps "Export" where the Chinese writes "Export", and
+  writes エクスポート where the Chinese writes 匯出.
+- An error is one line in the page's language, with the server's own words
+  smaller under 技術細節. Codes without a text of their own, such as
+  `internal`, stay so.
 - The text about a VOD does not mention its source: a DASH decrypt VOD can still
   fetch from it.
 

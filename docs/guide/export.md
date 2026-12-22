@@ -4,7 +4,7 @@ An Export packages a VOD channel's chosen Representations (one video, any number
 into one regular MP4. Samples are copied, never re-encoded, and the muxer is pure Go, so the
 image still needs no ffmpeg ([ADR-0011](../adr/0011-export-remuxes-in-pure-go.md)).
 
-Start one with the 「匯出」 button on a running VOD channel's detail, or through the API:
+Start one with the "Export" button on a running VOD channel's detail, or through the API:
 
 ```bash
 curl -u admin:changeme -X POST http://localhost:8080/admin/api/channels/my-channel/exports \

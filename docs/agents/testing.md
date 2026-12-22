@@ -80,6 +80,9 @@ template: item, export row and track row'` ties the refs a view writes to
 `index.html`, and `'renderItems draws an item on the real templates, Exports rows
 included'` clones the channel, track row and export row templates from it, so a
 ref the applier reads or writes that a template lacks fails there.
+The words are in `static/admin/js/i18n/` and `static/player/i18n/` (zh-Hant, en,
+ja). Tests run in zh-Hant unless they call `setLanguage`; new text needs a key
+in all three catalogues, or the same-keys tests fail.
 A channel is an item: a row and a detail in one element (`.ch-item`).
 What a row holds in each state, the warning count, the sentence of
 a 需要處理 row, the history and Export rules and the sort order are pure

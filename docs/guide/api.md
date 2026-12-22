@@ -205,17 +205,17 @@ While a channel's ingest is held, its status (in both `GET /admin/api/channels` 
 
 `free_bytes` is the last reading of the free space.
 
-The admin page shows both: each channel's detail has a 「磁碟用量」 line with 「頻道資料」 and 「Export」
-(「計算中」 until the first walk ends), the page head shows 「磁碟已用」 and 「磁碟剩餘」
-(「未知」 when the call fails or the host cannot say), and 「已刪除頻道留下的資料」 lists the
+The admin page shows both: each channel's detail has a "Disk usage" line with "Channel data" and "Export"
+("Measuring" until the first walk ends), the page head shows "Disk used" and "Disk free"
+("Unknown" when the call fails or the host cannot say), and "Data left by deleted channels" lists the
 leftovers. It offers no way to delete them.
 
-Below `store.low_space.warn` the page also shows a notice under its head: 「磁碟空間偏低」
-with the free space and the level, and during a hold 「磁碟空間不足」, in the error tone,
+Below `store.low_space.warn` the page also shows a notice under its head: "Low disk space"
+with the free space and the level, and during a hold "Not enough disk space", in the error tone,
 saying ingest is held for every channel, that stored content still plays, that nothing
 is deleted, and at what free space ingest resumes. Each held channel's detail carries
-「擷取暫停：磁碟空間不足」 with the time the hold began, keeps its mode badge, and is not
-counted under 「異常」 or listed under 「需要處理」. The notice is hidden when the disk
+"Ingest paused: low disk space" with the time the hold began, keeps its mode badge, and is not
+counted under "Problem" or listed under "Needs attention". The notice is hidden when the disk
 call fails.
 
 A channel whose last start failed has a `start_failure` object in the same two status
@@ -224,5 +224,5 @@ answered the failed request with, after `start error: `; at boot, the one in the
 `at` when it happened. It stays until a start of the channel works or the channel is
 deleted, so an operator's stop does not clear it; the gateway keeps it in memory only, and
 a restart of the gateway forgets it unless that boot's own start fails again. The admin
-page counts it in the row's 「N 則警告」 and shows 「上次啟動失敗」 with the time and the
-message in the channel's detail; the channel stays under 「未執行」.
+page counts it in the row's "N warnings" and shows "Last start failed" with the time and the
+message in the channel's detail; the channel stays under "Not running".
