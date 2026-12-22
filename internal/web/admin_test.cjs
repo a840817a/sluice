@@ -6426,3 +6426,96 @@ test('every UI_ONLY entry is used, and none is a field the Go side has', () => {
     }
   }
 });
+
+// ── The login page's own script ─────────────────────────────────────────────
+//
+// Only /admin/login and /admin/admin.css are reachable without a session, so
+// the login page cannot import lang.mjs: it carries a third copy of the rule
+// as an inline script in httpapi/adminauth.go. These tests run that script,
+// read from the Go file as text, and hold it to lang.mjs.
+
+const LOGIN_GO = fs.readFileSync(`${__dirname}/../httpapi/adminauth.go`, 'utf8');
+function loginScriptSource() {
+  const found = [...LOGIN_GO.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(found.length, 1, 'adminauth.go holds exactly one inline script');
+  assert.doesNotMatch(found[0][1], /\{\{/, 'no template action inside the script');
+  return found[0][1];
+}
+// The page as the server sends it: each text carries its English and Japanese.
+const LOGIN_TEXTS = [
+  { tag: 'TITLE', zh: 'Sluice — 登入', en: 'Sluice — Log in', ja: 'Sluice — ログイン' },
+  { tag: 'H1', zh: '後台登入', en: 'Admin login', ja: '管理画面ログイン' },
+  { tag: 'LABEL', zh: '帳號', en: 'Username', ja: 'ユーザー名' },
+  { tag: 'LABEL', zh: '密碼', en: 'Password', ja: 'パスワード' },
+  { tag: 'P', zh: '帳號或密碼錯誤', en: 'Wrong username or password', ja: 'ユーザー名またはパスワードが違います' },
+  { tag: 'BUTTON', zh: '登入', en: 'Log in', ja: 'ログイン' },
+];
+// Run the script on a fake page. storage: undefined = no localStorage, 'throws', or the stored value.
+function runLoginScript({ search = '', storage = null, languages = [], failQuery = false, extra = [] } = {}) {
+  const attrOf = (el, name) => (name in el.attrs ? el.attrs[name] : null);
+  const els = LOGIN_TEXTS.map(t => ({ tagName: t.tag, textContent: t.zh, attrs: { 'data-en': t.en, 'data-ja': t.ja } })).concat(extra);
+  for (const el of els) el.getAttribute = name => attrOf(el, name);
+  const document = {
+    title: LOGIN_TEXTS[0].zh,
+    documentElement: { lang: 'zh-Hant' },
+    querySelectorAll(sel) {
+      if (failQuery) throw new Error('no selector engine');
+      const name = sel.match(/^\[(data-[a-z]+)\]$/)[1];
+      return els.filter(el => name in el.attrs);
+    },
+  };
+  const localStorage = storage === 'throws' ? { getItem() { throw new Error('blocked'); } }
+    : { getItem: key => (key === 'sluice.lang' ? storage : 'other') };
+  const run = new Function('document', 'location', 'localStorage', 'navigator', loginScriptSource());
+  run(document, { search }, storage === undefined ? undefined : localStorage, { languages });
+  return { document, els };
+}
+
+test('the login page script picks the language as lang.mjs does, in every case of the picking table', () => {
+  const { languageForPage } = langNs;
+  const cases = [
+    ['?lang=ja', 'en', ['zh-TW']], ['?x=1', 'en', ['zh-TW']], ['', null, ['zh-TW']],
+    ['?lang=EN', null, ['ja']], ['?lang=Ja', null, ['zh']], ['?lang=zh-hant', null, ['ja']], ['?lang=ZH-HANT', null, ['en']],
+    ['?lang=%20en%20', null, ['ja']], ['?lang=fr', 'en', ['ja']], ['?lang=zh', 'xx', ['ja']], ['?lang=', '', ['ja']],
+    ['?lang=bad', 'bad', ['ja']], ['', 'ja', ['zh-TW']], ['', 'EN', ['zh-TW']], ['', ' zh-Hant ', ['ja']],
+    ['', null, ['zh-CN']], ['', null, ['zh']], ['', null, ['zh_TW']], ['', null, ['fr', 'ja']], ['', null, ['fr-CA', 'en-GB', 'ja']],
+    ['', null, ['ja-JP', 'zh-TW']], ['', null, ['EN-us']], ['', null, ['fr']], ['', null, []], ['', null, undefined], [undefined, null, undefined],
+    ['?lang=ja', 'throws', ['zh-TW']], ['', 'throws', ['zh-TW']], ['', 'throws', ['fr']], ['?x=1', 'throws', ['ja']],
+    ['', undefined, ['ja']], ['', undefined, ['fr']], ['?lang=en&lang=ja', null, ['zh']],
+    ['?lang=constructor', null, ['ja']], ['?lang=__proto__', 'en', ['ja']], ['', 'constructor', ['zh-TW']], ['', 'toString', ['ja']],
+  ];
+  for (const [search, stored, languages] of cases) {
+    const storage = stored === 'throws' ? { getItem() { throw new Error('blocked'); } } : stored === undefined ? null : { getItem: key => (key === 'sluice.lang' ? stored : 'other') };
+    const want = languageForPage({ search, storage, languages });
+    const { document } = runLoginScript({ search, storage: stored, languages });
+    assert.equal(document.documentElement.lang, want, JSON.stringify({ search, stored, languages }));
+  }
+});
+
+test('the login page script leaves the Chinese page alone for zh-Hant, and replaces every carrying text, the title and lang for en and ja', () => {
+  const alone = runLoginScript({ search: '?lang=zh-Hant', languages: ['en'] });
+  assert.equal(alone.document.documentElement.lang, 'zh-Hant');
+  assert.equal(alone.document.title, 'Sluice — 登入');
+  assert.deepEqual(alone.els.map(e => e.textContent), LOGIN_TEXTS.map(t => t.zh));
+  for (const code of ['en', 'ja']) {
+    const bare = { tagName: 'SPAN', textContent: '原樣', attrs: {} };
+    const other = { tagName: 'SPAN', textContent: '只有英文', attrs: { 'data-en': 'only English' } };
+    const { document, els } = runLoginScript({ search: `?lang=${code}`, languages: ['zh-TW'], extra: [bare, other] });
+    assert.equal(document.documentElement.lang, code);
+    assert.equal(document.title, LOGIN_TEXTS[0][code]);
+    // Every carrying element (the title element's text is its title, set through document.title).
+    for (const [i, t] of LOGIN_TEXTS.entries()) if (t.tag !== 'TITLE') assert.equal(els[i].textContent, t[code], `${code}: ${t.tag}`);
+    assert.equal(bare.textContent, '原樣', 'an element without the attribute is left alone');
+    assert.equal(other.textContent, code === 'en' ? 'only English' : '只有英文', 'an element carries only the languages it has');
+  }
+});
+
+test('the login page script cannot break the page: a throwing selector leaves it Chinese, and it writes nothing and reads no form', () => {
+  const broke = runLoginScript({ search: '?lang=en', failQuery: true });
+  assert.equal(broke.document.documentElement.lang, 'zh-Hant');
+  assert.deepEqual(broke.els.map(e => e.textContent), LOGIN_TEXTS.map(t => t.zh));
+  // Nothing is written to storage, no input is looked up.
+  const src = loginScriptSource();
+  assert.doesNotMatch(src, /setItem|removeItem|cookie|focus|getElementById|\.value\b|querySelector\(/);
+  assert.match(src, /^\(function\(\)\{try\{[\s\S]*\}catch\(e\)\{\}\}\)\(\);$/, 'the whole script sits in a try/catch');
+});
