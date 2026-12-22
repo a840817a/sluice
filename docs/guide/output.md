@@ -104,7 +104,7 @@ How much history the VOD covers is decided long before the transition, by the ch
 
 ### Undoing and forcing a transition
 
-To undo a transition that fired on an origin hiccup, `POST .../restore-to-live` (「還原成直播」 in the admin UI). Nothing is deleted by the restore itself, and the channel goes back to live ingest under its history (a `limited` one trims, and a `window` one under `on_expire` deletes what lies beyond its window, see [Bounded history](storage.md#bounded-history)), and the automatic transition is suppressed until the origin delivers a new segment — otherwise the still-finished origin would send it straight back to VOD.
+To undo a transition that fired on an origin hiccup, `POST .../restore-to-live` ("Restore to live" in the admin UI). Nothing is deleted by the restore itself, and the channel goes back to live ingest under its history (a `limited` one trims, and a `window` one under `on_expire` deletes what lies beyond its window, see [Bounded history](storage.md#bounded-history)), and the automatic transition is suppressed until the origin delivers a new segment — otherwise the still-finished origin would send it straight back to VOD.
 
 To manually trigger (e.g., when the origin doesn't signal end-of-stream):
 

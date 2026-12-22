@@ -21,7 +21,7 @@ A DASH and HLS live stream gateway that ingests from an origin, caches segments 
 - **State persistence** — Channel state, HLS source description, segment timing, and AES keys survive restarts
 - **Graceful shutdown** — HTTP drain completes before ingest workers stop
 
-The admin UI and the player are in Traditional Chinese only, for now. The API, the logs and the guides are in English.
+The admin UI, the login page and the player speak Traditional Chinese, English and Japanese. They follow the browser's language (Chinese, Japanese, or English for anything else); the admin page has a switch beside its logout button, and the choice is remembered in that browser for the player too. `?lang=zh-Hant`, `?lang=en` or `?lang=ja` on a page's address picks one for that visit. The API, the logs and the guides are in English.
 
 ## Architecture
 
