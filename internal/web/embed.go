@@ -7,55 +7,187 @@
 package web
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
+	"regexp"
+	"sort"
 	"strings"
+	"time"
 )
 
 //go:embed static
 var staticFiles embed.FS
 
-// fileServer serves the embedded static tree.
-func fileServer() http.Handler {
-	sub, err := fs.Sub(staticFiles, "static")
+// A site is one page with the files it loads, served under one URL prefix.
+//
+// The page is fetched again on every visit, which costs one small request,
+// and names its own files by URLs that carry the version of their content:
+// /admin/~<version>/js/main.js. A browser keeps those for good and asks for
+// nothing on the next visit; after an upgrade the page names other URLs.
+// The files import each other by relative paths, so one prefix covers them
+// all. A vendor file carries its version in its name and needs no prefix.
+type site struct {
+	mount   string // the URL prefix, "/admin"
+	root    string // what the prefix stands for below static/, "admin/"
+	bundle  string // the directory of the page's own files, "admin/"
+	page    string // the HTML that loads them, "admin/index.html"
+	public  bool   // whether a shared cache may keep the files
+	version string // of the bundle's content
+}
+
+type file struct {
+	body []byte
+	etag string
+}
+
+// The embedded tree as it is served, and the two pages in it.
+var (
+	files  = map[string]file{}
+	admin  = &site{mount: "/admin", root: "admin/", bundle: "admin/", page: "admin/index.html"}
+	player = &site{mount: "/player-assets", root: "", bundle: "player/", page: "player.html", public: true}
+)
+
+const (
+	vendorDir = "vendor/"
+	// revalidate has a browser ask on every use whether its copy is current.
+	revalidate = "no-cache"
+	forGood    = "max-age=31536000, immutable"
+)
+
+func init() {
+	bodies := map[string][]byte{}
+	err := fs.WalkDir(staticFiles, "static", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := staticFiles.ReadFile(path)
+		bodies[strings.TrimPrefix(path, "static/")] = body
+		return err
+	})
 	if err != nil {
-		panic("web: embed sub failed: " + err.Error())
+		panic("web: reading the embedded files failed: " + err.Error())
 	}
-	return http.FileServer(http.FS(sub))
+	names := make([]string, 0, len(bodies))
+	for name := range bodies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, s := range []*site{admin, player} {
+		bodies[s.page] = s.pointAtVersion(names, bodies)
+	}
+	for name, body := range bodies {
+		sum := sha256.Sum256(body)
+		files[name] = file{body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`}
+	}
+}
+
+// own reports whether name is one of the files the site's page loads by a
+// versioned URL.
+func (s *site) own(name string) bool {
+	return strings.HasPrefix(name, s.bundle) && name != s.page
+}
+
+// url is the versioned URL of one of the site's own files.
+func (s *site) url(name string) string {
+	return s.mount + "/~" + s.version + "/" + strings.TrimPrefix(name, s.root)
+}
+
+var reference = regexp.MustCompile(`\b(src|href)="([^"]*)"`)
+
+// pointAtVersion works out the version of the site's own files and returns
+// its page with every reference to one of them made a versioned URL, and
+// with a preload hint for each of its modules: the browser then fetches them
+// at once instead of finding each only when the one importing it has come.
+func (s *site) pointAtVersion(names []string, bodies map[string][]byte) []byte {
+	sum := sha256.New()
+	var preload strings.Builder
+	for _, name := range names {
+		if s.own(name) {
+			sum.Write([]byte(name + "\x00"))
+			sum.Write(bodies[name])
+		}
+	}
+	s.version = hex.EncodeToString(sum.Sum(nil)[:6])
+	for _, name := range names {
+		if s.own(name) && (strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs")) {
+			preload.WriteString(`<link rel="modulepreload" href="` + s.url(name) + `">` + "\n")
+		}
+	}
+	page := reference.ReplaceAllStringFunc(string(bodies[s.page]), func(match string) string {
+		m := reference.FindStringSubmatch(match)
+		name, below := strings.CutPrefix(m[2], s.mount+"/")
+		name = s.root + name
+		if _, embedded := bodies[name]; !below || !embedded || !s.own(name) {
+			return match
+		}
+		return m[1] + `="` + s.url(name) + `"`
+	})
+	return []byte(strings.Replace(page, "</head>", preload.String()+"</head>", 1))
+}
+
+// serve answers a request for what is at path below the site's mount.
+func (s *site) serve(w http.ResponseWriter, r *http.Request, path string) {
+	path = strings.TrimPrefix(path, "/")
+	current := false
+	// A version in the URL is only a name: an older page still gets the
+	// file, and is told to ask again next time.
+	if version, rest, ok := strings.Cut(path, "/"); ok && strings.HasPrefix(version, "~") {
+		path, current = rest, version == "~"+s.version
+	}
+	name := s.root + path
+	serveFile(w, r, name, s.public, current && s.own(name))
+}
+
+func serveFile(w http.ResponseWriter, r *http.Request, name string, public, versioned bool) {
+	f, ok := files[name]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	cache := revalidate
+	if versioned || strings.HasPrefix(name, vendorDir) {
+		cache = forGood
+		if public {
+			cache = "public, " + cache
+		}
+	}
+	w.Header().Set("Cache-Control", cache)
+	w.Header().Set("ETag", f.etag)
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(f.body))
 }
 
 // AdminHandler serves the admin SPA.
 //
-// Requests keep their /admin/ prefix so that /admin/index.html resolves to
+// Requests keep their /admin/ prefix so that /admin/ resolves to
 // static/admin/index.html inside the embedded FS. The same applies to the
 // page's own assets (/admin/admin.css, /admin/js/*.js).
-func AdminHandler() http.Handler { return fileServer() }
+func AdminHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, admin.mount)
+		if path == "/" {
+			serveFile(w, r, admin.page, admin.public, false)
+			return
+		}
+		admin.serve(w, r, path)
+	})
+}
 
 // PlayerHandler serves the public standalone player:
 // /player/{channelID} → static/player.html.
 // No auth required — the player only accesses public /v1/channels/* endpoints.
 func PlayerHandler() http.Handler {
-	files := fileServer()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = "/player.html"
-		files.ServeHTTP(w, r)
+		serveFile(w, r, player.page, player.public, false)
 	})
 }
 
 // PlayerAssetsHandler serves the player's own assets under /player-assets/*.
 func PlayerAssetsHandler() http.Handler {
-	files := fileServer()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/player-assets")
-		if path == "" || path == "/" {
-			http.NotFound(w, r)
-			return
-		}
-		if strings.HasPrefix(path, "/vendor/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		}
-		r.URL.Path = path
-		files.ServeHTTP(w, r)
+		player.serve(w, r, strings.TrimPrefix(r.URL.Path, player.mount))
 	})
 }

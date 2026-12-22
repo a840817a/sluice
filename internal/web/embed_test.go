@@ -1,12 +1,154 @@
 package web
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
+
+const (
+	immutableAdmin  = "max-age=31536000, immutable"
+	immutablePlayer = "public, max-age=31536000, immutable"
+	vendorScript    = "/player-assets/vendor/shaka-player.5.3.7.compiled.js"
+	staleVersion    = "~000000000000"
+)
+
+// A served site as the tests see it: where it is mounted, the files of its
+// page, and what its handler is.
+type siteCase struct {
+	name      string
+	mount     string // "/admin"
+	root      string // "admin/"
+	bundle    string // "admin/"
+	pageName  string // "admin/index.html"
+	pageURL   string // a URL that serves the page
+	immutable string // Cache-Control of a current versioned file
+	handler   http.Handler
+	version   func() string
+}
+
+func siteCases() []siteCase {
+	return []siteCase{
+		{"admin", "/admin", "admin/", "admin/", "admin/index.html", "/admin/", immutableAdmin, AdminHandler(), func() string { return admin.version }},
+		{"player", "/player-assets", "", "player/", "player.html", "/player/example", immutablePlayer, PlayerAssetsHandler(), func() string { return player.version }},
+	}
+}
+
+func (c siteCase) pageHandler() http.Handler {
+	if c.name == "admin" {
+		return AdminHandler()
+	}
+	return PlayerHandler()
+}
+
+// versioned is the versioned URL of a file below the mount ("js/main.js").
+func (c siteCase) versioned(rest string) string { return c.mount + "/~" + c.version() + "/" + rest }
+
+func do(h http.Handler, method, target string, header ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// handlerFor picks the handler that serves a URL the pages refer to.
+func handlerFor(t *testing.T, url string) http.Handler {
+	t.Helper()
+	switch {
+	case strings.HasPrefix(url, "/admin/"):
+		return AdminHandler()
+	case strings.HasPrefix(url, "/player-assets/"):
+		return PlayerAssetsHandler()
+	}
+	t.Fatalf("no handler for %s", url)
+	return nil
+}
+
+func isJS(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && (mediaType == "text/javascript" || mediaType == "application/javascript")
+}
+
+func pageBody(t *testing.T, c siteCase) string {
+	t.Helper()
+	rec := do(c.pageHandler(), http.MethodGet, c.pageURL)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s page status = %d", c.name, rec.Code)
+	}
+	return rec.Body.String()
+}
+
+var refAttr = regexp.MustCompile(`\b(?:src|href)="([^"]*)"`)
+
+// references lists the URLs below /admin/ and /player-assets/ a page names.
+func references(page string) []string {
+	var urls []string
+	for _, m := range refAttr.FindAllStringSubmatch(page, -1) {
+		if strings.HasPrefix(m[1], "/admin/") || strings.HasPrefix(m[1], "/player-assets/") {
+			urls = append(urls, m[1])
+		}
+	}
+	return urls
+}
+
+func preloads(page string) []string {
+	var urls []string
+	for _, m := range regexp.MustCompile(`<link rel="modulepreload" href="([^"]*)">`).FindAllStringSubmatch(page, -1) {
+		urls = append(urls, m[1])
+	}
+	return urls
+}
+
+// ownScripts walks the embedded tree for the .js/.mjs files of a site's page.
+func ownScripts(t *testing.T, c siteCase) []string {
+	t.Helper()
+	var names []string
+	err := fs.WalkDir(staticFiles, "static", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name := strings.TrimPrefix(p, "static/")
+		if strings.HasPrefix(name, c.bundle) && name != c.pageName && (strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs")) {
+			names = append(names, name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func sorted(s []string) []string {
+	out := append([]string(nil), s...)
+	sort.Strings(out)
+	return out
+}
+
+func equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 
 func TestPlayerLoadsEmbeddedPageScript(t *testing.T) {
 	page := httptest.NewRecorder()
@@ -14,7 +156,7 @@ func TestPlayerLoadsEmbeddedPageScript(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("player status = %d", page.Code)
 	}
-	const pagePath = "/player-assets/player/page.js"
+	pagePath := "/player-assets/~" + player.version + "/player/page.js"
 	if !strings.Contains(page.Body.String(), `src="`+pagePath+`"`) {
 		t.Fatal("player does not load the page script")
 	}
@@ -25,8 +167,7 @@ func TestPlayerLoadsEmbeddedPageScript(t *testing.T) {
 		if asset.Code != http.StatusOK {
 			t.Fatalf("%s status = %d", path, asset.Code)
 		}
-		mediaType, _, err := mime.ParseMediaType(asset.Header().Get("Content-Type"))
-		if err != nil || (mediaType != "text/javascript" && mediaType != "application/javascript") {
+		if !isJS(asset.Header().Get("Content-Type")) {
 			t.Fatalf("%s cannot be imported: Content-Type = %q", path, asset.Header().Get("Content-Type"))
 		}
 		return asset.Body.String()
@@ -34,23 +175,434 @@ func TestPlayerLoadsEmbeddedPageScript(t *testing.T) {
 	if !strings.Contains(servedModule(pagePath), "from './playback.mjs'") {
 		t.Fatal("page script does not import the playback module")
 	}
-	if !strings.Contains(servedModule("/player-assets/player/playback.mjs"), "export function createPlayback") {
+	if !strings.Contains(servedModule("/player-assets/~"+player.version+"/player/playback.mjs"), "export function createPlayback") {
 		t.Fatal("embedded asset does not contain the playback module")
 	}
 }
 
 func TestAdminServesItemViewModule(t *testing.T) {
-	const assetPath = "/admin/js/item-view.mjs"
+	assetPath := "/admin/~" + admin.version + "/js/item-view.mjs"
 	asset := httptest.NewRecorder()
 	AdminHandler().ServeHTTP(asset, httptest.NewRequest(http.MethodGet, assetPath, nil))
 	if asset.Code != http.StatusOK {
 		t.Fatalf("item view module status = %d", asset.Code)
 	}
-	mediaType, _, err := mime.ParseMediaType(asset.Header().Get("Content-Type"))
-	if err != nil || (mediaType != "text/javascript" && mediaType != "application/javascript") {
+	if !isJS(asset.Header().Get("Content-Type")) {
 		t.Fatalf("item view module cannot be imported: Content-Type = %q", asset.Header().Get("Content-Type"))
 	}
 	if !strings.Contains(asset.Body.String(), "export function itemView") {
 		t.Fatal("embedded asset does not contain the item view module")
+	}
+}
+
+func TestPagesRevalidateAndAnswer304(t *testing.T) {
+	for _, c := range siteCases() {
+		t.Run(c.name, func(t *testing.T) {
+			rec := do(c.pageHandler(), http.MethodGet, c.pageURL)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+				t.Errorf("Content-Type = %q", ct)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+				t.Errorf("Cache-Control = %q, want no-cache", cc)
+			}
+			etag := rec.Header().Get("ETag")
+			if etag == "" || !strings.HasPrefix(etag, `"`) || strings.HasPrefix(etag, "W/") {
+				t.Fatalf("ETag = %q, want a strong validator", etag)
+			}
+			again := do(c.pageHandler(), http.MethodGet, c.pageURL, "If-None-Match", etag)
+			if again.Code != http.StatusNotModified || again.Body.Len() != 0 {
+				t.Errorf("matching validator: status = %d, body = %d bytes", again.Code, again.Body.Len())
+			}
+			wrong := do(c.pageHandler(), http.MethodGet, c.pageURL, "If-None-Match", `"nope"`)
+			if wrong.Code != http.StatusOK || !bytes.Equal(wrong.Body.Bytes(), rec.Body.Bytes()) {
+				t.Errorf("wrong validator: status = %d", wrong.Code)
+			}
+		})
+	}
+}
+
+// The validator is made from the content: a strong quoted hash of the bytes served.
+func TestETagIsAHashOfTheBody(t *testing.T) {
+	for _, u := range []string{"/admin/", "/admin/js/main.js", "/admin/admin.css"} {
+		rec := do(AdminHandler(), http.MethodGet, u)
+		sum := sha256.Sum256(rec.Body.Bytes())
+		if want := `"` + hex.EncodeToString(sum[:16]) + `"`; rec.Header().Get("ETag") != want {
+			t.Errorf("%s: ETag = %q, want %q", u, rec.Header().Get("ETag"), want)
+		}
+	}
+	a := do(AdminHandler(), http.MethodGet, "/admin/js/main.js").Header().Get("ETag")
+	b := do(AdminHandler(), http.MethodGet, "/admin/js/api.js").Header().Get("ETag")
+	if a == b {
+		t.Error("different files share an ETag")
+	}
+}
+
+// The player page is the same whatever channel its path names.
+func TestPlayerPageIsTheSameForEveryChannel(t *testing.T) {
+	a := do(PlayerHandler(), http.MethodGet, "/player/one")
+	b := do(PlayerHandler(), http.MethodGet, "/player/two/extra")
+	if a.Code != http.StatusOK || b.Code != http.StatusOK || a.Body.String() != b.Body.String() || a.Header().Get("ETag") != b.Header().Get("ETag") {
+		t.Fatalf("pages differ: %d %d", a.Code, b.Code)
+	}
+}
+
+func TestEveryReferenceOfThePagesIsServedWithItsCachePolicy(t *testing.T) {
+	for _, c := range siteCases() {
+		t.Run(c.name, func(t *testing.T) {
+			urls := references(pageBody(t, c))
+			if len(urls) == 0 {
+				t.Fatal("page refers to nothing")
+			}
+			sawVendor := false
+			for _, u := range urls {
+				rec := do(handlerFor(t, u), http.MethodGet, u)
+				if rec.Code != http.StatusOK {
+					t.Errorf("%s status = %d", u, rec.Code)
+					continue
+				}
+				if rec.Header().Get("ETag") == "" {
+					t.Errorf("%s has no ETag", u)
+				}
+				if strings.HasPrefix(u, "/player-assets/vendor/") {
+					sawVendor = true
+					if u != vendorScript {
+						t.Errorf("vendor reference %s is not the plain URL %s", u, vendorScript)
+					}
+					if cc := rec.Header().Get("Cache-Control"); cc != immutablePlayer {
+						t.Errorf("%s Cache-Control = %q", u, cc)
+					}
+					continue
+				}
+				if !strings.HasPrefix(u, c.mount+"/~"+c.version()+"/") {
+					t.Errorf("%s does not carry the version %s", u, c.version())
+				}
+				if cc := rec.Header().Get("Cache-Control"); cc != c.immutable {
+					t.Errorf("%s Cache-Control = %q, want %q", u, cc, c.immutable)
+				}
+			}
+			if c.name == "player" && !sawVendor {
+				t.Error("player page does not name the vendor script")
+			}
+		})
+	}
+}
+
+func TestSameFileByVersionedPlainAndStaleURL(t *testing.T) {
+	cases := []struct {
+		c    siteCase
+		rest string
+	}{
+		{siteCases()[0], "js/main.js"},
+		{siteCases()[0], "admin.css"},
+		{siteCases()[0], "js/item-view.mjs"},
+		{siteCases()[1], "player/page.js"},
+		{siteCases()[1], "player/playback.mjs"},
+	}
+	for _, tc := range cases {
+		c := tc.c
+		t.Run(c.name+"/"+tc.rest, func(t *testing.T) {
+			cur := do(c.handler, http.MethodGet, c.versioned(tc.rest))
+			if cur.Code != http.StatusOK || cur.Header().Get("Cache-Control") != c.immutable {
+				t.Fatalf("versioned: status = %d, Cache-Control = %q", cur.Code, cur.Header().Get("Cache-Control"))
+			}
+			for label, u := range map[string]string{
+				"plain": c.mount + "/" + tc.rest,
+				"stale": c.mount + "/" + staleVersion + "/" + tc.rest,
+			} {
+				rec := do(c.handler, http.MethodGet, u)
+				if rec.Code != http.StatusOK {
+					t.Errorf("%s: status = %d", label, rec.Code)
+					continue
+				}
+				if !bytes.Equal(rec.Body.Bytes(), cur.Body.Bytes()) {
+					t.Errorf("%s: body differs", label)
+				}
+				if rec.Header().Get("ETag") != cur.Header().Get("ETag") || rec.Header().Get("ETag") == "" {
+					t.Errorf("%s: ETag %q != %q", label, rec.Header().Get("ETag"), cur.Header().Get("ETag"))
+				}
+				if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+					t.Errorf("%s: Cache-Control = %q, want no-cache", label, cc)
+				}
+				if rec.Header().Get("Content-Type") != cur.Header().Get("Content-Type") {
+					t.Errorf("%s: Content-Type differs", label)
+				}
+			}
+		})
+	}
+}
+
+// The login page links /admin/admin.css, with no version.
+func TestAdminStylesheetByPlainURL(t *testing.T) {
+	rec := do(AdminHandler(), http.MethodGet, "/admin/admin.css")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") || rec.Body.Len() == 0 {
+		t.Fatalf("status = %d, Content-Type = %q, %d bytes", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+	if rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("Cache-Control = %q", rec.Header().Get("Cache-Control"))
+	}
+}
+
+// A conditional request for a file by its plain URL gets 304 too.
+func TestFileValidatorGives304(t *testing.T) {
+	first := do(AdminHandler(), http.MethodGet, "/admin/js/main.js")
+	rec := do(AdminHandler(), http.MethodGet, "/admin/js/main.js", "If-None-Match", first.Header().Get("ETag"))
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("status = %d, %d bytes", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestPagePreloadsEveryOwnModule(t *testing.T) {
+	for _, c := range siteCases() {
+		t.Run(c.name, func(t *testing.T) {
+			page := pageBody(t, c)
+			var want []string
+			for _, name := range ownScripts(t, c) {
+				want = append(want, c.versioned(strings.TrimPrefix(name, c.root)))
+			}
+			got := preloads(page)
+			if !equal(sorted(got), sorted(want)) {
+				t.Fatalf("preloads\n got %v\nwant %v", sorted(got), sorted(want))
+			}
+			if len(want) == 0 {
+				t.Fatal("no modules")
+			}
+			seen := map[string]bool{}
+			for _, u := range got {
+				if seen[u] {
+					t.Errorf("%s preloaded twice", u)
+				}
+				seen[u] = true
+				rec := do(c.handler, http.MethodGet, u)
+				if rec.Code != http.StatusOK || !isJS(rec.Header().Get("Content-Type")) {
+					t.Errorf("%s: status = %d, Content-Type = %q", u, rec.Code, rec.Header().Get("Content-Type"))
+				}
+			}
+			head, _, _ := strings.Cut(page, "</head>")
+			if n := strings.Count(head, `rel="modulepreload"`); n != len(want) {
+				t.Errorf("%d preload links before </head>, want %d", n, len(want))
+			}
+		})
+	}
+}
+
+var (
+	importFrom   = regexp.MustCompile(`\bfrom\s*'(\.{1,2}/[^']+)'`)
+	importBare   = regexp.MustCompile(`\bimport\s*'(\.{1,2}/[^']+)'`)
+	importDyn    = regexp.MustCompile(`\bimport\(\s*'(\.{1,2}/[^']+)'`)
+	moduleScript = regexp.MustCompile(`<script type="module" src="([^"]*)"`)
+)
+
+func TestPreloadedModulesAreTheOnesThePageLoads(t *testing.T) {
+	for _, c := range siteCases() {
+		t.Run(c.name, func(t *testing.T) {
+			page := pageBody(t, c)
+			prefix := c.mount + "/~" + c.version() + "/"
+			reached := map[string]bool{}
+			var visit func(name string)
+			visit = func(name string) {
+				if reached[name] {
+					return
+				}
+				reached[name] = true
+				src, err := staticFiles.ReadFile("static/" + name)
+				if err != nil {
+					t.Errorf("%s is imported but not embedded: %v", name, err)
+					return
+				}
+				for _, re := range []*regexp.Regexp{importFrom, importBare, importDyn} {
+					for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+						visit(path.Join(path.Dir(name), m[1]))
+					}
+				}
+			}
+			entries := moduleScript.FindAllStringSubmatch(page, -1)
+			if len(entries) == 0 {
+				t.Fatal("page has no module script")
+			}
+			for _, m := range entries {
+				if !strings.HasPrefix(m[1], prefix) {
+					t.Fatalf("module script %s is not versioned", m[1])
+				}
+				visit(c.root + strings.TrimPrefix(m[1], prefix))
+			}
+			var loaded, preloaded []string
+			for name := range reached {
+				loaded = append(loaded, name)
+			}
+			for _, u := range preloads(page) {
+				preloaded = append(preloaded, c.root+strings.TrimPrefix(u, prefix))
+			}
+			if !equal(sorted(loaded), sorted(preloaded)) {
+				t.Fatalf("loaded by the page: %v\npreloaded: %v", sorted(loaded), sorted(preloaded))
+			}
+		})
+	}
+}
+
+func TestVersionsOfTheTwoPages(t *testing.T) {
+	hex12 := regexp.MustCompile(`^[0-9a-f]{12}$`)
+	if !hex12.MatchString(admin.version) || !hex12.MatchString(player.version) {
+		t.Fatalf("versions = %q, %q", admin.version, player.version)
+	}
+	if admin.version == player.version {
+		t.Fatal("both pages have the same version")
+	}
+}
+
+func TestVersionFollowsOnlyTheOwnFiles(t *testing.T) {
+	bodies := func() map[string][]byte {
+		return map[string][]byte{
+			"m/index.html": []byte("<html><head></head><body>one</body></html>"),
+			"m/js/a.js":    []byte("a"),
+			"m/js/b.mjs":   []byte("b"),
+			"m/x.css":      []byte("x"),
+			"n/index.html": []byte("<html><head></head></html>"),
+			"n/js/c.js":    []byte("c"),
+		}
+	}
+	version := func(b map[string][]byte) string {
+		names := make([]string, 0, len(b))
+		for n := range b {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		s := &site{mount: "/m", root: "m/", bundle: "m/", page: "m/index.html"}
+		s.pointAtVersion(names, b)
+		return s.version
+	}
+	base := version(bodies())
+	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(base) {
+		t.Fatalf("version = %q", base)
+	}
+	if version(bodies()) != base {
+		t.Error("version is not stable")
+	}
+	changed := func(mutate func(map[string][]byte)) string {
+		b := bodies()
+		mutate(b)
+		return version(b)
+	}
+	if v := changed(func(b map[string][]byte) { b["m/js/a.js"] = []byte("a changed") }); v == base {
+		t.Error("version did not change with a js file")
+	}
+	if v := changed(func(b map[string][]byte) { b["m/x.css"] = []byte("y") }); v == base {
+		t.Error("version did not change with the stylesheet")
+	}
+	if v := changed(func(b map[string][]byte) { b["m/js/new.js"] = []byte("a") }); v == base {
+		t.Error("version did not change with an added file")
+	}
+	if v := changed(func(b map[string][]byte) { b["m/js/z.js"] = b["m/js/a.js"]; delete(b, "m/js/a.js") }); v == base {
+		t.Error("version did not change when a file was renamed")
+	}
+	if v := changed(func(b map[string][]byte) { b["m/js/c.mjs"] = b["m/js/b.mjs"]; delete(b, "m/js/b.mjs") }); v == base {
+		t.Error("version did not change when the last file was renamed")
+	}
+	if v := changed(func(b map[string][]byte) { b["n/js/c.js"] = []byte("other page") }); v != base {
+		t.Error("version changed with the other page's file")
+	}
+	if v := changed(func(b map[string][]byte) { b["m/index.html"] = []byte("<head></head>another page") }); v != base {
+		t.Error("version changed with the page's own HTML")
+	}
+}
+
+func TestPointAtVersionRewritesOnlyOwnFiles(t *testing.T) {
+	const page = `<html><head>
+<link rel="stylesheet" href="/m/js/a.css">
+<script src="/m/js/a.js"></script>
+<script src="/m/js/missing.js"></script>
+<script src="/m/other.js"></script>
+<script src="/m/vendor/v.js"></script>
+<script src="/n/js/c.js"></script>
+<script src="https://cdn.example/m/js/a.js"></script>
+<a href="/m/index.html">self</a>
+</head><body></body></html>`
+	bodies := map[string][]byte{
+		"m/index.html":  []byte(page),
+		"m/js/a.js":     []byte("a"),
+		"m/js/a.css":    []byte("c"),
+		"m/other.js":    []byte("o"),
+		"m/vendor/v.js": []byte("v"),
+		"n/js/c.js":     []byte("n"),
+	}
+	names := []string{"m/index.html", "m/js/a.css", "m/js/a.js", "m/other.js", "m/vendor/v.js", "n/js/c.js"}
+	s := &site{mount: "/m", root: "m/", bundle: "m/js/", page: "m/index.html"}
+	out := string(s.pointAtVersion(names, bodies))
+	pre := "/m/~" + s.version + "/"
+	for _, want := range []string{
+		`<link rel="stylesheet" href="` + pre + `js/a.css">`,
+		`<script src="` + pre + `js/a.js"></script>`,
+		`<script src="/m/js/missing.js"></script>`,
+		`<script src="/m/other.js"></script>`,
+		`<script src="/m/vendor/v.js"></script>`,
+		`<script src="/n/js/c.js"></script>`,
+		`<script src="https://cdn.example/m/js/a.js"></script>`,
+		`<a href="/m/index.html">self</a>`,
+		`<link rel="modulepreload" href="` + pre + `js/a.js">` + "\n</head>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %s\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, "modulepreload"); n != 1 {
+		t.Errorf("%d preload links, want 1 (only a.js is an own module)", n)
+	}
+	if strings.Contains(out, pre+"missing") || strings.Contains(out, pre+"v.js") || strings.Contains(out, pre+"index") {
+		t.Errorf("a file that is not an own file was rewritten\n%s", out)
+	}
+}
+
+func TestPathsThatNameNoFileAreNotFound(t *testing.T) {
+	for _, tc := range []struct {
+		h    http.Handler
+		path string
+	}{
+		{AdminHandler(), "/admin/js/"},
+		{AdminHandler(), "/admin/nope.js"},
+		{AdminHandler(), "/admin/~" + admin.version + "/"},
+		{AdminHandler(), "/admin/~" + admin.version + "/nope.js"},
+		{AdminHandler(), "/admin/" + staleVersion + "/nope.js"},
+		{AdminHandler(), "/admin/~" + admin.version + "/js/"},
+		{PlayerAssetsHandler(), "/player-assets/"},
+		{PlayerAssetsHandler(), "/player-assets"},
+		{PlayerAssetsHandler(), "/player-assets/~" + player.version + "/"},
+		{PlayerAssetsHandler(), "/player-assets/~" + player.version + "/player/nope.mjs"},
+		{PlayerAssetsHandler(), "/player-assets/player/"},
+		{PlayerAssetsHandler(), "/player-assets/nope.js"},
+	} {
+		if rec := do(tc.h, http.MethodGet, tc.path); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", tc.path, rec.Code)
+		}
+	}
+}
+
+func TestRangeAndHeadStillWork(t *testing.T) {
+	for _, c := range siteCases() {
+		u := c.versioned("js/main.js")
+		if c.name == "player" {
+			u = c.versioned("player/page.js")
+		}
+		t.Run(c.name, func(t *testing.T) {
+			full := do(c.handler, http.MethodGet, u)
+			if full.Code != http.StatusOK || full.Body.Len() < 10 {
+				t.Fatalf("full: status = %d", full.Code)
+			}
+			part := do(c.handler, http.MethodGet, u, "Range", "bytes=0-9")
+			if part.Code != http.StatusPartialContent || part.Body.Len() != 10 || !bytes.Equal(part.Body.Bytes(), full.Body.Bytes()[:10]) {
+				t.Errorf("range: status = %d, %d bytes", part.Code, part.Body.Len())
+			}
+			head := do(c.handler, http.MethodHead, u)
+			if head.Code != http.StatusOK || head.Body.Len() != 0 {
+				t.Errorf("head: status = %d, %d bytes of body", head.Code, head.Body.Len())
+			}
+			if head.Header().Get("ETag") != full.Header().Get("ETag") || head.Header().Get("Cache-Control") != c.immutable {
+				t.Errorf("head headers: ETag %q, Cache-Control %q", head.Header().Get("ETag"), head.Header().Get("Cache-Control"))
+			}
+			if head.Header().Get("Content-Length") == "" {
+				t.Error("head has no Content-Length")
+			}
+		})
 	}
 }
