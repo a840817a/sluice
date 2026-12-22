@@ -151,6 +151,16 @@ button { font-family: inherit; }
   text-overflow: ellipsis;
   flex: 1;
 }
+/* The name replaces 「載入中…」 once per load (page.js sets the class). */
+#channel-title.loaded { animation: fade-in var(--dur-fade); }
+
+/* Things that appear fade in; hiding them stays instant. */
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
 
 @keyframes blink {
   0%,100% { opacity: 1; }
@@ -177,6 +187,7 @@ button { font-family: inherit; }
   box-shadow: var(--shadow-float);
 }
 #unmute-hint[hidden] { display: none; }
+#unmute-hint:not([hidden]) { animation: fade-in var(--dur-fade); }
 #unmute-hint svg { width: 18px; height: 18px; fill: currentColor; }
 
 /* One focus ring for every control of the player: white with a dark edge on
@@ -289,6 +300,7 @@ button { font-family: inherit; }
   z-index: 10;
 }
 #error-box.show { display: flex; }
+#error-box.show { animation: fade-in var(--dur-fade); }
 
 /* ── A live stream that ended, its channel now a VOD ── */
 #live-ended {
@@ -302,6 +314,7 @@ button { font-family: inherit; }
   pointer-events: none;
 }
 #wrap.live-ended #live-ended { display: flex; }
+#wrap.live-ended #live-ended { animation: fade-in var(--dur-fade); }
 #live-ended-msg { color: var(--text); font-size: var(--fs-lg); }
 
 /* ── Picture-in-picture placeholder ── */
@@ -612,6 +625,7 @@ button { font-family: inherit; }
 }
 .pop > * { flex: none; }
 .pop.open { display: flex; }
+.pop.open { animation: pop-in var(--dur-base) ease-out; }
 #qual-menu {
   min-width: 150px;
 }
@@ -657,10 +671,13 @@ button { font-family: inherit; }
   #btn-pip { display: none !important; }
 }
 /* Motion off for viewers who ask: the spinner stays as a still mark, the LIVE
-   dot stays lit, and the controls change without easing. */
+   dot stays lit, and the controls change without easing; what appears (the
+   menus, the error, the title) shows at once. */
 @media (prefers-reduced-motion: reduce) {
   #spinner svg { animation: none; }
   #btn-live .ldot { animation: none; }
+  .pop.open, #error-box.show, #wrap.live-ended #live-ended,
+  #unmute-hint:not([hidden]), #channel-title.loaded { animation: none; }
   #overlay, .ibtn, .qi, #prog-track, #prog-thumb, #prog-tip { transition: none; }
 }
 </style>

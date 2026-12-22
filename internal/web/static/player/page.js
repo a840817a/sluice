@@ -100,12 +100,14 @@ const channelInfoPromise = fetchHealth()
   .then(d => {
     const t = d.title || channelID;
     chanTitle.textContent = t;
+    chanTitle.classList.add('loaded');
     document.title = `${t} — Sluice`;
     return d;
   })
   .catch(err => {
     firstHealthFailure = err;
     chanTitle.textContent = channelID;
+    chanTitle.classList.add('loaded');
     document.title = `${channelID} — Sluice`;
     return channelInfo;
   });
@@ -765,15 +767,19 @@ const MENU_MARGIN = 4;
 // Keeps an open menu on screen: a short screen gets a menu that scrolls inside
 // itself, a narrow one moves it sideways. Done when a menu opens or the screen
 // turns, never by the poll; the CSS alone places a menu that fits.
-function fitMenu(menu) {
+function fitMenu(menu, opening = false) {
   menu.style.maxHeight = '';
   menu.style.right = '';
+  // The entrance animation moves the menu 4 px: on opening, measure it where it
+  // will rest, then let the animation start.
+  if (opening) menu.style.animation = 'none';
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   const { maxHeight } = fitInViewport(menu.getBoundingClientRect(), viewport, MENU_MARGIN);
   if (maxHeight !== null) menu.style.maxHeight = `${maxHeight}px`;
   // A scrollbar can widen the menu: the sideways move is measured after it.
   const { shiftX } = fitInViewport(menu.getBoundingClientRect(), viewport, MENU_MARGIN);
   if (shiftX) menu.style.right = `${-shiftX}px`;
+  if (opening) menu.style.animation = '';
 }
 
 function createPopupMenu({ button, menu }) {
@@ -796,7 +802,7 @@ function createPopupMenu({ button, menu }) {
       const wasOpen = popup.isOpen();
       if (open) for (const other of popupMenus) if (other !== popup) other.setOpen(false);
       menu.classList.toggle('open', open);
-      if (open) fitMenu(menu);
+      if (open) fitMenu(menu, !wasOpen);
       // hideControls skipped the controls while the menu was open; start the timer over.
       if (wasOpen && !open) showControls(false);
       button.setAttribute('aria-expanded', String(open));
