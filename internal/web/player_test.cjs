@@ -2479,7 +2479,7 @@ test('each control is named for what it does now, with its shortcut in the toolt
   pg.playback.emit({ type: 'progress' }); assert.deepEqual(named(btnLive), ['回到直播', '回到直播']);
 });
 
-test('the markup names every control before any script runs, and marks what is announced', async t => {
+test('the markup gives every control the keys of its names, in Traditional Chinese the names it always had, and marks what is announced', async t => {
   const html = PLAYER_HTML;
   const buttons = [...html.matchAll(/<button class="ibtn" id="([\w-]+)"([^>]*)>/g)];
   assert.deepEqual(buttons.map(b => b[1]), ['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'btn-mute', 'trk-btn', 'qual-btn', 'btn-pip', 'btn-fs']);

@@ -88,7 +88,7 @@ export default {
   // the English stems are always recognised as well.
   termsCaption: 'クローズドキャプション|キャプション',
   termsCommentary: 'コメンタリー|解説',
-  termsDescription: '音声解説|音声ガイド',
+  termsDescription: '音声解説|音声ガイド|解説',
   termsDub: '吹き替え|吹替',
   termsForced: '強制',
   channelsMono: 'モノラル',
