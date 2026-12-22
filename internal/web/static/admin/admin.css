@@ -397,6 +397,8 @@ input, select { font: inherit; }
   .ch-item.open .r-toggle { padding: 3px 0; }
   .ch-item.open .ch-row > .tag.src { margin-top: 1px; }
   .ch-item.open .r-fig, .ch-item.open .r-up { line-height: var(--h-sm); }
+  /* The headline's line is the row's first; its bar comes close under it. */
+  .ch-item.open .r-head { justify-content: flex-start; gap: 0; }
 }
 .ch-id {
   /* The id gives way first: it shrinks a million times faster than the title. */
@@ -418,10 +420,11 @@ input, select { font: inherit; }
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;
 }
-/* A state's headline stands over the rate and bandwidth cells, in muted text,
- * after the progress bar when there is one. */
-.r-head { grid-column: span 2; display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: var(--fs-md); color: var(--text-muted); }
-.r-head .prog-bar { flex: 1 1 24px; width: auto; min-width: 24px; }
+/* A state's headline stands over the rate and bandwidth cells, in muted text.
+ * Its progress bar, when there is one, lies under the words at the cell's
+ * whole width: beside them it had only what the words left, 24px at worst. */
+.r-head { grid-column: span 2; display: flex; flex-direction: column; justify-content: center; gap: 5px; font-size: var(--fs-md); color: var(--text-muted); }
+.r-head .prog-bar { order: 1; flex: none; }
 .r-headline { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .r-act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
@@ -914,7 +917,9 @@ table.tracks .r { text-align: right; }
   .r-warn { order: -1; }
   .r-figs { grid-area: figs; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: var(--fs-md); }
   .r-figs .r-fig { text-align: left; overflow: visible; }
-  .r-figs .r-head { grid-column: auto; flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
+  /* The bar is as wide as the words over it, and never a stub. */
+  .r-figs .r-head { grid-column: auto; flex: 0 1 auto; min-width: 0; gap: 3px; }
+  .r-figs .r-head .prog-bar { min-width: 96px; }
   .r-act { grid-area: act; }
   .r-act > [data-f="primaryBtn"] { grid-area: fix; justify-self: end; }
   /* Closed, the remedy sits right above 播放: with the row's gap this keeps

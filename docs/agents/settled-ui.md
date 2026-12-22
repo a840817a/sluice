@@ -49,6 +49,8 @@ The interface is in Traditional Chinese. These terms are fixed:
 - Progress numbers are not announced to screen readers. Losing and regaining the
   connection are, once each.
 - On phones, buttons are 36 px high with 44 px to hit.
+- A row's progress bar lies under its words, as wide as their cell, and on a
+  phone at least 96 px. Beside the words it shrank to 24 px.
 - The add drawer keeps its draft when closed. Checkboxes stay checkboxes, and a
   field with two options is a segmented control. There is no validation in the
   browser.
