@@ -157,14 +157,34 @@ afterEach(() => {
 // it travels down.
 // What items.js imports: the real view modules (set below, once loaded), and a
 // fake api for the file URL.
+// index.html as the browser shows it once main.js has written the words in: the
+// markup carries keys (data-t="key" for an element's text, data-t-<attribute>="key"
+// for an attribute), and the page script fills them from the catalogue. Tests
+// that read the markup for what it says read it through this, so what they
+// assert is the page's words; the tests of the keys themselves read the file.
+function pageHTML(raw = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8')) {
+  const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  return raw.replace(/<([a-z][\w-]*)((?:\s[^<>]*?)?)(\/?)>/gi, (tag, name, attrs, close) => {
+    if (!/\bdata-t(?:-[\w-]+)?="/.test(attrs)) return tag;
+    let text = null;
+    const rest = attrs.replace(/\sdata-t(-[\w-]+)?="([^"]+)"/g, (_, attr, key) => {
+      if (!Object.hasOwn(zhWords, key)) throw new Error(`index.html names ${key}, which the catalogue lacks`);
+      if (!attr) { text = zhWords[key]; return ''; }
+      return ` ${attr.slice(1)}="${escape(zhWords[key])}"`;
+    });
+    return `<${name}${rest}${close}>${text === null ? '' : escape(text)}`;
+  });
+}
 const itemsImports = { './api.js': { exportFileURL: id => `/admin/api/exports/${id}/file` } };
 // items.js waits for an animation to end before it takes a transient class off
 // or a leaving row out. These timers fire at once, so a test that is not about
 // motion sees the DOM as it was before there was any; the tests of the motion
 // give their own (`manualTimers`).
 const syncTimers = { setTimeout: fn => { fn(); return 0; }, clearTimeout() {} };
-let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer;
+let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer, i18nNs, zhWords;
 before(async () => {
+  i18nNs = await import('./static/admin/js/i18n.mjs');
+  zhWords = (await import('./static/admin/js/i18n/zh-Hant.mjs')).default;
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
     trackSpec: [['TrackStats']], reasonText: [['Reason']], exportErrorText: [['Failure']],
     exportActive: [['Job']], exportPercent: [['Job']], exportLine: [['Job']], holeRanges: [['Hole']],
@@ -224,8 +244,9 @@ const DOM_ENTRIES = {
   },
   'exports.js': { renderExports: [['[]Job', 'map[string]ChannelInfo']] },
 };
-function domHarness(file, opts) {
-  const ctx = harness(`admin/js/${file}`, opts);
+function domHarness(file, opts = {}) {
+  // Every page script imports the catalogue's lookup; the tests run it in the default language.
+  const ctx = harness(`admin/js/${file}`, { ...opts, imports: { './i18n.mjs': i18nNs, ...opts.imports } });
   for (const [name, how] of Object.entries(DOM_ENTRIES[file] || {})) {
     if (typeof ctx[name] !== 'function') throw new Error(`${file} has no function ${name}`);
     ctx[name] = checked(ctx[name], how[0], how[1]);
@@ -339,7 +360,7 @@ function formsDom({ FormData, config = {}, channel = {}, confirm = async () => t
   }
   // The fields template as a fragment holds, for the two selectors that stamp
   // ids: its data-role elements and the labels that point at one.
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
   const stamped = {
     '[data-role]': () => [...fieldsTpl.matchAll(/data-role="([\w-]+)"/g)].map(m => Object.assign(fakeEl(), { dataset: { role: m[1] } })),
@@ -721,7 +742,7 @@ test('opening an overlay that is open changes nothing: its place, its remembered
 });
 
 test('markFilter presses the active pill only, and 異常 comes right after 全部', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const markup = [...html.matchAll(/class="pill[^"]*" data-filter="(\w+)" aria-pressed="(\w+)"/g)];
   const names = markup.map(m => m[1]);
   // 異常 is second, so it is on screen on a phone, where the row scrolls sideways.
@@ -874,7 +895,7 @@ test('a DASH source submits every licence field and header', () => {
 // A new channel signals no DRM system unless the operator ticks it, and the
 // request says so rather than leaving the switches to the server's default.
 test('the DRM boxes start unticked, and an unticked box is sent as false', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   for (const name of ['enable_playready', 'enable_widevine']) {
     const input = html.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`));
     assert.ok(input, `index.html has no ${name} box`);
@@ -1010,7 +1031,7 @@ test('the form\'s field table is the Config\'s fields and the template\'s contro
   const table = channelForm.FIELDS;
   const sorted = list => [...list].sort();
   assert.deepEqual(sorted(table.map(f => f.name)), sorted([...operatorFields(), 'key_mode', 'content_keys']));
-  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const tpl = templateHTML(pageHTML(), 'channelFieldsTpl');
   // Each control with the blocks (div with a data-role) it stands in.
   const controls = new Map(), rows = new Map(), open = [];
   for (const m of tpl.matchAll(/<(\/?)(div|input|select|textarea)\b([^>]*)>/g)) {
@@ -1087,7 +1108,7 @@ test('a licence URL typed while its system is unticked earns a hint; nothing els
 });
 
 test('each licence URL has a hidden hint beside it in the shared fields', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fields = templateHTML(html, 'channelFieldsTpl');
   for (const [role, input, system] of [['playready-hint', 'playready_license_url', 'PlayReady'], ['widevine-hint', 'widevine_license_url', 'Widevine']]) {
     const field = fields.match(new RegExp(`<input name="${input}"[^>]*>\\s*<span class="hint" data-role="${role}" hidden>([^<]*)</span>\\s*</div>`));
@@ -1159,7 +1180,7 @@ test('create form sends content keys as a list, only for dash decrypt', () => {
 // A role the form looks up by id has to be in the template, and a role of the
 // template to have an id: forms.js passes over some it does not find.
 test('every data-role of the channel fields has its id, and the form writes the key mode description to the one the role gets', () => {
-  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const tpl = templateHTML(pageHTML(), 'channelFieldsTpl');
   const roles = [...tpl.matchAll(/data-role="([\w-]+)"/g)].map(m => m[1]);
   assert.deepEqual([...roles].sort(), Object.keys(channelForm.fieldIds('add')).sort());
   const h = formsDom();
@@ -1173,7 +1194,7 @@ test('every data-role of the channel fields has its id, and the form writes the 
 
 // The add-keys form is read by selector: without its box, a refused key says nothing.
 test('the add-keys form of a channel has the box for its error and the field for the keys', () => {
-  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelItemTpl');
+  const tpl = templateHTML(pageHTML(), 'channelItemTpl');
   const form = tpl.match(/<form[^>]*\bdata-keys-form\b[^>]*>([\s\S]*?)<\/form>/)[1];
   assert.match(form, /data-f="keysError"/);
   assert.match(form, /<textarea name="content_keys"/);
@@ -1295,7 +1316,7 @@ test('the origin signal reads as live or ended, and an unknown value shows nothi
 });
 
 test('a note that has not changed is left alone, and one that has is redrawn', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
   const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
@@ -1356,7 +1377,7 @@ function exportsDom({ page = overlayPage() } = {}) {
   const nodes = new Map(), calls = [], messages = [];
   // The page's markup: an id index.html does not declare is an error, and the
   // row template's refs are the data-f names it declares.
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const declared = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const node = id => {
     if (!declared.has(id)) throw new Error(`index.html declares no element with id ${id}`);
@@ -1511,7 +1532,7 @@ test('the drawer names tracks and periods in plain words, with the empty cases a
   assert.equal(h.node('exportAudio').children[0].textContent, '沒有音軌');
   assert.deepEqual(h.node('exportPeriod').children.map(o => o.textContent), ['全部時段（依序接成一個檔案）', '0', '（未命名）', 'p2']);
   assert.equal(h.node('exportPeriodField').hidden, false);
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   for (const text of ['把選定的軌道重新封裝成一個 MP4，不重新編碼。', '<label for="exportPeriod">時段</label>', '將包含的軌道',
     'MPEG-TS 來源的預檢只看每個時段開頭的片段；時段中途若更換編碼']) {
     assert.ok(html.includes(text), text);
@@ -1901,7 +1922,7 @@ test('Export lists: per-item rows, orphan list, buttons by state, all text', asy
 });
 
 test('renderItems draws an item on the real templates, Exports rows included', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
   const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
@@ -2082,8 +2103,8 @@ test('the item shows Export only for a running VOD channel, and its progress as 
 });
 
 test("a row's tag names its state in the filter pills' words", () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const pill = name => html.match(new RegExp(`data-filter="${name}"[^>]*>([^<]+?) <span`))[1];
+  const html = pageHTML();
+  const pill = name => html.match(new RegExp(`data-filter="${name}"[^>]*>(?:<span>)?([^<]+?)(?:</span>)? <span class="n"`))[1];
   const tag = status => view(status).modeBadge.text;
   const err = { source_error: { stage: 's', message: 'm' } };
   assert.equal(tag({ running: true, mode: 'live' }), pill('live'));
@@ -2183,7 +2204,7 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   // The button is the stop action of its channel, and not the headline.
   const refs = view({ running: true, mode: 'live', progress, actions: ['restart', 'stop'] });
   assert.deepEqual([refs.primaryBtn.hidden, refs.detailPrimaryBtn.hidden], [true, true]);
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(html, /<button class="btn" data-action="stop" data-f="stopBtn" hidden>停止<\/button>/);
   // Both kinds of channel that are not running offer 啟動 and sit in the
   // one group and under the one pill for channels that are not running.
@@ -2220,7 +2241,7 @@ test('the play link is on the row of a running channel in any mode, and not on o
 });
 
 test('every ref a view writes exists in its template: item, export row and track row', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fieldsOf = id => new Set([...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]));
   const check = (tpl, minRefs, views) => {
     const inTemplate = fieldsOf(tpl);
@@ -2311,7 +2332,7 @@ test('a track row shows its identity and counts as text; a detail hides its trac
 });
 
 test("a detail's track table holds one tbody per track, and drops a track that is gone", () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const names = [...templateHTML(html, 'trackRowTpl').matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
   // The template as the page has it: a <tbody> that holds every ref.
   const clone = () => {
@@ -2883,7 +2904,7 @@ test('saving an edit of a stopped channel does not say it was restarted or appli
 // ── History ─────────────────────────────────────────────────────────────────
 
 test('the form offers all, limited and window, with the limits under limited alone', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fields = templateHTML(html, 'channelFieldsTpl');
   assert.equal(/name="keep_all_segments"/.test(html), false, 'the retired checkbox is gone');
   const select = fields.match(/<select name="history"[^>]*>([\s\S]*?)<\/select>/);
@@ -2892,8 +2913,8 @@ test('the form offers all, limited and window, with the limits under limited alo
   assert.deepEqual(options, [['all', '全部保留'], ['limited', '有上限'], ['window', '只保留直播視窗']], 'no inherit option in the template');
   const limits = fields.match(/data-role="history-limits"[^>]*>([\s\S]*?)<span class="hint">([^<]*)<\/span>/);
   assert.ok(limits, 'a limits block');
-  assert.match(limits[1], /<label>最長保存時間<[\s\S]*name="history_max_age"[^>]*placeholder="例如 168h"/);
-  assert.match(limits[1], /<label>容量上限<[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500 GiB"/);
+  assert.match(limits[1], /<label><span>最長保存時間<\/span>[\s\S]*name="history_max_age"[^>]*placeholder="例如 168h"/);
+  assert.match(limits[1], /<label><span>容量上限<\/span>[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500 GiB"/);
   assert.equal(limits[2], '超過保存時間或容量（先到者為準）的舊片段會被刪除；直播視窗內的片段一律保留。');
   assert.match(fields, /data-role="history-limits" hidden/, 'hidden until limited is chosen');
 });
@@ -2991,7 +3012,7 @@ test('the detail says what history the channel runs under, one limit alone shown
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 5400 }), { text: '上限 1 小時 30 分' });
   assert.deepEqual(view(diskStatus()).historyLine, { text: '' }, 'a status without history writes nothing');
 
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /歷史保留<\/span>\s*<span data-f="historyLine">/);
 });
 
@@ -3215,7 +3236,7 @@ test('the detail says what a limited channel has trimmed, and when it is over it
   assert.deepEqual(view(diskStatus()).historyTrimmed, HIDDEN, 'a status without history');
   assert.deepEqual(view(diskStatus()).historyOver, HIDDEN);
 
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /data-f="historyTrimmed"[^>]*>.*\n\s*<\/div>\s*<p class="note warn" data-f="historyOver"/);
 });
 
@@ -3435,7 +3456,7 @@ test('a confirmation paints above the drawers, which the edit form opens it over
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const z = sel => Number(new RegExp(`${sel.replace(/\./g, '\\.')}\\s*\\{[^}]*z-index:\\s*(\\d+)`).exec(css)?.[1]);
   assert.ok(z('.drawer-overlay.dialog') > z('.drawer-overlay'), 'same height, the drawer after it in the page would cover the question');
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(html, /class="drawer-overlay dialog" id="confirmOverlay"/);
 });
 
@@ -3495,7 +3516,7 @@ test('the summary says counts and rate as text, each a figure and its unit, in t
 
 test('the page leaves validation to the server, labels briefly, and stacks a header row on a phone', () => {
   const dir = `${__dirname}/static/admin`;
-  const html = fs.readFileSync(`${dir}/index.html`, 'utf8');
+  const html = pageHTML(fs.readFileSync(`${dir}/index.html`, 'utf8'));
   // A field the browser checks itself reports in the browser's own bubble;
   // an empty source URL has to read like any other error from the server.
   assert.doesNotMatch(html, /\s(required|pattern|minlength|maxlength)[\s=>]/);
@@ -3526,7 +3547,7 @@ test('mounting the fields gives each field and the label that names it the form\
 });
 
 test('the add and edit forms ask for the source URL first and the title second, the other fields in their order, and the first field is what an opened drawer focuses', () => {
-  const fields = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const fields = templateHTML(pageHTML(), 'channelFieldsTpl');
   const names = [];
   for (const m of fields.matchAll(/<(?:input|textarea|select)\b[^>]*\bname="(\w+)"/g)) if (!names.includes(m[1])) names.push(m[1]);
   assert.deepEqual(names, ['source_url', 'title', 'source_type', 'key_mode', 'content_keys', 'enable_playready', 'playready_license_url',
@@ -3540,7 +3561,7 @@ test('the add and edit forms ask for the source URL first and the title second, 
 });
 
 test('every text field, select and progress bar of the page has a name, and a visible label points at its field', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
   // The shared fields: a label names the field it has data-for, which forms.js
   // turns into `for` with the id the form's prefix gives that field.
@@ -3623,7 +3644,7 @@ test('the options of a disabled segmented control read at 4.5:1 on what is behin
 
 test('the page words its Chinese with full-width brackets and colons, an em dash for no value and one middle dot', () => {
   const dir = `${__dirname}/static/admin`;
-  const files = ['index.html', ...fs.readdirSync(`${dir}/js`).map(f => `js/${f}`)];
+  const files = ['index.html', ...fs.readdirSync(`${dir}/js`, { withFileTypes: true }).filter(e => e.isFile()).map(e => `js/${e.name}`), 'js/i18n/zh-Hant.mjs'];
   const offences = [];
   for (const f of files) {
     let inComment = false;
@@ -3650,7 +3671,7 @@ test('the page words its Chinese with full-width brackets and colons, an em dash
   });
 
 test('the page has a place for every summary figure and filter count, and no other', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const keys = Object.keys(dashboard.summaryView(itemViewModule.summarize({})));
   const sums = [...html.matchAll(/data-sum="([\w.]+)"/g)].map(m => m[1]);
   const counts = [...html.matchAll(/data-count="(\w+)"/g)].map(m => `count.${m[1]}`);
@@ -3823,7 +3844,7 @@ test('the page keeps room for the toast at its end while the toast shows, as the
   assert.notEqual(room(), '');
   h.timers.forEach(t => t.fn());
   assert.equal(room(), '', 'a message that clears itself gives it back too');
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<div class="toast-room" id="toastRoom" aria-hidden="true"><\/div>\n<\/div>/, 'the last thing in the shell');
+  assert.match(pageHTML(), /<div class="toast-room" id="toastRoom" aria-hidden="true"><\/div>\n<\/div>/, 'the last thing in the shell');
 });
 
 test('announce writes the status region and nothing else, and says the same words again after a reset', () => {
@@ -4039,11 +4060,11 @@ test('api.js calls only endpoints the Go side serves, sends each its names, and 
 const diskStatus = (extra = {}) => ({ running: true, mode: 'live', actions: [], ...extra });
 
 test('a detail shows what its directory holds, 計算中 until it is measured, and 0 B for no Exports', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const item = templateHTML(html, 'channelItemTpl');
   assert.match(item, /磁碟用量/);
   assert.match(item, /<span data-f="diskMeasuring">計算中<\/span>/);
-  assert.match(item, /頻道資料 <span class="mono" data-f="diskData">/);
+  assert.match(item, /<span>頻道資料<\/span> <span class="mono" data-f="diskData">/);
   assert.match(item, /Export <span class="mono" data-f="diskExport">/);
 
   const measured = view(diskStatus({ disk: { data_bytes: 1572864, export_bytes: 2048 } }));
@@ -4088,14 +4109,14 @@ test('the page head says what the disk holds and has free, and 未知 where it c
   const failed = diskView(null);
   assert.deepEqual([failed.used.text, failed.free.text, failed.free.label, failed.leftovers], ['未知', '—', '磁碟剩餘', []]);
 
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(html, /id="diskUsed">—<\/span>磁碟已用/);
+  const html = pageHTML();
+  assert.match(html, /id="diskUsed">—<\/span><span>磁碟已用<\/span>/);
   assert.match(html, /id="diskFree">—<\/span><span id="diskFreeLabel">磁碟剩餘<\/span>/);
   assert.doesNotMatch(html, /已存<\/li>|data-sum="stored"/, 'the summary no longer says 已存');
 });
 
 function diskDom() {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const declared = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const nodes = new Map(Object.entries(itemTemplates(html)));
   const node = id => {
@@ -4130,7 +4151,7 @@ test('the leftover list is hidden when empty, and shows each directory with its 
     { name: 'old-c', size: '資料 1.5 KiB · Export 1.0 MiB' },
     { name: 'old-d', size: '0 B' },
   ]);
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<h2>已刪除頻道留下的資料<\/h2>/);
+  assert.match(pageHTML(), /<h2>已刪除頻道留下的資料<\/h2>/);
 });
 
 test('a leftover directory name is shown as text, and a row is reused while its directory stays', () => {
@@ -4174,7 +4195,7 @@ test('the low-space notice is hidden while the space is fine, absent, or the dis
   assert.deepEqual(diskView(diskAnswer([], { low_space: lowSpace('ok') })).lowSpace, { hidden: true });
   assert.deepEqual(diskView(diskAnswer([])).lowSpace, { hidden: true }, 'an answer without low_space');
   assert.deepEqual(diskView(null).lowSpace, { hidden: true });
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<p class="note warn" id="lowSpaceNote" role="status" hidden><\/p>/);
+  assert.match(pageHTML(), /<p class="note warn" id="lowSpaceNote" role="status" hidden><\/p>/);
   assert.equal(lowNote(diskAnswer([], { low_space: lowSpace('ok') })).shown, false);
   assert.equal(lowNote(diskAnswer([])).shown, false);
   assert.equal(lowNote(null).shown, false);
@@ -4260,7 +4281,7 @@ test('an item says its ingest is held for low disk space and since when, and kee
   // Local June 8th of this year, so the short time carries no year whatever the clock.
   const since = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
   const hold = (extra = {}) => ({ reason: 'low_disk_space', since, free_bytes: 1, resume_at_bytes: 2, ...extra });
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="ingestHold" hidden><\/p>/);
 
   const plainItem = view(diskStatus());
@@ -4305,7 +4326,7 @@ test('a channel that failed to start says so in its detail, with the server word
   const at = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
   const lastYear = new Date(new Date().getFullYear() - 1, 11, 3, 9, 5).toISOString();
   const message = 'recover interrupted decryption: /data/c/periods/p0/audio_1 and the copy moved aside both exist';
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="startFailure" hidden><\/p>/);
   const stopped = (extra = {}) => ({ running: false, stopped: false, actions: ['restart', 'delete'], ...extra });
 
@@ -4372,11 +4393,13 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   const drawn = [], disks = [], shown = [], cleared = [], said = [], seen = {};
   let opts = null, diskCall = async () => diskAnswer([]);
   const node = () => Object.assign(fakeEl(), { querySelector: () => null });
-  const document = { getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener() {} };
+  // main.js writes the page's words in at start-up: the document has a root element and nothing with a key to fill.
+  const document = { getElementById: node, querySelector: node, querySelectorAll: () => [], documentElement: {}, createElement: fakeEl, hidden: false, addEventListener() {} };
   const noop = () => {};
   harness('admin/js/main.js', {
     document,
     imports: {
+      './i18n.mjs': i18nNs,
       './api.js': {
         listChannels: async signal => { seen.channels = signal; return { c: { config: {}, status: { running: false } } }; },
         listExports: async () => [],
@@ -4426,7 +4449,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
 });
 
 test('only a message, a notice and the status region are live: no element whose text follows a poll is', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   // The toast is the one aria-live; the low-space notice and the announcement
   // region are the only role=status.
   assert.deepEqual([...html.matchAll(/<[^>]*\baria-live="[^"]*"[^>]*>/g)].map(m => m[0].match(/id="(\w+)"/)[1]), ['msg']);
@@ -4514,7 +4537,7 @@ test("a row's progress bar lies under its words at the cell's whole width, and i
   assert.match(narrow, /\n  \.r-figs \.r-head \.prog-bar \{ min-width: 96px; \}/, 'the words of a phone row can be short');
   assert.doesNotMatch(narrow, /\.r-head \{[^}]*flex-direction/, 'and on a phone too it is under them');
   // Both are in the one cell, so the bar is as wide as that cell and no wider.
-  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpl = pageHTML();
   const cell = tpl.slice(tpl.indexOf('data-f="cellHead"'), tpl.indexOf('data-f="cellStored"'));
   assert.deepEqual(['data-f="progBar"', 'data-f="progMain"'].map(ref => [cell.split(ref).length, tpl.split(ref).length]), [[2, 2], [2, 2]]);
 });
@@ -4532,7 +4555,7 @@ test("the per-track table's box hides its edge glow with the colour of the open 
     ['left', 'var(--scroll-glow)', 'scroll'], ['right', 'var(--scroll-glow)', 'scroll'],
   ]);
   // A detail, and so the table, is only ever shown in an open row.
-  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpl = pageHTML();
   assert.equal(tpl.split('tracks-scroll').length - 1, 1);
   assert.ok(tpl.indexOf('tracks-scroll') > tpl.indexOf('<div class="ch-detail" data-f="detail" hidden>') && tpl.indexOf('tracks-scroll') < tpl.indexOf('</article>'));
 });
@@ -4549,7 +4572,7 @@ test("a detail takes the row's whole width: two halves on a wide screen, one col
   assert.match(wide, /\.ch-more > :nth-child\(1 of :not\(\[hidden\]\)\) \{ padding-top: 0; border-top: none; \}/);
   assert.match(mid, /\.ch-more > :nth-child\(1 of :not\(\[hidden\]\)\) \{ padding-top: 10px; border-top: 1px solid var\(--border-subtle\); \}/);
   // The two halves are the detail's only children, so every ref is in one of them.
-  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpl = pageHTML();
   const detail = tpl.slice(tpl.indexOf('<div class="ch-detail"'), tpl.indexOf('</article>'));
   const depth1 = [];
   let depth = 0;
@@ -4780,7 +4803,7 @@ test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
 // index.html. A target for a click has a closest() that answers for the
 // selectors it is asked: a button or a link, or nothing.
 function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } = {}) {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const tpls = itemTemplates(html);
   const els = {};
   const list = fakeEl();
@@ -4793,7 +4816,7 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   list.querySelector = sel => (sel === '.ch-item:not(.leaving)' ? list.children.find(c => c.dataset.channelId !== undefined && !c.classList.contains('leaving')) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
   const node = id => (els[id] ||= Object.assign(fakeEl(), { querySelector: () => null, value: '' }));
   const document = {
-    hidden: false, activeElement: null, addEventListener() {},
+    hidden: false, activeElement: null, addEventListener() {}, querySelectorAll: () => [], documentElement: {},
     getElementById: id => (tpls[id] || (id === 'channelList' ? list : node(id))),
     querySelector: () => node('any'), createElement: tag => Object.assign(fakeEl(tag), { querySelector: () => null }),
   };
@@ -4813,7 +4836,7 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   harness('admin/js/main.js', {
     document,
     imports: {
-      './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
+      './i18n.mjs': i18nNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
       './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
@@ -5009,7 +5032,7 @@ test('a click on a column header reorders the rows inside each group, and a poll
 test('the column header shows while there are rows, and hides when the list is empty or the filter leaves none', () => {
   const page = rowsPage();
   assert.equal(page.header.hidden, true, 'hidden to start with, as index.html has it');
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /id="channelCols" hidden>/);
+  assert.match(pageHTML(), /id="channelCols" hidden>/);
   page.poll(rowsData());
   assert.equal(page.header.hidden, false);
   page.search('zzz');
@@ -5027,7 +5050,7 @@ test('with no channels the summary, search, filters and header add button are hi
   assert.deepEqual(plain(dashboard.chromeView(null)), { summary: { hidden: false }, toolbar: { hidden: false }, headerAdd: { hidden: false } });
   assert.deepEqual(plain(dashboard.chromeView(1)), plain(dashboard.chromeView(null)));
   assert.deepEqual(plain(dashboard.chromeView(0)), { summary: { hidden: true }, toolbar: { hidden: true }, headerAdd: { hidden: true } });
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   for (const tag of ['<ul class="summary" id="summary"', '<div class="toolbar" id="toolbar"', '<button class="btn btn-primary btn-lg" id="openAdd"']) {
     assert.ok(html.includes(tag), tag);
   }
@@ -5056,14 +5079,14 @@ test('with no channels the summary, search, filters and header add button are hi
 });
 
 test('the page gives the row its words: a toggle, a column header of buttons, and a note that closes with the row', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const tpl = templateHTML(html, 'channelItemTpl');
   assert.match(tpl, /<button type="button" class="r-toggle" data-f="toggle" aria-expanded="false">/);
   assert.match(tpl, /<div class="ch-detail" data-f="detail" hidden>/, 'a closed detail is hidden');
   // Each figure cell names itself for a screen reader, the header having the visible names.
   for (const name of ['擷取速率', '頻寬', '已存', '已執行']) assert.match(tpl, new RegExp(`<span class="vh">${name} </span>`), name);
   const cols = html.match(/<div class="ch-cols"[\s\S]*?<\/div>/)[0];
-  assert.deepEqual([...cols.matchAll(/data-sort="(\w+)" aria-sort="none">([^<]+)</g)].map(m => [m[1], m[2]]),
+  assert.deepEqual([...cols.matchAll(/data-sort="(\w+)" aria-sort="none"><span>([^<]+)<\/span></g)].map(m => [m[1], m[2]]),
     [['name', '頻道'], ['rate', '擷取速率'], ['bw', '頻寬'], ['stored', '已存']]);
   // The stylesheet: the sentence goes while the row is open, the chevron turns, and the turn is not forced on those who ask for less motion.
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
@@ -5311,9 +5334,9 @@ test('the toast keeps its words while it fades out and loses them after, and a n
 test('a form that is submitting says so on itself, and the stylesheet draws the spinner on the submit button of a busy form', () => {
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /form\[aria-busy="true"\] \.btn\[type="submit"\]/);
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(html, /<p class="empty"><span class="spin" aria-hidden="true"><\/span>載入中…<\/p>/);
-  assert.match(html, /id="exportLoading"><span class="spin" aria-hidden="true"><\/span>檢查中…<\/p>/);
+  const html = pageHTML();
+  assert.match(html, /<p class="empty"><span class="spin" aria-hidden="true"><\/span><span>載入中…<\/span><\/p>/);
+  assert.match(html, /id="exportLoading"><span class="spin" aria-hidden="true"><\/span><span>檢查中…<\/span><\/p>/);
 });
 
 test('the stylesheet fades overlays and the toast both ways with transitions, takes no clicks while they leave, and switches every motion off for reduced motion', () => {
@@ -5356,6 +5379,241 @@ test('the stylesheet fades overlays and the toast both ways with transitions, ta
     ':is(.btn[aria-busy="true"], form[aria-busy="true"] .btn[type="submit"])::after',
     'progress.prog-bar:indeterminate',
   ].sort());
+});
+
+// ── Interface languages ─────────────────────────────────────────────────────
+// The admin page's words are one catalogue (js/i18n/zh-Hant.mjs), looked up
+// through t() from js/i18n.mjs when they are used. The tests above run in
+// zh-Hant, the default, and assert its words as they always were. These tests
+// hold the catalogue to its shape: no Chinese outside it, a text for every key
+// the markup or the code names, no key nobody uses, the shared modules in step
+// with the player's copies, and each sentence that takes values said whole.
+const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
+const ADMIN_DIR = `${__dirname}/static/admin`;
+const CATALOGUE_FILE = `${ADMIN_DIR}/js/i18n/zh-Hant.mjs`;
+const adminScripts = () => {
+  const found = [];
+  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).forEach(e => {
+    const path = `${dir}/${e.name}`;
+    if (e.isDirectory()) walk(path); else if (/\.(js|mjs)$/.test(e.name)) found.push(path);
+  });
+  walk(`${ADMIN_DIR}/js`);
+  return found;
+};
+const codeScripts = () => adminScripts().filter(f => f !== CATALOGUE_FILE);
+const rawIndexHTML = () => fs.readFileSync(`${ADMIN_DIR}/index.html`, 'utf8');
+// The keys the markup names: data-t="key" for text, data-t-<attribute>="key" for an attribute.
+const markupKeys = () => [...rawIndexHTML().matchAll(/\bdata-t(?:-[\w-]+)?="([^"]+)"/g)].map(m => m[1]);
+// The keys the code names outright: t('key'.
+const codeKeys = () => codeScripts().flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/\bt\(\s*'([^']+)'/g)].map(m => m[1]));
+// Keys the code builds from a code the server or the page names: `<table>:<code>`.
+// Each table has one lookup, found in the code by the pattern given here.
+const TABLE_LOOKUPS = {
+  mode: /codeText\('mode'/, media: /codeText\('media'/, reason: /codeText\('reason'/, failure: /codeText\('failure'/,
+  exportState: /codeText\('exportState'/, error: /codeText\('error'/, field: /codeText\('field'/, keyModeDesc: /codeText\('keyModeDesc'/,
+  decrypt: /codeText\('decrypt'/, sourceError: /codeText\('sourceError'/, segStage: /codeText\('segStage'/, origin: /codeText\('origin'/,
+  hold: /codeText\('hold'/, group: /t\(`group:\$\{key\}`\)/,
+};
+
+test('no Chinese is left in the markup, the stylesheet or the code outside the catalogue', () => {
+  const files = adminScripts();
+  assert.ok(files.length > 15 && files.includes(CATALOGUE_FILE), 'the admin scripts were found');
+  const left = [...codeScripts(), `${ADMIN_DIR}/index.html`, `${ADMIN_DIR}/admin.css`].filter(f => CJK.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(left, []);
+  assert.ok(CJK.test(fs.readFileSync(CATALOGUE_FILE, 'utf8')), 'and the catalogue is where the words are');
+});
+
+test('every key the markup or the code names has a text, and the filler and the lookup throw for one that has none', () => {
+  const keys = markupKeys();
+  assert.ok(keys.length > 100, 'the markup names its keys');
+  for (const key of [...keys, ...codeKeys()]) assert.ok(Object.hasOwn(zhWords, key), `no text for ${key}`);
+  // The templates are read by the same rule: the keys inside a <template> are among those above, and
+  // main.js fills each template's content (the test after this one).
+  const templates = [...rawIndexHTML().matchAll(/<template id="[^"]+">([\s\S]*?)<\/template>/g)].map(m => m[1]);
+  assert.ok(templates.length >= 5 && templates.some(tpl => /\bdata-t(?:-[\w-]+)?="/.test(tpl)), 'the templates carry keys');
+  const { fillTexts, t, setLanguage, language, LANGUAGES } = i18nNs;
+  const element = (name, value) => ({ getAttributeNames: () => [name], getAttribute: () => value, setAttribute() {}, textContent: '' });
+  assert.throws(() => fillTexts({ querySelectorAll: () => [element('data-t', 'noSuchKey')] }), /noSuchKey/);
+  assert.throws(() => fillTexts({ querySelectorAll: () => [element('data-t-title', 'noSuchKey')] }), /noSuchKey/);
+  assert.throws(() => t('noSuchKey'), /noSuchKey/);
+  assert.throws(() => setLanguage('fr'), /fr/);
+  assert.equal(language(), 'zh-Hant', 'a refused language changes nothing');
+  assert.deepEqual([...LANGUAGES], ['zh-Hant']);
+  // The filler writes the words in: the text, and an attribute.
+  const written = { text: null, attrs: {} };
+  const both = {
+    getAttributeNames: () => ['data-t', 'data-t-aria-label', 'class'], getAttribute: n => ({ 'data-t': 'cancel', 'data-t-aria-label': 'close' })[n],
+    setAttribute: (n, v) => { written.attrs[n] = v; }, set textContent(v) { written.text = v; },
+  };
+  fillTexts({ querySelectorAll: () => [both] });
+  assert.deepEqual(written, { text: zhWords.cancel, attrs: { 'aria-label': zhWords.close } });
+});
+
+test('main.js writes the words into the page and into every template at start-up, and sets the language of the page', () => {
+  const noop = () => {};
+  const node = () => Object.assign(fakeEl(), { querySelector: () => null });
+  const filled = [];
+  const content = { querySelectorAll: () => [{ getAttributeNames: () => ['data-t'], getAttribute: () => 'cancel', set textContent(v) { filled.push(v); } }] };
+  const documentElement = {};
+  const document = {
+    getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener: noop, documentElement,
+    querySelectorAll: sel => (sel === 'template' ? [{ content }] : []), querySelectorAllCalls: 0,
+  };
+  harness('admin/js/main.js', {
+    document,
+    imports: {
+      './i18n.mjs': i18nNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
+      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
+      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
+      './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+    },
+  });
+  assert.deepEqual(filled, [zhWords.cancel], 'the template content was filled once, in the default language');
+  assert.equal(documentElement.lang, 'zh-Hant');
+  assert.equal(document.title, zhWords.pageTitle);
+});
+
+test('every catalogue key is used: named by the markup or the code, or looked up by a table whose one lookup is in the code', () => {
+  const sources = codeScripts().map(f => fs.readFileSync(f, 'utf8')).join('\n');
+  const named = new Set([...markupKeys(), ...codeKeys()]);
+  for (const [table, lookup] of Object.entries(TABLE_LOOKUPS)) assert.match(sources, lookup, `${table}: the code has no lookup of it`);
+  const dead = Object.keys(zhWords).filter(key => !named.has(key) && !TABLE_LOOKUPS[key.slice(0, key.indexOf(':'))]);
+  assert.deepEqual(dead, [], 'keys nothing uses');
+  for (const key of Object.keys(zhWords)) assert.ok(['string', 'function'].includes(typeof zhWords[key]), `${key} is a string or a function`);
+  // The tables that follow the server's codes hold only codes the server has, written as it writes them.
+  const codes = table => Object.keys(zhWords).filter(k => k.startsWith(`${table}:`)).map(k => k.slice(table.length + 1));
+  const serverErrors = new Set(names.errors.map(errorKey));
+  const exportCodes = new Set([...names.export_reason_codes, ...names.export_failure_codes]);
+  for (const code of codes('error')) assert.ok(serverErrors.has(code) || code === 'unauthorized' || !code.includes('/') , `error:${code} is not a code the Go side defines`);
+  for (const table of ['reason', 'failure']) for (const code of codes(table)) assert.ok(exportCodes.has(code), `${table}:${code} is not an Export code of the Go side`);
+  assert.deepEqual(codes('exportState').sort(), [...names.export_states].sort());
+  for (const mode of names.modes) assert.ok(codes('mode').includes(mode), `mode:${mode}`);
+});
+
+test('the admin page keeps its own copies of i18n.mjs and lang.mjs in step with the player', () => {
+  // The pages are served from different roots, so each has its own copy. What may differ: the header
+  // comment, and the catalogues the language table imports (the player has three, the admin page one for now).
+  const normalise = text => text
+    .replace(/^(\/\/[^\n]*\n)+/, '')
+    .replace(/^import \w+ from '\.\/i18n\/[^']+';\n/gm, '')
+    .replace(/^const CATALOGUES = \{[^}]*\};$/m, 'const CATALOGUES = {...};');
+  for (const file of ['i18n.mjs', 'lang.mjs']) {
+    const admin = fs.readFileSync(`${ADMIN_DIR}/js/${file}`, 'utf8');
+    const player = fs.readFileSync(`${__dirname}/static/player/${file}`, 'utf8');
+    assert.ok(normalise(admin).length > 400, `${file} was read`);
+    assert.equal(normalise(admin), normalise(player), `${file} differs from the player's`);
+  }
+});
+
+// Each sentence of the catalogue that takes values, called with real values, and what it says whole: the
+// strings the page produced before its words moved into the catalogue.
+const SENTENCES = {
+  diskFreeLabelOf: [[['500 GiB'], '磁碟剩餘（共 500 GiB）']],
+  leftoverBoth: [[['1.0 KiB', '2.0 KiB'], '資料 1.0 KiB · Export 2.0 KiB']],
+  leftoverExport: [[['2.0 KiB'], 'Export 2.0 KiB']],
+  lowSpaceWarn: [[['12 GiB', '20 GiB'], '磁碟空間偏低：剩餘 12 GiB，低於警告門檻 20 GiB'], [['', '20 GiB'], '磁碟空間偏低：低於警告門檻 20 GiB']],
+  lowSpaceHeld: [
+    [['1.0 GiB', '5.0 GiB'], '磁碟空間不足（剩餘 1.0 GiB），所有頻道已暫停擷取。已存內容仍可播放，不會刪除任何資料。剩餘空間回到 5.0 GiB 後自動恢復。'],
+    [['', '5.0 GiB'], '磁碟空間不足，所有頻道已暫停擷取。已存內容仍可播放，不會刪除任何資料。剩餘空間回到 5.0 GiB 後自動恢復。'],
+  ],
+  playlistsEnded: [[['1', '3'], '已結束 1/3 個播放清單']],
+  ingestHeld: [[['磁碟空間不足', '12-22 15:25'], '擷取暫停：磁碟空間不足（自 12-22 15:25 起）'], [['', ''], '擷取暫停']],
+  startFailed: [[['12-22 15:25'], '上次啟動失敗（12-22 15:25）'], [[''], '上次啟動失敗']],
+  warnCount: [[[3], '3 則警告']],
+  segRate: [[['3.2'], '3.2 段/秒']],
+  byteRate: [[['1.3 MiB'], '1.3 MiB/秒']],
+  unitSegmentsPct: [[[42], '段（42%）']],
+  unitSegmentsOfTotal: [[['1,200'], '/ 1,200 段']],
+  unitSegmentsBytes: [[['3.0 GiB'], '段 · 3.0 GiB']],
+  progVodDone: [[['3.0 GiB'], '完成 · 3.0 GiB']],
+  progProcessed: [[['3.0 GiB'], '已處理 3.0 GiB']],
+  processedSegments: [[['75'], '已處理 75 段']],
+  rateWithBytes: [[['3.2 段/秒', '1.3 MiB/秒'], '3.2 段/秒（1.3 MiB/秒）']],
+  etaRemaining: [[['5 分'], '剩餘約 5 分']],
+  queueDepth: [[['4'], '佇列 4']],
+  uptime: [[['2 小時 5 分'], '已執行 2 小時 5 分']],
+  segmentsDropped: [[['2'], '已放棄 2 段']],
+  segmentsFailed: [[['3'], '失敗 3 次']],
+  durSeconds: [[[45], '45 秒']],
+  durDays: [[[2], '2 天']],
+  durDaysHours: [[[2, 3], '2 天 3 小時']],
+  durHours: [[[3], '3 小時']],
+  durHoursMinutes: [[[3, 20], '3 小時 20 分']],
+  durMinutes: [[[5], '5 分']],
+  historyLimited: [[[['7 天', '500 GiB']], '上限 7 天 · 500 GiB'], [[['500 GiB']], '上限 500 GiB']],
+  historyTrimmed: [[['3', '1.0 GiB'], '已刪除 3 個舊片段（1.0 GiB）']],
+  tracksSummary: [[[2], '每軌明細（2）']],
+  exportsSummary: [[[1], '匯出檔案（1）']],
+  keysSummary: [[[2], '解密金鑰（2）']],
+  technicalDetail: [[['boom'], '技術細節：boom']],
+  decryptLine: [
+    [['1', 'video', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。', ['k1', 'k2']],
+      '解密警告（時段 1、軌道群組 video）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。（KID：k1、k2）'],
+    [['', '', '無法解密。', []], '解密警告：無法解密。'],
+  ],
+  segmentErrorLine: [[['下載片段失敗', 'v1', 7], '最近一次片段錯誤：下載片段失敗（v1 #7）'], [['處理片段失敗', '', 0], '最近一次片段錯誤：處理片段失敗']],
+  vodWarningFailed: [[[2], '轉成 VOD 失敗，過程中有 2 個問題。']],
+  vodWarningDone: [[[2], '已轉成 VOD，但過程中有 2 個問題，部分內容可能無法播放，或在重啟後遺失。']],
+  askActionTitle: [[['重啟', '體育台'], '重啟「體育台」？']],
+  actionDone: [[['重啟'], '已重啟']],
+  actionFailedLead: [[['重啟'], '重啟失敗']],
+  stopTitle: [[['體育台'], '停止「體育台」？']],
+  vodTitle: [[['體育台'], '把「體育台」轉成 VOD？']],
+  vodRetryTitle: [[['體育台'], '再試一次把「體育台」轉成 VOD？']],
+  restoreTitle: [[['體育台'], '把「體育台」還原成直播？']],
+  restartNote: [[[['來源 URL', '最長保存時間']], '儲存後會重啟此頻道（來源 URL、最長保存時間 已變更），播放會短暫中斷。']],
+  channelAdded: [[['體育台'], '已新增頻道「體育台」']],
+  savedRestartedFields: [[[['來源 URL']], '已儲存並重啟（來源 URL 已變更）']],
+  fixField: [[['無法儲存', '來源 URL'], '無法儲存：請修正「來源 URL」。']],
+  keysAdded: [[[2], '已新增 2 把金鑰']],
+  saveDeleteTitle: [[['體育台'], '儲存「體育台」並刪除舊片段？']],
+  historyToLimited: [
+    [[false], '「保留多少歷史」改為「有上限」：頻道重新啟動後，約一分鐘內就會刪除超過上限的舊片段。'],
+    [[true], '「保留多少歷史」改為「有上限」：這個設定會在頻道還原成直播後生效，之後約一分鐘內就會刪除超過上限的舊片段。'],
+  ],
+  historyLowered: [
+    [[false], '降低上限：頻道重新啟動後，約一分鐘內就會刪除超過新上限的舊片段。'],
+    [[true], '降低上限：這個設定會在頻道還原成直播後生效，之後約一分鐘內就會刪除超過新上限的舊片段。'],
+  ],
+  historyToWindow: [
+    [[false], '「保留多少歷史」改為「只保留直播視窗」：頻道重新啟動後，一存入新片段就會刪除直播視窗以外的舊片段。'],
+    [[true], '「保留多少歷史」改為「只保留直播視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除直播視窗以外的舊片段。'],
+  ],
+  holeLine: [[['v1', 'p1', '1,000', '#3–5、#9'], '軌道 v1，時段 p1：缺 1,000 段（#3–5、#9）'], [['v1', '', '2', '#3'], '軌道 v1：缺 2 段（#3）']],
+  holeRanges: [[[['#3–5', '#9'], false], '#3–5、#9'], [[['#1', '#2'], true], '#1、#2…']],
+  sizeLine: [[['2.0 GiB', '10 GiB'], '預估最多 2.0 GiB · 可用空間 10 GiB'], [['2.0 GiB', ''], '預估最多 2.0 GiB · 可用空間未知']],
+  estimatedMax: [[['2.0 GiB'], '預估最多 2.0 GiB']],
+  segmentCount: [[['1,800'], '1,800 段']],
+  optionMuxed: [[['AAC'], '影音合封（內嵌音訊 AAC）'], [[''], '影音合封（內嵌音訊）']],
+  includedLine: [[['影像', '', '1080p · H.264 · v1080'], '影像：1080p · H.264 · v1080'], [['音訊', 'v-mux', '英文 · AAC'], '音訊（內嵌於 v-mux）：英文 · AAC']],
+  exportLineRunning: [[[42, '1.0 GiB', '2.0 GiB'], '匯出中 42% · 1.0 GiB / 2.0 GiB']],
+  exportLineDone: [[['2.0 KiB'], '匯出完成 · 2.0 KiB']],
+  exportLineFailed: [[['磁碟已滿，請釋出空間後重新匯出'], '匯出失敗：磁碟已滿，請釋出空間後重新匯出']],
+  exportLineOther: [[['排隊中'], '匯出排隊中']],
+  exportFailedUnknown: [[['x'], '未知錯誤（x）']],
+  sentenceList: [[[['甲', '乙']], '甲；乙']],
+  reasonAt: [[['不支援的編碼', 'v1', 'p1'], '不支援的編碼（軌道 v1、時段 p1）'], [['x', 'v1', ''], 'x（軌道 v1）'], [['x', '', 'p1'], 'x（時段 p1）']],
+  exportCancelBody: [[['a.mp4'], '「a.mp4」已寫入的部分會刪除，要再匯出得從頭開始。']],
+  exportDeleteBody: [[['a.mp4'], '「a.mp4」會從磁碟移除，無法復原。']],
+  pollBadResponse: [[['HTTP 502'], 'gateway 回應異常（HTTP 502）']],
+  causeWithDetail: [[['無法取得頻道狀態', 'boom'], '無法取得頻道狀態：boom']],
+  willRetry: [[['取得頻道狀態逾時'], '取得頻道狀態逾時，將持續重試…']],
+  'error:content_keys/malformed_key': [[[1], '第 1 組金鑰格式不正確：每行一組 kid:key，各 32 位十六進位。']],
+  'error:content_keys/duplicate_kid': [[[3], '第 3 組金鑰的 KID 和前面重複。']],
+  'error:content_keys/key_exists': [[[2], '第 2 組金鑰的 KID 已經有金鑰，不能更改。']],
+  withLead: [[['重啟失敗', '找不到這個頻道，可能已經被刪除。'], '重啟失敗：找不到這個頻道，可能已經被刪除。']],
+  leadOnly: [[['重啟失敗'], '重啟失敗。']],
+};
+
+test('every sentence of the catalogue that takes values says, whole, what the page said before', () => {
+  const functions = Object.keys(zhWords).filter(k => typeof zhWords[k] === 'function').sort();
+  assert.ok(functions.length > 60, 'the functions were found');
+  assert.deepEqual(Object.keys(SENTENCES).sort(), functions, 'a function of the catalogue has no sample, or a sample has no function');
+  for (const [key, cases] of Object.entries(SENTENCES)) {
+    for (const [args, expected] of cases) assert.equal(i18nNs.t(key, ...args), expected, `${key}(${JSON.stringify(args)})`);
+  }
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a

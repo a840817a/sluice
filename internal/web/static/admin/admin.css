@@ -243,7 +243,7 @@ input, select { font: inherit; }
 
 /* ── Spinner ──
  * A ring in the colour of the text around it, with a gap that turns. Beside
- * the words 載入中… and 檢查中… it is a .spin. A button whose request is out is
+ * the words "loading" and "checking" it is a .spin. A button whose request is out is
  * disabled and shows one over its label: a channel's action button is marked
  * aria-busy by items.js, a form's submit button is the one of a form that is
  * aria-busy. The label stays, transparent, so the button keeps its width. */
@@ -907,7 +907,7 @@ table.tracks .r { text-align: right; }
   .ch-actions .menu-wrap { flex: 1; display: flex; }
   .menu-item { height: var(--h-touch); }
   /* A channel is two lines: its name and state, then its figures and its
-   * button. A channel in 需要處理 has its sentence, and the button that puts
+   * button. A channel that needs attention has its sentence, and the button that puts
    * it right at the sentence's end, between the two. */
   .ch-cols, .r-chev, .ch-row > .tag.src, .r-up, .r-fig[data-none] { display: none; }
   .ch-row {
@@ -940,7 +940,7 @@ table.tracks .r { text-align: right; }
   .r-figs .r-head .prog-bar { min-width: 96px; }
   .r-act { grid-area: act; }
   .r-act > [data-f="primaryBtn"] { grid-area: fix; justify-self: end; }
-  /* Closed, the remedy sits right above 播放: with the row's gap this keeps
+  /* Closed, the remedy sits right above Play: with the row's gap this keeps
    * their two hit areas from sharing a pixel. */
   .ch-item[data-group="attention"]:not(.open) .r-act > [data-f="primaryBtn"] { margin-bottom: 4px; }
   .r-act > [data-f="playLink"] { grid-area: act; justify-self: end; }
@@ -975,7 +975,7 @@ table.tracks .r { text-align: right; }
   .toast-close { width: var(--h-touch); height: var(--h-touch); margin: -12px -8px -12px 0; }
   .form-error { padding-left: 16px; padding-right: 16px; }
 }
-/* The narrowest phones: four action buttons do not fit a row, so 更多
+/* The narrowest phones: four action buttons do not fit a row, so More
  * becomes an icon-only button (its aria-label keeps the name). */
 @media (max-width: 360px) {
   .ch-actions .btn { padding: 0 10px; }

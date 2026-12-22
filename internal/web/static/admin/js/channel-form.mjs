@@ -3,7 +3,8 @@
 // response still belongs to the drawer that is open. Nothing here touches the
 // DOM; forms.js reads the form into plain values and applies the answers.
 
-import { failureText } from './format.mjs';
+import { codeText, failureText } from './format.mjs';
+import { t } from './i18n.mjs';
 
 /**
  * Every field of the add and edit forms, by its name in the Config. What a
@@ -37,32 +38,22 @@ export const FIELDS = [
   { name: 'license_headers', kind: 'headers', rows: 'license-headers', section: 'license-headers-section' },
 ];
 
-/** Field names as the form labels them, for the band beside the buttons. */
-const FIELD_LABELS = {
-  source_url: '來源 URL',
-  source_type: '來源類型',
-  key_mode: '加密內容處理',
-  content_keys: '解密金鑰',
-  history: '保留多少歷史',
-  history_max_age: '最長保存時間',
-  history_max_bytes: '容量上限',
-};
-
-/** A field as the form labels it, or its name when it has no label here. */
+/**
+ * A field as the form labels it (the catalogue's `field:<name>`, for the band
+ * beside the buttons and the form's own labels), or its name when it has no
+ * label here.
+ */
 export function fieldLabel(name) {
-  return FIELD_LABELS[name] || name;
+  return codeText('field', name) || name;
 }
 
-// What each key mode does, under its segmented control: the options themselves
-// stay short enough to fit side by side in a half-width field.
-const KEY_MODE_DESC = {
-  passthrough: '內容維持加密：HLS 由 gateway 代理金鑰，DASH 由 gateway 代理授權請求。',
-  decrypt: '入庫時用解密金鑰解密，以明文重新發布；需要填解密金鑰。',
-};
-
-/** The description under the key mode control. */
+/**
+ * What each key mode does, under its segmented control (the catalogue's
+ * `keyModeDesc:<mode>`): the options themselves stay short enough to fit side
+ * by side in a half-width field.
+ */
 export function keyModeDescription(keyMode) {
-  return KEY_MODE_DESC[keyMode] || '';
+  return codeText('keyModeDesc', keyMode) || '';
 }
 
 /**
@@ -232,7 +223,7 @@ function parseAge(text) {
 }
 
 // A size as the form takes it: digits, then a unit, with or without a space
-// between (「500 GiB」 is how the hint spells it).
+// between ("500 GiB" is how the hint spells it).
 const SIZE_TEXT = /^(\d+)\s*(B|KiB|MiB|GiB|TiB)$/;
 
 /**
@@ -275,20 +266,18 @@ function resolveHistory(setting, def) {
 // A limit that is new or lower than before deletes more: 0 is no limit.
 const tighter = (before, after) => after !== 0 && after !== 0n && (before === 0 || before === 0n || after < before);
 
-const DELETE_WARNING = '刪除後無法復原。直播視窗內的片段、金鑰與 Export 不會刪除。';
-const SAVE_AND_DELETE = '儲存並刪除';
-
 /**
- * What a live channel under a resolved history mode deletes, and when; null
- * when it deletes nothing. A limited channel's first trimming pass runs about
- * a minute after it starts; a window deletes what falls out of it when the
- * channel stores its next segment, only under store.cleanup on_expire.
- * cleanup is that setting, disabled or on_expire; anything else is taken for
- * on_expire, the safe side.
+ * Whether a live channel under a resolved history mode deletes anything: the
+ * mode ('limited' or 'window') when it does, null when it deletes nothing.
+ * A limited channel's first trimming pass runs about a minute after it
+ * starts; a window deletes what falls out of it when the channel stores its
+ * next segment, only under store.cleanup on_expire. cleanup is that setting,
+ * disabled or on_expire; anything else is taken for on_expire, the safe side.
+ * What each mode deletes, and when, is said in the sentences that take it.
  */
 export function historyDeletes(mode, cleanup) {
-  if (mode === 'limited') return { when: '約一分鐘內', what: '超過上限的舊片段' };
-  if (mode === 'window' && cleanup !== 'disabled') return { when: '一存入新片段', what: '直播視窗以外的舊片段' };
+  if (mode === 'limited') return 'limited';
+  if (mode === 'window' && cleanup !== 'disabled') return 'window';
   return null;
 }
 
@@ -310,24 +299,23 @@ export function historyConfirm(old, next, def, cleanup, { name = '', vod = false
   const before = resolveHistory(old, def), after = resolveHistory(next, def);
   const deletes = before && after && historyDeletes(after.mode, cleanup);
   if (!deletes) return null;
-  // A VOD deletes nothing until it is restored to live.
-  const then = `${vod ? '這個設定會在頻道還原成直播後生效，之後' : '頻道重新啟動後，'}${deletes.when}就會刪除`;
-  const dialog = (body, warning = DELETE_WARNING) => ({
-    title: `儲存「${name}」並刪除舊片段？`,
+  // A VOD deletes nothing until it is restored to live (each sentence takes `vod`).
+  const dialog = (body, warning = t('deleteWarning')) => ({
+    title: t('saveDeleteTitle', name),
     body: [body],
     warning,
-    confirmLabel: SAVE_AND_DELETE,
+    confirmLabel: t('saveAndDelete'),
     destructive: true,
   });
   if (after.mode === 'limited') {
-    if (before.mode !== 'limited') return dialog(`「保留多少歷史」改為「有上限」：${then}${deletes.what}。`);
+    if (before.mode !== 'limited') return dialog(t('historyToLimited', vod));
     if (tighter(before.age, after.age) || tighter(before.bytes, after.bytes)) {
-      return dialog(`降低上限：${then}超過新上限的舊片段。`);
+      return dialog(t('historyLowered', vod));
     }
     return null;
   }
   if (before.mode === 'window') return null;
-  return dialog(`「保留多少歷史」改為「只保留直播視窗」：${then}${deletes.what}。`, '刪除後無法復原。金鑰與 Export 不會刪除。');
+  return dialog(t('historyToWindow', vod), t('deleteWarningWindow'));
 }
 
 /**
@@ -354,7 +342,7 @@ export function restartFields(fields, cfg, values, def = null) {
 }
 
 /**
- * How a failed submit shows in its form. lead names the action (「無法儲存」).
+ * How a failed submit shows in its form. lead names the action ("could not save").
  *
  * An error about one field (field) is written under that field (note), and
  * the band above the footer then only names the field (named), for an
@@ -368,7 +356,7 @@ export function fieldError(err, lead) {
     text: failure.text,
     detail: failure.detail,
     note: failure.field ? failureText('', err).text : '',
-    named: failure.field ? `${lead}：請修正「${fieldLabel(failure.field)}」。` : '',
+    named: failure.field ? t('fixField', lead, fieldLabel(failure.field)) : '',
   };
 }
 

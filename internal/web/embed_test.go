@@ -395,6 +395,9 @@ var (
 	moduleScript = regexp.MustCompile(`<script type="module" src="([^"]*)"`)
 )
 
+// notYetImported lists, by page, the embedded modules no module imports yet.
+var notYetImported = map[string][]string{"admin": {"admin/js/lang.mjs"}}
+
 func TestPreloadedModulesAreTheOnesThePageLoads(t *testing.T) {
 	for _, c := range siteCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -427,6 +430,15 @@ func TestPreloadedModulesAreTheOnesThePageLoads(t *testing.T) {
 					t.Fatalf("module script %s is not versioned", m[1])
 				}
 				visit(c.root + strings.TrimPrefix(m[1], prefix))
+			}
+			// A module that is embedded and preloaded before the page imports it:
+			// the admin page's language picker, added ahead of the step that wires
+			// it. It must leave this list the moment a page imports it.
+			for _, name := range notYetImported[c.name] {
+				if reached[name] {
+					t.Errorf("%s is imported by the page now: drop it from notYetImported", name)
+				}
+				reached[name] = true
 			}
 			var loaded, preloaded []string
 			for name := range reached {

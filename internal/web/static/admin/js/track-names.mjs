@@ -4,7 +4,7 @@
 // two pages are served and cached separately; admin_test.cjs imports both and
 // fails if they name a language differently.
 
-const UNKNOWN_LANGUAGE = '未知語言';
+import { t, language as interfaceLanguage } from './i18n.mjs';
 
 /** A video's height as the player labels it, "1080p"; '' when it has none. */
 export function qualityName(height) {
@@ -28,7 +28,7 @@ export function languageUnknown(language) {
   return !base || base === 'und';
 }
 
-// What language `code` is called in Traditional Chinese, or null when Intl
+// What language `code` is called in the language `locale`, or null when Intl
 // cannot say (throwing, or handing the code back).
 function nameIn(locale, code) {
   try {
@@ -39,10 +39,10 @@ function nameIn(locale, code) {
   }
 }
 
-/** A language tag in the viewer's words; 「未知語言」 for a missing or unknown one, the tag itself when Intl has no name. */
+/** A language tag in the interface language; the catalogue's word for a missing or unknown one, the tag itself when Intl has no name. */
 export function languageName(language) {
-  if (languageUnknown(language)) return UNKNOWN_LANGUAGE;
-  return nameIn('zh-Hant', canonical(language)) || String(language).trim();
+  if (languageUnknown(language)) return t('unknownLanguage');
+  return nameIn(interfaceLanguage(), canonical(language)) || String(language).trim();
 }
 
 // A sample entry's four-character code (the part before any dot) and the

@@ -1,6 +1,8 @@
 // The toast: one message fixed to the viewport, so it is seen wherever the page
 // is scrolled.
 
+import { t } from './i18n.mjs';
+
 let msgTimer = null;
 
 // How long a hidden toast keeps its words: longer than its fade-out.
@@ -42,7 +44,7 @@ export function showMsg(text, type, { sticky = type === 'err', detail = '' } = {
   document.getElementById('msgText').textContent = text;
   // The server's own words, when this page could not translate them.
   const more = document.getElementById('msgDetail');
-  more.textContent = detail ? `技術細節：${detail}` : '';
+  more.textContent = detail ? t('technicalDetail', detail) : '';
   more.hidden = !detail;
   if (wipeTimer) {
     clearTimeout(wipeTimer);

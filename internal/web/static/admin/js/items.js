@@ -16,6 +16,7 @@
 // reach this page unescaped, so they are written exclusively via textContent.
 
 import { exportFileURL } from './api.js';
+import { t } from './i18n.mjs';
 import { DEFAULT_SORT, ariaSort, itemView, groupChannels, nextSort, sortGroups, trackRowView } from './item-view.mjs';
 import { exportRowView, groupExports } from './export-drawer.mjs';
 
@@ -143,7 +144,7 @@ function patchVariantClass(el, fixed, variant) {
 }
 
 /**
- * Writes a failure into an element: the Chinese sentence, then the server's
+ * Writes a failure into an element: the sentence, then the server's
  * untranslated words, if any, on a smaller second line. textContent only.
  */
 export function fillError(el, text, detail = '') {
@@ -155,7 +156,7 @@ export function fillError(el, text, detail = '') {
 function detailLine(detail) {
   const d = document.createElement('span');
   d.className = 'error-detail';
-  d.textContent = `技術細節：${detail}`;
+  d.textContent = t('technicalDetail', detail);
   return d;
 }
 
@@ -209,8 +210,8 @@ const trackRowTpl = () => document.getElementById('trackRowTpl');
 function renderTracks(item, tracks) {
   const list = tracks || [];
   const seen = new Set();
-  list.forEach(t => {
-    const key = `${t.period_id}/${t.as_id}/${t.rep_id}`;
+  list.forEach(track => {
+    const key = `${track.period_id}/${track.as_id}/${track.rep_id}`;
     seen.add(key);
 
     let row = item.trackRows.get(key);
@@ -222,7 +223,7 @@ function renderTracks(item, tracks) {
       itemRef(item, 'tracksTable').appendChild(root);
     }
 
-    applyRefs(row.refs, trackRowView(t).refs, 'track row');
+    applyRefs(row.refs, trackRowView(track).refs, 'track row');
   });
 
   item.trackRows.forEach((row, key) => {
@@ -515,12 +516,12 @@ export function renderItems(container, data, exports) {
     const box = document.createElement('div');
     box.className = 'empty state';
     const p = document.createElement('p');
-    p.textContent = '還沒有頻道。新增一個 DASH 或 HLS 來源，gateway 就會開始擷取。';
+    p.textContent = t('emptyChannels');
     const add = document.createElement('button');
     add.type = 'button';
     add.className = 'btn btn-primary btn-lg';
     add.dataset.openAdd = '';
-    add.textContent = '新增頻道';
+    add.textContent = t('addChannel');
     box.append(p, add);
     container.appendChild(box);
     return;

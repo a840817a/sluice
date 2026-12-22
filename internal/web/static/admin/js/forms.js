@@ -8,6 +8,7 @@ import {
 } from './channel-form.mjs';
 import { confirmAction } from './dialog.js';
 import * as fmt from './format.mjs';
+import { t } from './i18n.mjs';
 import { closeOverlay, openOverlay } from './overlay.js';
 
 let showMsg = () => {};
@@ -108,7 +109,7 @@ function mountFields(form, prefix, { showRestart, editing = false }) {
   frag.querySelectorAll('label[data-for]').forEach(el => {
     el.htmlFor = ids[el.dataset.for];
   });
-  // Each "+ 新增" button targets the header list it sits under.
+  // Each "+ add" button targets the header list it sits under.
   frag.querySelectorAll('[data-add-header]').forEach(btn => {
     btn.dataset.addHeader = btn.previousElementSibling.id;
   });
@@ -201,7 +202,7 @@ const deleteSession = new FormSession();
 
 /**
  * Shows a failed submit inside the form that caused it, rather than in the
- * toast behind the overlay (fieldError). lead names the action (「無法儲存」).
+ * toast behind the overlay (fieldError). lead names the action ("could not save").
  * The field an error is about is marked invalid and takes focus (scrolling it
  * into view).
  */
@@ -295,7 +296,7 @@ function initAddForm() {
     setSubmitting(form, false);
     if (r.status === 'ok') {
       const d = r.value;
-      showMsg(`已新增頻道「${(d && (d.title || d.id)) || ''}」`, 'ok');
+      showMsg(t('channelAdded', (d && (d.title || d.id)) || ''), 'ok');
       if (r.current) {
         form.reset();
         showHistory('add', null);
@@ -306,9 +307,9 @@ function initAddForm() {
       }
       onChanged();
     } else if (r.current) {
-      showFormError(form, r.error, '無法新增頻道');
+      showFormError(form, r.error, t('addFailedLead'));
     } else {
-      toastFailure('無法新增頻道', r.error);
+      toastFailure(t('addFailedLead'), r.error);
     }
   });
 }
@@ -329,7 +330,7 @@ let gwCleanup = '';
 // Whether the operator has changed a form's history controls since they were
 // filled: what a default that arrives late must not overwrite.
 const historyTouched = { add: false, edit: false };
-// The select's 「依 gateway 預設」 option while the default is not known.
+// The select's "as the gateway's default" option while the default is not known.
 const fallbackOption = {};
 
 /**
@@ -343,7 +344,7 @@ function showHistory(prefix, cfg) {
 }
 
 /**
- * The select offers 「依 gateway 預設」, which sends no history, only while the
+ * The select offers "as the gateway's default", which sends no history, only while the
  * gateway default is not known: a form must not claim a mode it cannot know.
  */
 function syncFallback(prefix) {
@@ -351,7 +352,7 @@ function syncFallback(prefix) {
   if (!historyDef && !fallbackOption[prefix]) {
     const option = document.createElement('option');
     option.value = '';
-    option.textContent = '依 gateway 預設';
+    option.textContent = t('historyFromGateway');
     select.prepend(option);
     fallbackOption[prefix] = option;
   } else if (historyDef && fallbackOption[prefix]) {
@@ -381,7 +382,7 @@ function refreshRestartNote() {
   const changed = restartFields(fields, editingCfg, Object.fromEntries(read.map(k => [k, formValue(f, k)])), historyDef);
   const note = document.getElementById('editRestartNote');
   if (changed.length) {
-    note.textContent = `儲存後會重啟此頻道（${changed.map(fieldLabel).join('、')} 已變更），播放會短暫中斷。`;
+    note.textContent = t('restartNote', changed.map(fieldLabel));
   }
   note.hidden = changed.length === 0;
 }
@@ -394,7 +395,7 @@ function refreshRestartNote() {
 export function openEdit(id) {
   const channel = channelFor(id);
   if (!channel) {
-    showMsg('找不到這個頻道的設定，請重新載入頁面。', 'err');
+    showMsg(t('channelConfigMissing'), 'err');
     return;
   }
   const cfg = channel.config;
@@ -460,14 +461,14 @@ function initEditModal() {
       const fields = ((d && d.restart_fields) || []).map(fieldLabel);
       // A channel the operator stopped stays stopped: the edit is only stored.
       showMsg(d && d.restarted
-        ? (fields.length ? `已儲存並重啟（${fields.join('、')} 已變更）` : '已儲存並重啟')
-        : stopped ? '已儲存（頻道仍然停止，按「啟動」才會開始執行）' : '已儲存（即時套用，未中斷）', 'ok');
+        ? (fields.length ? t('savedRestartedFields', fields) : t('savedRestarted'))
+        : stopped ? t('savedStopped') : t('savedLive'), 'ok');
       if (r.current) closeEdit();
       onChanged();
     } else if (r.current) {
-      showFormError(form, r.error, '無法儲存');
+      showFormError(form, r.error, t('saveFailedLead'));
     } else {
-      toastFailure('無法儲存', r.error);
+      toastFailure(t('saveFailedLead'), r.error);
     }
   });
 }
@@ -516,7 +517,7 @@ export function deleteChannel(id) {
 function refreshPurgeWarning() {
   const purge = document.getElementById('deletePurge').checked;
   document.getElementById('deletePurgeWarning').hidden = !purge;
-  document.getElementById('deleteSubmit').textContent = purge ? '永久刪除頻道和資料' : '刪除';
+  document.getElementById('deleteSubmit').textContent = purge ? t('deletePurgeSubmit') : t('delete');
 }
 
 // After a purge that left data behind the channel is already gone, so the
@@ -528,7 +529,7 @@ function showDeleteGone(gone) {
   document.getElementById('deleteBody').hidden = gone;
   document.getElementById('deleteSubmit').hidden = gone;
   const close = document.getElementById('deleteCancel');
-  close.textContent = gone ? '關閉' : '取消';
+  close.textContent = gone ? t('close') : t('cancel');
   if (gone) close.focus();
 }
 
@@ -560,11 +561,11 @@ function initDeleteModal() {
     pending(false);
     if (r.status === 'ok') {
       closeDelete();
-      showMsg(purge ? '已刪除頻道和它的資料' : '已刪除頻道', 'ok');
+      showMsg(purge ? t('channelPurged') : t('channelDeleted'), 'ok');
     } else {
       // A failed purge still deleted the channel, so the list must refresh
       // either way. The dialog stays open with the reason in it.
-      showFormError(document.getElementById('deleteForm'), r.error, '無法刪除頻道');
+      showFormError(document.getElementById('deleteForm'), r.error, t('deleteFailedLead'));
       if (r.error.code === 'purge_incomplete') {
         deletingID = null;
         showDeleteGone(true);
@@ -591,7 +592,7 @@ async function submitKeys(form) {
   const box = form.querySelector('[data-f="keysError"]');
   const keys = parseKeyLines(form.elements['content_keys'].value);
   const fail = (text, detail) => { fillError(box, text, detail); box.hidden = false; };
-  if (!keys.length) { fail('請輸入至少一組 kid:key'); return; }
+  if (!keys.length) { fail(t('keysRequired')); return; }
 
   box.hidden = true;
   form.dataset.busy = '1';
@@ -599,10 +600,10 @@ async function submitKeys(form) {
   try {
     const d = await api.addKeys(id, keys);
     form.elements['content_keys'].value = '';
-    showMsg(`已新增 ${((d && d.added_kids) || keys).length} 把金鑰`, 'ok');
+    showMsg(t('keysAdded', ((d && d.added_kids) || keys).length), 'ok');
     onChanged();
   } catch (err) {
-    const failure = fmt.failureText('無法新增金鑰', err);
+    const failure = fmt.failureText(t('addKeysFailedLead'), err);
     fail(failure.text, failure.detail);
   } finally {
     delete form.dataset.busy;
@@ -617,12 +618,12 @@ export function initForms() {
   initEditModal();
   initDeleteModal();
 
-  // One delegated handler for every "+ 新增" button, in both the add form and the
+  // One delegated handler for every "+ add" button, in both the add form and the
   // modal, so no markup needs an inline onclick (which a module cannot provide).
   document.addEventListener('click', e => {
     const btn = e.target.closest('[data-add-header]');
     if (btn) addHeaderRow(btn.dataset.addHeader);
-    // The empty channel list offers its own 新增頻道 button.
+    // The empty channel list offers its own add-channel button.
     if (e.target.closest('[data-open-add]')) openAdd();
   });
 

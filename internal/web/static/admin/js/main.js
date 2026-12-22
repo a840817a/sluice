@@ -11,6 +11,15 @@ import { initMenus } from './menu.js';
 import { confirmAction, initDialog } from './dialog.js';
 import { renderDisk } from './disk.js';
 import { announce, clearMsg, clearMsgIf, showMsg } from './toast.js';
+import { t, language, fillTexts } from './i18n.mjs';
+
+// The markup carries keys, not words: this writes the words of the language in
+// use into the page, and into each <template> once, so every clone comes out
+// with its words. (Choosing the language comes later: the default is used.)
+document.documentElement.lang = language();
+document.title = t('pageTitle');
+fillTexts(document);
+document.querySelectorAll('template').forEach(tpl => fillTexts(tpl.content));
 
 // ── poll loop ───────────────────────────────────────────────────────────────
 
@@ -60,7 +69,7 @@ const poller = createPoller({
   onRecover() {
     if (outageText) {
       clearMsgIf(outageText);
-      announce('gateway 已連線');
+      announce(t('gwAnnounce'));
     }
     outageText = null;
   },
@@ -69,7 +78,7 @@ const poller = createPoller({
 });
 
 /**
- * Replaces the 「載入中…」 placeholder when the very first poll fails: the page
+ * Replaces the "loading" placeholder when the very first poll fails: the page
  * has nothing to show, and saying it is loading would be untrue. The first
  * successful render removes it like any .empty placeholder.
  */
@@ -79,11 +88,11 @@ function showLoadFailed(reason) {
   const box = document.createElement('div');
   box.className = 'empty state failed';
   const p = document.createElement('p');
-  fillError(p, '還拿不到頻道資料。gateway 恢復後會自動載入。', reason);
+  fillError(p, t('loadFailed'), reason);
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className = 'btn';
-  retry.textContent = '立即重試';
+  retry.textContent = t('retryNow');
   retry.addEventListener('click', refreshNow);
   box.append(p, retry);
   list.append(box);
@@ -192,7 +201,7 @@ function applyFilter() {
     if (!note) {
       note = document.createElement('p');
       note.className = 'empty filtered';
-      note.textContent = '沒有符合條件的頻道。';
+      note.textContent = t('noMatch');
       list.appendChild(note);
     }
   } else if (note) {
@@ -222,7 +231,7 @@ function setGateway(ok) {
   const state = ok ? 'ok' : 'err';
   if (box.dataset.state !== state) {
     box.dataset.state = state;
-    document.getElementById('gwText').textContent = ok ? '已連線' : '無回應';
+    document.getElementById('gwText').textContent = ok ? t('gwOk') : t('gwDown');
   }
 }
 

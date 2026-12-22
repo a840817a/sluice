@@ -2,7 +2,7 @@
 // convert to VOD, restore live, and deleting an Export.
 //
 // A native confirm cannot be styled, shows the page's address as its title,
-// and only offers 確定／取消. This one matches the delete-channel dialog, names
+// and only offers OK and Cancel. This one matches the delete-channel dialog, names
 // the action on its button, and resolves a promise with the operator's choice.
 
 import { closeOverlay, openOverlay } from './overlay.js';
@@ -16,7 +16,7 @@ const $ = id => document.getElementById(id);
  * Asks the operator to confirm an action.
  *
  * @param {object} o
- * @param {string} o.title   the question, e.g. 重啟「體育台」？
+ * @param {string} o.title   the question, e.g. Restart "Sports"?
  * @param {string[]} o.body  paragraphs of plain text (never markup)
  * @param {string} [o.warning] a paragraph shown as a warning box
  * @param {string} o.confirmLabel  the confirm button's text: the action itself
