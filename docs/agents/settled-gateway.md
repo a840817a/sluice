@@ -111,6 +111,26 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
 - Exports made before they had their own directory are not migrated; there is an
   upgrade note. The free-space figure covers `data_dir` only.
 
+## Viewers on slow links
+
+- Text responses (pages and their scripts, MPDs, playlists, JSON) are sent
+  with gzip to a client that accepts it, by one middleware. Media, keys and
+  the export download are not. Precompressing the static files was rejected:
+  a browser fetches each once per version.
+- A page is fetched again on every visit and names its own files by URLs that
+  carry the version of their content (`/admin/~<version>/…`,
+  `/player-assets/~<version>/player/…`), which a browser keeps for good. The
+  admin and the player page have a version each; a vendor file keeps the
+  version in its name. ETags alone were measured and rejected: every file
+  still costs a request on each visit.
+- An old version in a URL still gets the current file, to be asked for again:
+  a page left open across an upgrade keeps working.
+- A page preloads every module among its own files. A test follows the
+  imports, so a module that nothing imports fails it.
+- A stored media file is given up when the client takes less than one write
+  (32 KiB) in 30 s, not when the whole file takes longer than 30 s. Other
+  responses keep the 30 s limit, and the export download has none.
+
 ## Metrics
 
 - Beyond ADR-0019: `/metrics` is public, and there is no Grafana dashboard.
