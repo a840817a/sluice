@@ -9,6 +9,7 @@
 // that throws never stops the preference from working for this session.
 
 import { audioIdentity } from './tracks.mjs';
+import { t } from './i18n.mjs';
 
 // Keep nearby buffered media when manually switching quality, but drop farther
 // future buffer so the new quality takes effect without a full rebuffer.
@@ -138,7 +139,7 @@ export function createQuality({ player, storage, key }) {
       const activeHeight = active && active.height ? active.height : null;
       const isPinned = pinned !== null;
       const items = [{
-        label: activeHeight ? `自動（${activeHeight}p）` : '自動',
+        label: activeHeight ? t('qualityAutoNow', activeHeight) : t('qualityAuto'),
         height: null,
         checked: !isPinned,
       }];
@@ -149,8 +150,8 @@ export function createQuality({ player, storage, key }) {
         badge: badgeHeight ? String(badgeHeight) : '',
         pinned: isPinned,
         buttonLabel: isPinned
-          ? `畫質選單，已指定 ${pinned}p`
-          : activeHeight ? `畫質選單，自動，目前 ${activeHeight}p` : '畫質選單，自動',
+          ? t('qualityMenuPinned', pinned)
+          : activeHeight ? t('qualityMenuAutoNow', activeHeight) : t('qualityMenuAuto'),
       };
     },
   };

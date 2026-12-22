@@ -1,12 +1,21 @@
 // The player page. It draws the controls from playback's events and turns the
 // viewer's input into playback calls; media work belongs to playback.mjs.
-import { createPlayback, SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG } from './playback.mjs';
+import { createPlayback, SourceUnavailable } from './playback.mjs';
+import { t, setLanguage, language, fillTexts } from './i18n.mjs';
+import { languageForPage } from './lang.mjs';
 import { positionFraction, bufferFraction, timeAt, labelAt, timeDisplay } from './timeline.mjs';
 import { createSurfaceTaps } from './taps.mjs';
 import { createShortcuts } from './keys.mjs';
 import { fitInViewport } from './menufit.mjs';
-import { FULLSCREEN_REFUSED, muteMessage, seekToMessage, seekMessage, playFace, canAct, keyActs,
+import { fullscreenRefused, muteMessage, seekToMessage, seekMessage, playFace, canAct, keyActs,
   NEEDS_PLAYER_BUTTONS } from './controls.mjs';
+// The language is chosen before anything is drawn: the markup carries keys,
+// and this writes the words of the chosen language into it.
+setLanguage(languageForPage({ search: location.search, storage: browserStorage(), languages: navigator.languages }));
+document.documentElement.lang = language();
+document.title = t('pageTitle');
+fillTexts(document);
+
 const channelID   = location.pathname.split('/').filter(Boolean).pop();
 const prLicURL    = `/v1/channels/${channelID}/license/playready`;
 const wvLicURL    = `/v1/channels/${channelID}/license/widevine`;
@@ -75,7 +84,7 @@ let channelInfo = {};
 // something answered that is no usable health response. The small print is
 // the cause itself.
 function healthFailureMessage(answered) {
-  return answered ? BAD_ANSWER_MSG : NO_ANSWER_MSG;
+  return answered ? t('badAnswer') : t('noAnswer');
 }
 async function fetchHealth() {
   let response;
@@ -86,9 +95,9 @@ async function fetchHealth() {
   }
   let info;
   try {
-    if (!response.ok) throw new Error(`health 回應 HTTP ${response.status}`);
+    if (!response.ok) throw new Error(t('healthHttp', response.status));
     info = await response.json();
-    if (info === null || typeof info !== 'object') throw new Error('health 回應不是 JSON 物件');
+    if (info === null || typeof info !== 'object') throw new Error(t('healthNotObject'));
   } catch (err) {
     throw new SourceUnavailable(healthFailureMessage(true), String(err?.message || err));
   }
@@ -98,10 +107,10 @@ async function fetchHealth() {
 let firstHealthFailure = null;
 const channelInfoPromise = fetchHealth()
   .then(d => {
-    const t = d.title || channelID;
-    chanTitle.textContent = t;
+    const name = d.title || channelID;
+    chanTitle.textContent = name;
     chanTitle.classList.add('loaded');
-    document.title = `${t} — Sluice`;
+    document.title = `${name} — Sluice`;
     return d;
   })
   .catch(err => {
@@ -123,8 +132,8 @@ let lastSource = null;
 function sourceOf(info) {
   // The gateway answers for any id, and says where it would play: one it is
   // not running has no manifest behind that URL.
-  if (info.running === false) throw new SourceUnavailable('找不到這個頻道，或頻道已停止。');
-  if (!info.manifest_url) throw new SourceUnavailable(healthFailureMessage(true), 'health 回應沒有 manifest_url');
+  if (info.running === false) throw new SourceUnavailable(t('channelNotFound'));
+  if (!info.manifest_url) throw new SourceUnavailable(healthFailureMessage(true), t('healthNoManifest'));
   const drmServers = {};
   if (info.drm.widevine) drmServers['com.widevine.alpha'] = wvLicURL;
   if (info.drm.playready) drmServers['com.microsoft.playready'] = prLicURL;
@@ -191,8 +200,8 @@ function renderPlaybackEvent(event) {
       spinner.classList.toggle('still', !!playbackState.audioOver);
       // Written only when it changes: the line is a live region, and writing
       // the same words again would have them read out again.
-      const statusText = playbackState.audioOver ? '這個音軌到這裡就結束了，請改選其他音軌'
-        : playbackState.retrying ? '正在重新連線…' : '';
+      const statusText = playbackState.audioOver ? t('audioOver')
+        : playbackState.retrying ? t('reconnecting') : '';
       if (spinnerMsg.textContent !== statusText) spinnerMsg.textContent = statusText;
       break;
     }
@@ -253,7 +262,7 @@ function renderPlaybackEvent(event) {
 function renderLiveEnded() {
   const ended = !!playbackState.liveEnded;
   wrap.classList.toggle('live-ended', ended);
-  liveEndedMsg.textContent = ended ? '直播已結束' : '';
+  liveEndedMsg.textContent = ended ? t('liveEnded') : '';
   if (!ended) return;
   setStartOverlayVisible(false);
   closeAllMenus();
@@ -280,7 +289,7 @@ function browserStorage() {
 async function init() {
   shaka.polyfill.installAll();
   if (!shaka.Player.isBrowserSupported()) {
-    showError('此瀏覽器不支援 Shaka Player，請改用 Chrome 或 Edge。', { retry: false });
+    showError(t('noShaka'), { retry: false });
     return;
   }
   restoreVolume();
@@ -393,7 +402,7 @@ async function togglePlay() {
 // tooltip adds the shortcut.
 function nameControl(button, name, keys = '') {
   button.setAttribute('aria-label', name);
-  button.title = keys ? `${name}（${keys}）` : name;
+  button.title = keys ? t('keyHint', name, keys) : name;
 }
 
 // A finite stream at its end offers a replay: it starts from the beginning.
@@ -546,7 +555,7 @@ function refreshProgress() {
   const display = timeDisplay(tl);
   if (display.behind !== null) {
     btnLive.classList.toggle('behind', display.behind);
-    nameControl(btnLive, display.behind ? '回到直播' : '直播中');
+    nameControl(btnLive, display.behind ? t('liveBack') : t('liveNow'));
   }
   timeDisp.textContent = display.text;
   progWrap.setAttribute('aria-valuenow', String(Math.round(pct * 100)));
@@ -690,7 +699,7 @@ function refreshVolumeUI() {
   const muted = video.muted || video.volume === 0;
   icoVol.style.display   = muted ? 'none' : '';
   icoMuted.style.display = muted ? '' : 'none';
-  nameControl(btnMute, muted ? '取消靜音' : '靜音', 'M');
+  nameControl(btnMute, muted ? t('unmute') : t('mute'), 'M');
   if (!video.muted) volSlider.value = video.volume;
   if (!video.muted) setUnmuteHintVisible(false);
 }
@@ -725,7 +734,7 @@ function changeVolume(delta) {
   if (delta > 0) video.muted = false;
   video.volume = Math.max(0, Math.min(1, video.volume + delta));
   saveVolume();
-  showToast(video.muted || video.volume === 0 ? '靜音' : `音量 ${Math.round(video.volume * 100)}%`);
+  showToast(video.muted || video.volume === 0 ? t('mute') : t('volumeToast', Math.round(video.volume * 100)));
 }
 
 btnMute.addEventListener('click', () => setMuted(!video.muted));
@@ -1016,7 +1025,7 @@ function toggleFullscreen() {
 // A request the browser refuses, or one it has no API for, is said so: the
 // viewer pressed a button that seemed to do nothing.
 function enterFullscreen() {
-  const refused = () => showToast(FULLSCREEN_REFUSED);
+  const refused = () => showToast(fullscreenRefused());
   try {
     if (wrap.requestFullscreen) {
       Promise.resolve(wrap.requestFullscreen()).catch(refused);
@@ -1036,7 +1045,7 @@ function refreshFullscreenIcon() {
   const fs = !!fullscreenElement();
   icoExpand.style.display = fs ? 'none' : '';
   icoShrink.style.display = fs ? '' : 'none';
-  nameControl(btnFs, fs ? '離開全螢幕' : '全螢幕', 'F');
+  nameControl(btnFs, fs ? t('fullscreenExit') : t('fullscreen'), 'F');
 }
 
 document.addEventListener('fullscreenchange', refreshFullscreenIcon);
@@ -1116,7 +1125,7 @@ function refreshPipButton() {
   const active = inPip();
   icoPipEnter.style.display = active ? 'none' : '';
   icoPipExit.style.display  = active ? '' : 'none';
-  nameControl(btnPip, active ? '結束子母畫面' : '子母畫面', 'I');
+  nameControl(btnPip, active ? t('pipExit') : t('pip'), 'I');
 }
 
 async function togglePip() {

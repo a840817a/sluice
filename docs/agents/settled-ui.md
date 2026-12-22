@@ -70,6 +70,10 @@ The interface is in Traditional Chinese. These terms are fixed:
 
 ## Player page
 
+- The player's language (zh-Hant, en, ja) is a valid `?lang=`, else the
+  `sluice.lang` preference the admin page keeps, else the first Chinese,
+  Japanese or English of `navigator.languages` (none: English). It has no
+  switch. Words live in `static/player/i18n/`; the markup carries `data-t` keys.
 - The page talks only to `playback.mjs`. The rules live in `quality.mjs`,
   `timeline.mjs` and `trackpref.mjs`.
 - Quality is one state: automatic, or one height. A height that is not offered

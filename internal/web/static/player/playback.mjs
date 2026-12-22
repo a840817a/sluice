@@ -6,6 +6,7 @@ import { createTrackPreference } from './trackpref.mjs';
 import { atLiveEdge } from './timeline.mjs';
 import { createStandstill } from './standstill.mjs';
 import { createLinkWatch } from './linkwatch.mjs';
+import { t } from './i18n.mjs';
 
 const LIVE_STREAMING_CFG = {
   bufferingGoal: 90, rebufferingGoal: 2, bufferBehind: 90,
@@ -33,13 +34,7 @@ const AUDIO_OVER_S = VOD_STREAMING_CFG.rebufferingGoal;
 const AUDIO_OVER_REBUFFER_S = 0.5;
 // How long the playhead stands at such an end before the viewer is told.
 const AUDIO_OVER_AFTER_MS = 2000;
-const STALL_RECOVERY_MSG = '播放卡住，正在嘗試恢復…';
-const LOAD_FAILED_MSG = '影片載入失敗，請稍後再試。';
-const NO_DRM_MSG = '這個瀏覽器不支援這個頻道的內容保護（DRM），請換一個瀏覽器或裝置。';
-const LICENSE_FAILED_MSG = '無法取得播放授權，請稍後再試。';
-// Also what the page says when its own health request fails the same two ways.
-export const NO_ANSWER_MSG = '連不上伺服器，請檢查網路後再試。';
-export const BAD_ANSWER_MSG = '伺服器暫時無法回應，請稍後再試。';
+// The sentences are looked up where they are used (see i18n.mjs), not here.
 const AV_RESYNC_DEFER_MS = 400;
 // The spinner shows once the playhead has stood this long though it is meant
 // to play, whatever the video and Shaka report.
@@ -79,14 +74,14 @@ const SHAKA_UNPLAYABLE_DRM = new Set([6000, 6001, 6002, 6012]);
 export function loadFailure(err) {
   if (err?.category === SHAKA_DRM) {
     return SHAKA_UNPLAYABLE_DRM.has(err.code)
-      ? { message: NO_DRM_MSG, retry: false }
-      : { message: LICENSE_FAILED_MSG, retry: true };
+      ? { message: t('noDrm'), retry: false }
+      : { message: t('licenseFailed'), retry: true };
   }
   if (err?.category === SHAKA_NETWORK) {
-    if (err.code === SHAKA_HTTP_ERROR || err.code === SHAKA_TIMEOUT) return { message: NO_ANSWER_MSG, retry: true };
-    if (err.code === SHAKA_BAD_HTTP_STATUS) return { message: BAD_ANSWER_MSG, retry: true };
+    if (err.code === SHAKA_HTTP_ERROR || err.code === SHAKA_TIMEOUT) return { message: t('noAnswer'), retry: true };
+    if (err.code === SHAKA_BAD_HTTP_STATUS) return { message: t('badAnswer'), retry: true };
   }
-  return { message: LOAD_FAILED_MSG, retry: true };
+  return { message: t('loadFailed'), retry: true };
 }
 
 // source resolves {manifestURL, drmServers}. context reports presentation-only
@@ -646,14 +641,14 @@ export function createPlayback({ player, video, source, onEvent,
       publishState();
     }
   }
-  function scheduleRecovery(opts = recoveryOptions(), message = STALL_RECOVERY_MSG, immediate = false) {
+  function scheduleRecovery(opts = recoveryOptions(), message = t('stallRecovery'), immediate = false) {
     if (disposed || reconnecting || recoveryTimer !== null || endsLive()) return;
     const attempt = recoveryAttempts + 1;
-    if (attempt > 6) { fail('播放中斷，重試後仍然無法恢復。請檢查網路，或稍後再試。'); return; }
+    if (attempt > 6) { fail(t('gaveUp')); return; }
     recoveryAttempts = attempt;
     const delay = immediate && attempt === 1 ? 0 : Math.min(1000 * 2 ** (attempt - 1), 30000);
     if (message) emit('toast', {
-      message: delay > 0 ? `${message} ${Math.ceil(delay / 1000)} 秒後重試…` : message,
+      message: delay > 0 ? t('retryIn', message, Math.ceil(delay / 1000)) : message,
       duration: Math.max(1600, Math.min(delay, 2800)),
     });
     recoveryTimer = after(async () => {
@@ -681,7 +676,7 @@ export function createPlayback({ player, video, source, onEvent,
     if (starting) return;
     if (detail.severity !== 2) { console.warn('[shaka recoverable]', detail); return; }
     console.error('[shaka critical]', detail);
-    scheduleRecovery(recoveryOptions(), '播放發生錯誤，正在重試…');
+    scheduleRecovery(recoveryOptions(), t('playError'));
   }
   // Where the end of what a live stream lists is, when all of it is buffered
   // at the playhead or lies before it; null when there is more, and for a VOD.
@@ -724,7 +719,7 @@ export function createPlayback({ player, video, source, onEvent,
     }
     standstill.reloading();
     resetRecovery(); // the last load succeeded
-    scheduleRecovery(opts, STALL_RECOVERY_MSG, true);
+    scheduleRecovery(opts, t('stallRecovery'), true);
   }
   // Whether there was an edge to go to.
   function jumpToLiveEdge() {
@@ -806,7 +801,7 @@ export function createPlayback({ player, video, source, onEvent,
       const autoplay = await play(true);
       checkAlive();
       if (!autoplay.ok && !autoplay.blocked) {
-        scheduleRecovery(recoveryOptions(), '播放啟動失敗，正在重試…');
+        scheduleRecovery(recoveryOptions(), t('startFailed'));
         return;
       }
       resetRecovery();

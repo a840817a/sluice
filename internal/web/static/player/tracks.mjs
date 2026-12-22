@@ -9,18 +9,24 @@
 // which the C key turns back on after an off. audio is the last audio track
 // the viewer chose.
 
-const SECTION_TITLES = { text: '字幕', audio: '音軌' };
-const UNKNOWN_LANGUAGE = '未知語言';
-const ROLE_WORDS = { caption: '隱藏式字幕', captions: '隱藏式字幕', commentary: '解說', description: '口述影像', dub: '配音' };
-// What a label says when it already names a role: the English stems and the
-// words of the viewer's language. A role the table lacks is its own term.
-const ROLE_TERMS = {
-  caption: ['caption', '隱藏式字幕'],
-  commentary: ['commentary', '解說', '解说', '評論'],
-  description: ['description', 'descriptive', 'described', '口述影像'],
-  dub: ['dub', '配音'],
-  forced: ['forced', '強制'],
+import { t, language as interfaceLanguage } from './i18n.mjs';
+
+// The words below are looked up where they are used, in the interface
+// language (i18n.mjs), never when this module loads.
+// The word the interface has for a role the origin names, by the origin's key.
+const ROLE_WORD_KEYS = { caption: 'roleCaption', captions: 'roleCaption', commentary: 'roleCommentary',
+  description: 'roleDescription', dub: 'roleDub' };
+// What a label says when it already names a role: these English stems, in
+// every interface language, and the words the interface language has for the
+// role (its catalogue's terms...). A role the table lacks is its own term.
+const ROLE_STEMS = {
+  caption: ['caption'],
+  commentary: ['commentary'],
+  description: ['description', 'descriptive', 'described'],
+  dub: ['dub'],
+  forced: ['forced'],
 };
+const roleTerms = group => [...ROLE_STEMS[group], ...t(`terms${group[0].toUpperCase()}${group.slice(1)}`).split('|').filter(Boolean).map(term => term.toLowerCase())];
 const FORCED_ROLES = new Set(['forced', 'forced-subtitle', 'forced_subtitle']);
 // Roles that add nothing to a track's name. Forced is said by its own word.
 const TEXT_QUIET_ROLES = new Set(['', 'subtitle', 'subtitles', 'main', ...FORCED_ROLES]);
@@ -60,19 +66,19 @@ function nameIn(locale, code) {
 }
 
 function languageName(language) {
-  if (unusable(language)) return UNKNOWN_LANGUAGE;
-  return nameIn('zh-Hant', canonical(language)) || String(language).trim();
+  if (unusable(language)) return t('unknownLanguage');
+  return nameIn(interfaceLanguage(), canonical(language)) || String(language).trim();
 }
 
 // Every way a label can only repeat the language: its name in English, in
-// Traditional Chinese and in itself, for the tag and for its base language,
-// and the tag.
+// Traditional Chinese, in the interface language and in itself, for the tag
+// and for its base language, and the tag.
 function restatements(language) {
   const out = new Set();
   const full = canonical(language);
   for (const code of new Set([full, baseLanguage(language)])) {
     out.add(code.toLowerCase());
-    for (const locale of ['en', 'zh-Hant', code]) {
+    for (const locale of ['en', 'zh-Hant', interfaceLanguage(), code]) {
       const name = nameIn(locale, code);
       if (name) out.add(name.toLowerCase());
     }
@@ -85,7 +91,7 @@ function restatements(language) {
 function mentions(label, key) {
   const text = label.toLowerCase();
   const group = key === 'captions' ? 'caption' : FORCED_ROLES.has(key) ? 'forced' : key;
-  return (ROLE_TERMS[group] || [key]).some(term => text.includes(term)) || group === 'caption' && /\bcc\b/.test(text);
+  return (Object.hasOwn(ROLE_STEMS, group) ? roleTerms(group) : [key]).some(term => text.includes(term)) || group === 'caption' && /\bcc\b/.test(text);
 }
 
 // The words the origin's roles add, but not for a role the label says already.
@@ -97,7 +103,7 @@ function wordsOf(track, quiet, label) {
     const value = raw.trim();
     const key = value.toLowerCase();
     if (quiet.has(key) || mentions(label, key)) continue;
-    const word = ROLE_WORDS[key] || value;
+    const word = Object.hasOwn(ROLE_WORD_KEYS, key) ? t(ROLE_WORD_KEYS[key]) : value;
     if (!words.includes(word)) words.push(word);
   }
   return words;
@@ -117,7 +123,7 @@ function describe(track, quiet) {
   for (const word of wordsOf(track, quiet, label)) if (!additions.includes(word)) additions.push(word);
   return { language: languageName(track.language), label, additions };
 }
-const written = ({ language, additions }) => additions.length ? `${language}（${additions.join('、')}）` : language;
+const written = ({ language, additions }) => t('trackName', language, additions);
 
 // Names that come out the same are numbered, in order.
 function numbered(names) {
@@ -135,15 +141,15 @@ function numbered(names) {
 export function trackNames(tracks) {
   return numbered(tracks.map(track => {
     const parts = describe(track, TEXT_QUIET_ROLES);
-    if (isForced(track) && !mentions(parts.label, 'forced')) parts.additions.push('強制');
+    if (isForced(track) && !mentions(parts.label, 'forced')) parts.additions.push(t('roleForced'));
     return written(parts);
   }));
 }
 
-const CHANNEL_NAMES = { 1: '單聲道', 2: '立體聲', 6: '5.1 聲道', 8: '7.1 聲道' };
+const CHANNEL_KEYS = { 1: 'channelsMono', 2: 'channelsStereo', 6: 'channels51', 8: 'channels71' };
 function channelDetail(track) {
   const n = track.channelsCount;
-  return Number.isInteger(n) && n > 0 ? CHANNEL_NAMES[n] || `${n} 聲道` : '';
+  return Number.isInteger(n) && n > 0 ? Object.hasOwn(CHANNEL_KEYS, n) ? t(CHANNEL_KEYS[n]) : t('channelsCount', n) : '';
 }
 const CODEC_FAMILIES = [[/^mp4a\.40\./, 'AAC'], [/^mp4a\.(69|6b)$/, 'MP3'], [/^ac-3$/, 'Dolby Digital'],
   [/^ec-3$/, 'Dolby Digital Plus'], [/^ac-4(\.|$)/, 'Dolby AC-4'], [/^opus$/, 'Opus'], [/^flac$/, 'FLAC'], [/^vorbis$/, 'Vorbis']];
@@ -280,15 +286,15 @@ export function menuModel({ text = [], audio = [] } = {}) {
     const names = trackNames(text);
     const current = text.find(t => t.active);
     sections.push({
-      key: 'text', title: SECTION_TITLES.text,
-      items: [{ label: '關閉', id: null, checked: !current },
+      key: 'text', title: t('sectionText'),
+      items: [{ label: t('off'), id: null, checked: !current },
         ...text.map((t, i) => ({ label: names[i], id: t.id, checked: t === current }))],
     });
   }
   if (audio.length > 1) {
     const names = audioNames(audio), keys = audioKeys(audio);
     sections.push({
-      key: 'audio', title: SECTION_TITLES.audio,
+      key: 'audio', title: t('sectionAudio'),
       items: audio.map((t, i) => ({ label: names[i], id: keys[i], checked: t.active === true })),
     });
   }
