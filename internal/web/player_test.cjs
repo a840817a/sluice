@@ -2407,6 +2407,16 @@ test('the page declares itself dark, and asks for no motion when the viewer does
   assert.match(reduced, /#spinner svg \{ animation: none; \}/);
   assert.match(reduced, /#btn-live \.ldot \{ animation: none; \}/);
   assert.doesNotMatch(reduced, /display|opacity: 0|visibility/);
+  // What fades in when it appears (menus, error, live-ended, unmute hint, title) shows at once.
+  const noAnim = reduced.match(/([^{}\n]+(?:\n[^{}\n]+)*) \{ animation: none; \}/g).map(r => r.split('{')[0]).join(',').split(',').map(x => x.trim());
+  for (const selector of ['.pop.open', '#error-box.show', '#wrap.live-ended #live-ended', '#unmute-hint:not([hidden])', '#channel-title.loaded']) {
+    assert.ok(noAnim.includes(selector), selector);
+    // Each of them has the animation that is switched off, and none leaves the element transparent.
+    const line = css.split('\n').find(l => l.startsWith(`${selector} { animation: `));
+    assert.match(line, /^.* \{ animation: (fade-in \.25s|pop-in \.12s ease-out); \}$/, selector);
+  }
+  assert.match(css, /@keyframes fade-in \{\s*from \{ opacity: 0; \}\s*\}/);
+  assert.match(css, /@keyframes pop-in \{\s*from \{ opacity: 0; transform: translateY\(4px\); \}\s*\}/);
   // The controls change without easing; every transition of the control row is covered.
   const off = reduced.match(/([^{}\n]+) \{ transition: none; \}/)[1].split(',').map(x => x.trim());
   for (const selector of ['#overlay', '.ibtn', '.qi', '#prog-track', '#prog-thumb', '#prog-tip']) assert.ok(off.includes(selector), selector);
@@ -4827,6 +4837,27 @@ test('opening a menu on a short, narrow screen keeps it inside: a height limit a
   Object.assign(pg.window, { innerWidth: 250 });
   pg.fire(pg.window, 'resize');
   assert.deepEqual([menu.style.maxHeight, menu.style.right], ['', '30px']);
+});
+
+test('a menu is measured at rest: the entrance animation is off while it opens, not on a resize', async t => {
+  const pg = await trackPage(t), menu = pg.el('trk-menu'), button = pg.el('trk-btn');
+  pg.playback.emit({ type: 'tracks', view: tracksView(SUBS.map(i => ({ ...i, checked: i.id === 10 }))) });
+  const seen = [];
+  Object.defineProperty(menu, 'rect', { get() { seen.push(menu.style.animation); return { left: 50, top: 100, right: 276, bottom: 331, width: 226, height: 231 }; } });
+  pg.fire(button, 'click');
+  assert.ok(seen.length > 0 && seen.every(a => a === 'none'), `measured with ${seen}`);
+  assert.equal(menu.style.animation, '', 'the stylesheet animation runs after the fit');
+  seen.length = 0;
+  pg.fire(pg.window, 'resize');
+  assert.ok(seen.length > 0 && seen.every(a => a === ''), 'an open menu does not restart its entrance on a resize');
+});
+
+test('the channel title carries `loaded` once its name replaces the loading text', async t => {
+  const pg = await pageHarness(t, { real: true, deferStart: true, health: { title: 'Channel One', running: true, manifest_url: '/v1/channels/c1/manifest.mpd', drm: { playready: false, widevine: false } } });
+  assert.equal(pg.el('channel-title').classList.contains('loaded'), false);
+  await pg.start();
+  assert.equal(pg.el('channel-title').textContent, 'Channel One');
+  assert.equal(pg.el('channel-title').classList.contains('loaded'), true);
 });
 
 test('the tracks menu moves its focus with the arrow keys and wraps, and Escape and Tab close it', async t => {
