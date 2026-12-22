@@ -6201,9 +6201,9 @@ test('what an action is called and asks, says and refuses with, in English and i
   const isVOD = { is_vod: true };
   const cases = [
     ['restart', infoOf(LIVE), 'Restart', 'Restarted', 'Restart failed', '再起動', '再起動しました', '再起動失敗', 'Playback is briefly interrupted. The channel reconnects to the source.', '再生は一時的に中断されます。チャンネルはソースに再接続します。'],
-    ['restart', infoOf(VOD, isVOD), 'Restart', 'Restarted', 'Restart failed', '再起動', '再起動しました', '再起動失敗', 'Playback is briefly interrupted. The channel reloads the recorded VOD.', '再生は一時的に中断されます。チャンネルは録画済みの VOD を読み込み直します。'],
+    ['restart', infoOf(VOD, isVOD), 'Restart', 'Restarted', 'Restart failed', '再起動', '再起動しました', '再起動失敗', 'Playback is briefly interrupted. The channel reloads the recorded VOD.', '再生は一時的に中断されます。チャンネルは保存済みの VOD を読み込み直します。'],
     ['restart', infoOf(NOT_RUNNING), 'Start', 'Started', 'Start failed', '起動', '起動しました', '起動失敗', 'The channel starts ingesting the source, and starts by itself whenever the gateway restarts.', 'チャンネルはソースの取得を始めます。gateway の再起動後も自動で起動します。'],
-    ['restart', infoOf(NOT_RUNNING, isVOD), 'Start', 'Started', 'Start failed', '起動', '起動しました', '起動失敗', 'The channel serves the recorded VOD again, and starts by itself whenever the gateway restarts.', 'チャンネルは録画済みの VOD を再び配信します。gateway の再起動後も自動で起動します。'],
+    ['restart', infoOf(NOT_RUNNING, isVOD), 'Start', 'Started', 'Start failed', '起動', '起動しました', '起動失敗', 'The channel serves the recorded VOD again, and starts by itself whenever the gateway restarts.', 'チャンネルは保存済みの VOD を再び配信します。gateway の再起動後も自動で起動します。'],
   ];
   const sports = { en: 'Sports', ja: 'スポーツ' };
   for (const code of ['en', 'ja']) {
@@ -6222,7 +6222,7 @@ test('what an action is called and asks, says and refuses with, in English and i
   assert.equal(spec('restore-live', infoOf(VOD, isVOD), 'on_expire').ask.confirmLabel, 'Restore to live');
   assert.deepEqual([spec('vod', infoOf(LIVE)).done, spec('vod', infoOf(LIVE)).failed], ['VOD conversion started', 'VOD conversion failed']);
   i18nNs.setLanguage('ja');
-  assert.deepEqual(plain(spec('stop', infoOf(LIVE))), { ask: { title: '「體育台」を停止しますか？', body: ['停止すると、視聴者はこのチャンネルを再生できなくなります。チャンネルの設定と録画済みのデータは残り、あとで「起動」を押すと再開できます。'], confirmLabel: '停止' }, done: '停止しました', failed: '停止失敗' });
+  assert.deepEqual(plain(spec('stop', infoOf(LIVE))), { ask: { title: '「體育台」を停止しますか？', body: ['停止すると、視聴者はこのチャンネルを再生できなくなります。チャンネルの設定と保存済みのデータは残り、あとで「起動」を押すと再開できます。'], confirmLabel: '停止' }, done: '停止しました', failed: '停止失敗' });
   assert.equal(spec('vod', infoOf({ running: true, mode: 'vod_failed' })).ask.confirmLabel, '再試行');
   assert.equal(spec('vod', infoOf(LIVE)).ask.confirmLabel, 'VOD に変換');
   assert.equal(spec('restore-live', infoOf(VOD, isVOD), 'on_expire').ask.confirmLabel, 'ライブに戻す');
