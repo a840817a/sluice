@@ -90,6 +90,10 @@ The interface is in Traditional Chinese. These terms are fixed:
   asked for again every 2 s. Only a standstill that the network does not
   explain is reloaded.
 - A VOD waits for 10 s ahead before it plays on, on a slow link too.
+- One segment may take as long as the link needs: the page sets no limit on a
+  request, and the gateway none on a client that keeps taking data (either
+  alone changes nothing). Shaka's limits of 5 s without data and 10 s without
+  an answer stay.
 - A failed load shows one of five sentences by kind (`loadFailure`), without a
   retry button for Shaka errors 6000, 6001, 6002 and 6012.
 - Menus stay inside the player and scroll. They may cover the progress bar, and

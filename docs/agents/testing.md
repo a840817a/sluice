@@ -130,6 +130,8 @@ Track preference rules are tested the same way through `createTrackPreference`
 in `static/player/trackpref.mjs` (`prefHarness`); what playback adds (when a
 load ends, the order with quality, the events) goes through `createPlayback`.
 The hand-check stub below must serve every `.mjs` under `/player-assets/player/`.
+It serves the page as it is on disk, so the page loads its files by their
+plain URLs: the versioned URLs and the preloads exist only in a gateway.
 
 `player_test.cjs` fakes Shaka with `Player`. For audio tests
 `avStream(player)` makes it keep audio tracks and variants as one model, as
@@ -341,7 +343,9 @@ with the one on `main` after a change that registers or passes a new type.
   load the channel once. Run it once more with the link dropping before the
   first picture: the start still waits for `play()` then, and for Shaka's
   stall and connection timeouts `downloadfailed` reports 7001 (aborted) and
-  1010, not the 1003 of the error that follows.
+  1010, not the 1003 of the error that follows. A change to a limit on a
+  segment needs a run on a link under a fifth of the bitrate, where one
+  segment takes longer than 30 s.
 - A manifest that lists as live (a live channel, and a live source that
   ended, until its VOD) lists nothing of a period while only its audio or
   only its video holds a segment, for the first 10 s stored, and then lists
