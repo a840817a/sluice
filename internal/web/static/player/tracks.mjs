@@ -9,7 +9,7 @@
 // which the C key turns back on after an off. audio is the last audio track
 // the viewer chose.
 
-import { t, language as interfaceLanguage } from './i18n.mjs';
+import { t, inEveryLanguage, language as interfaceLanguage } from './i18n.mjs';
 
 // The words below are looked up where they are used, in the interface
 // language (i18n.mjs), never when this module loads.
@@ -17,8 +17,9 @@ import { t, language as interfaceLanguage } from './i18n.mjs';
 const ROLE_WORD_KEYS = { caption: 'roleCaption', captions: 'roleCaption', commentary: 'roleCommentary',
   description: 'roleDescription', dub: 'roleDub' };
 // What a label says when it already names a role: these English stems, in
-// every interface language, and the words the interface language has for the
-// role (its catalogue's terms...). A role the table lacks is its own term.
+// every interface language, and the words every catalogue has for the role
+// (its terms...): a stream's labels do not follow the viewer's interface. A
+// role the table lacks is its own term.
 const ROLE_STEMS = {
   caption: ['caption'],
   commentary: ['commentary'],
@@ -26,7 +27,7 @@ const ROLE_STEMS = {
   dub: ['dub'],
   forced: ['forced'],
 };
-const roleTerms = group => [...ROLE_STEMS[group], ...t(`terms${group[0].toUpperCase()}${group.slice(1)}`).split('|').filter(Boolean).map(term => term.toLowerCase())];
+const roleTerms = group => [...ROLE_STEMS[group], ...inEveryLanguage(`terms${group[0].toUpperCase()}${group.slice(1)}`).flatMap(terms => terms.split('|')).filter(Boolean).map(term => term.toLowerCase())];
 const FORCED_ROLES = new Set(['forced', 'forced-subtitle', 'forced_subtitle']);
 // Roles that add nothing to a track's name. Forced is said by its own word.
 const TEXT_QUIET_ROLES = new Set(['', 'subtitle', 'subtitles', 'main', ...FORCED_ROLES]);

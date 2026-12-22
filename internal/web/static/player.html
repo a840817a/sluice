@@ -104,6 +104,8 @@ html, body {
    from the stream in Chinese still finds one further down. */
 html[lang="ja"], html[lang="ja"] body {
   font-family: "Hiragino Sans", "Noto Sans JP", system-ui, "PingFang TC", "Noto Sans TC", sans-serif;
+  /* No line of a message starts with a long-vowel mark or a small kana. */
+  line-break: strict;
 }
 html[lang="en"], html[lang="en"] body {
   font-family: system-ui, "PingFang TC", "Noto Sans TC", sans-serif;

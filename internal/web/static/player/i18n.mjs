@@ -29,6 +29,15 @@ export function t(key, ...args) {
   return typeof text === 'function' ? text(...args) : text;
 }
 
+// The texts for key in every language, the one in use first. What a stream
+// writes in its own labels does not follow the interface language.
+export function inEveryLanguage(key) {
+  return [current, ...LANGUAGES.filter(code => code !== current)].map(code => {
+    if (!Object.hasOwn(CATALOGUES[code], key)) throw new Error(`no text for key "${key}" in ${code}`);
+    return CATALOGUES[code][key];
+  });
+}
+
 // The page's markup carries keys: data-t="key" for an element's text and
 // data-t-<attribute>="key" for an attribute that holds text (aria-label,
 // title ...). This writes the words of the language in use into root.

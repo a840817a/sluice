@@ -5790,9 +5790,11 @@ test('the language is a valid ?lang=, else the stored preference, else the first
 
 for (const [code, words] of Object.entries({
   en: { play: ['Play', 'Play (Space / K)'], pause: ['Pause', 'Pause (Space / K)'], error: 'Cannot reach the server. Check your network and try again.',
-    detail: 'offline', retry: 'Retry', rows: ['Off', 'English (Commentary)', 'Unknown language'], group: 'Subtitles', tracks: 'Subtitles and audio', hint: 'Click the screen to turn on sound' },
+    detail: 'offline', retry: 'Retry', rows: ['Off', 'English (Commentary)', 'Unknown language'], group: 'Subtitles', tracks: 'Subtitles and audio', hint: 'Click the screen to turn on sound',
+    said: ['French (評論)', 'French (コメンタリー)', 'French (Commentary track)', 'French (Kids, Commentary)'] },
   ja: { play: ['再生', '再生（Space / K）'], pause: ['一時停止', '一時停止（Space / K）'], error: 'サーバーに接続できません。ネットワークを確認して、もう一度お試しください。',
-    detail: 'offline', retry: '再試行', rows: ['オフ', '英語（コメンタリー）', '不明な言語'], group: '字幕', tracks: '字幕と音声', hint: '画面をクリックして音を出す' },
+    detail: 'offline', retry: '再試行', rows: ['オフ', '英語（コメンタリー）', '不明な言語'], group: '字幕', tracks: '字幕と音声', hint: '画面をクリックして音を出す',
+    said: ['フランス語（評論）', 'フランス語（コメンタリー）', 'フランス語（Commentary track）', 'フランス語（Kids、コメンタリー）'] },
 })) {
   test(`with ?lang=${code} the page, from its markup to its error and its track menu, speaks ${code}`, async t => {
     const pg = await pageHarness(t, { search: `?lang=${code}`, languages: ['zh-Hant'] });
@@ -5810,6 +5812,10 @@ for (const [code, words] of Object.entries({
       textTrack(1, 'en', { roles: ['subtitle', 'commentary'] }), textTrack(2, 'und')] }) });
     assert.deepEqual(rowsOf(pg).map(r => r.firstElementChild.textContent), words.rows);
     assert.equal(pg.el('trk-menu').children[0].getAttribute('aria-label'), words.group);
+    // A stream's own label does not follow the interface: one that says the
+    // role in Chinese, Japanese or English is not followed by the role again.
+    const said = label => nameOf(textTrack(3, 'fr', { label, roles: ['subtitle', 'commentary'] }));
+    assert.deepEqual([await said('評論'), await said('コメンタリー'), await said('Commentary track'), await said('Kids')], words.said);
     // The error of a health request that failed, through the real playback.
     const down = await pageHarness(t, { healthFails: true, real: true, search: `?lang=${code}` });
     assert.deepEqual([down.el('error-msg').textContent, down.el('error-detail').textContent, down.el('btn-retry').textContent],
