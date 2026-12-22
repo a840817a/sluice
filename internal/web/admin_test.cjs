@@ -4501,6 +4501,24 @@ test('a row holds, for each state, the figures that state has, and a dash for wh
   assert.equal(capped.cellHead.attrs.title, '1,200 / ≥4,000 段（來源數量過大，總數為下限）');
 });
 
+test("a row's progress bar lies under its words at the cell's whole width, and is never a stub on a phone", () => {
+  // Beside the words the bar had only what they left of the cell: 24px for an
+  // ordinary count, and always 24px on a phone, where the cell is its words.
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
+  const wide = css.slice(0, css.indexOf('@media (max-width: 1100px)'));
+  const narrow = css.slice(css.indexOf('@media (max-width: 760px)'), css.indexOf('@media (max-width: 360px)'));
+  assert.match(wide, /\n\.r-head \{ grid-column: span 2; display: flex; flex-direction: column; /, 'one over the other');
+  assert.match(wide, /\n\.r-head \.prog-bar \{ order: 1; flex: none; \}/, 'the bar comes second and does not give way');
+  assert.match(wide, /\n\.prog-bar \{ width: 100%; /, 'as wide as its cell');
+  assert.doesNotMatch(css, /\.r-head \.prog-bar \{[^}]*width: auto/);
+  assert.match(narrow, /\n  \.r-figs \.r-head \.prog-bar \{ min-width: 96px; \}/, 'the words of a phone row can be short');
+  assert.doesNotMatch(narrow, /\.r-head \{[^}]*flex-direction/, 'and on a phone too it is under them');
+  // Both are in the one cell, so the bar is as wide as that cell and no wider.
+  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const cell = tpl.slice(tpl.indexOf('data-f="cellHead"'), tpl.indexOf('data-f="cellStored"'));
+  assert.deepEqual(['data-f="progBar"', 'data-f="progMain"'].map(ref => [cell.split(ref).length, tpl.split(ref).length]), [[2, 2], [2, 2]]);
+});
+
 test("the per-track table's box hides its edge glow with the colour of the open row it sits in", () => {
   // The glow at an edge says there is more that way. Where there is none, a
   // cover that scrolls with the table lies over it, and a cover of any colour
