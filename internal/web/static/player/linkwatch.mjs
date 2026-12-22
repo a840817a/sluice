@@ -3,9 +3,10 @@
 // reload brings nothing sooner then, and throws away what has arrived.
 // Playback tells it of every segment request Shaka starts and ends.
 
-// A request that never reported its end is forgotten after this long. Shaka
-// gives one up after 30 s.
-const FORGET_MS = 60000;
+// A request that never reported its end is forgotten after this long. A
+// segment has no limit of its own, and takes minutes on a link much slower
+// than the stream; one that takes longer than this is not worth waiting for.
+const FORGET_MS = 600000;
 // Shaka's HTTP_ERROR and TIMEOUT: no answer came. A bad status (1001) is an
 // answer, and waiting does not change it.
 const NO_ANSWER = new Set([1002, 1003]);

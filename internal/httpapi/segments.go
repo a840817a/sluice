@@ -118,8 +118,38 @@ func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string)
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", mediaCacheControl)
-	http.ServeContent(w, r, stat.Name(), stat.ModTime(), f)
+	http.ServeContent(whileTaken(w, clientIdleLimit), r, stat.Name(), stat.ModTime(), f)
 }
+
+// clientIdleLimit is how long a client may leave a write of a stored file
+// waiting before the gateway gives the connection up.
+const clientIdleLimit = 30 * time.Second
+
+// whileTaken returns w with the server's limit on a whole response replaced
+// by the same limit on each write. A segment is a few megabytes, and on a
+// link slower than the stream a viewer needs more than the server's limit to
+// take one: cut off there, it is asked for again from its start and never
+// arrives. ServeContent writes 32 KiB at a time, so a client is given up
+// when it takes less than that in idle, which is when it has stopped
+// reading.
+func whileTaken(w http.ResponseWriter, idle time.Duration) http.ResponseWriter {
+	return &takenWriter{ResponseWriter: w, rc: http.NewResponseController(w), idle: idle}
+}
+
+type takenWriter struct {
+	http.ResponseWriter
+	rc   *http.ResponseController
+	idle time.Duration
+}
+
+func (t *takenWriter) Write(b []byte) (int, error) {
+	// A writer without deadlines has no limit to move.
+	_ = t.rc.SetWriteDeadline(time.Now().Add(t.idle))
+	return t.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (t *takenWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
 // parseSegNo parses the segment number from a filename like "000000001.m4s"
 // or "000000001.ts".
