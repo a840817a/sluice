@@ -5,6 +5,7 @@ import { createQuality } from './quality.mjs';
 import { createTrackPreference } from './trackpref.mjs';
 import { atLiveEdge } from './timeline.mjs';
 import { createStandstill } from './standstill.mjs';
+import { createLinkWatch } from './linkwatch.mjs';
 
 const LIVE_STREAMING_CFG = {
   bufferingGoal: 90, rebufferingGoal: 2, bufferBehind: 90,
@@ -34,6 +35,15 @@ const LICENSE_FAILED_MSG = '無法取得播放授權，請稍後再試。';
 export const NO_ANSWER_MSG = '連不上伺服器，請檢查網路後再試。';
 export const BAD_ANSWER_MSG = '伺服器暫時無法回應，請稍後再試。';
 const AV_RESYNC_DEFER_MS = 400;
+// The spinner shows once the playhead has stood this long though it is meant
+// to play, whatever the video and Shaka report.
+const STILL_SHOWS_MS = 1000;
+// Shaka's request type for media and init segments.
+const SHAKA_SEGMENT = 1;
+// How long after a segment got no answer the stream is asked for again: the
+// first time, and every time after. Each asking is one request, and Shaka
+// itself takes 10 s or more to give it up.
+const STREAM_RETRY_MS = [1000, 2000];
 const disposedError = new Error('Playback disposed');
 
 // What source() throws when there is nothing to load and its message already
@@ -142,6 +152,12 @@ export function createPlayback({ player, video, source, onEvent,
   const standstill = createStandstill({
     video, held: () => context.dragging(), now: () => clock.now(), onPlaysOn: () => { toEdge = false; },
   });
+  const link = createLinkWatch({ now: () => clock.now() });
+  // Where the playhead was when the spinner's watch last saw it move, and when.
+  let stoodAt = null;
+  let stoodSince = 0;
+  let streamRetryTimer = null;
+  let streamRetries = 0;
   const timeouts = new Set();
   const intervals = new Set();
   const sleeps = new Map();
@@ -178,6 +194,9 @@ export function createPlayback({ player, video, source, onEvent,
   // load and every reload close it the same way.
   function unloading() {
     loaded = false;
+    link.reset();
+    cancelTimeout(streamRetryTimer); streamRetryTimer = null;
+    streamRetries = 0;
     tracks.unloaded();
     quality.unloaded();
   }
@@ -287,7 +306,50 @@ export function createPlayback({ player, video, source, onEvent,
     if (!video.paused && !context.dragging() && !reconnecting) waiting = true;
     publishState();
   }
-  function playbackReady() { clearBusy(); scheduleResyncNudge(); }
+  // That the video can play does not end the wait: Shaka holds the rate at 0
+  // until it has enough ahead. The spinner goes when the playhead moves.
+  function playbackReady() { scheduleResyncNudge(); }
+  // The playhead stands though playback is meant to play: the spinner says so.
+  function watchPlayhead() {
+    const at = video.currentTime, time = clock.now();
+    if (video.paused || video.ended || at !== stoodAt) { stoodAt = at; stoodSince = time; return; }
+    if (waiting || context.dragging()) return;
+    if (time - stoodSince >= STILL_SHOWS_MS) markWaiting();
+  }
+  // How much is buffered ahead of the playhead, in seconds.
+  function ahead() {
+    try {
+      const at = video.currentTime, ranges = video.buffered;
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) <= at + 0.1 && ranges.end(i) >= at) return ranges.end(i) - at;
+      }
+    } catch (_) {}
+    return 0;
+  }
+  // Whether playback that stands still only waits for the network: it has
+  // less ahead than it plays on with, and a segment is on its way or got no
+  // answer. The time it has stood counts from here.
+  function waitsForLink() {
+    const needs = live ? LIVE_STREAMING_CFG.rebufferingGoal : waitsFor;
+    if (ahead() >= needs || !link.owes()) return false;
+    standstill.restart();
+    if (!waiting) markWaiting();
+    return true;
+  }
+  // A segment got no answer after Shaka's own attempts, and Shaka asks for no
+  // more until it is told to. What is loaded and buffered stays, and the
+  // stream is asked for again for as long as it takes: nothing is given up.
+  // A reload cancels what is pending.
+  function retryStream() {
+    markWaiting();
+    if (streamRetryTimer !== null) return;
+    const delay = STREAM_RETRY_MS[Math.min(streamRetries, STREAM_RETRY_MS.length - 1)];
+    streamRetries++;
+    streamRetryTimer = after(() => {
+      streamRetryTimer = null;
+      try { player.retryStreaming(); } catch (err) { console.warn('[retry streaming failed]', err); }
+    }, delay);
+  }
 
   function playerIsLive() {
     try { return player.isLive(); } catch (_) { return live; }
@@ -603,6 +665,12 @@ export function createPlayback({ player, video, source, onEvent,
     if (starting) return;
     // Shaka Error.Severity.CRITICAL is 2; the media adapter forwards its error.
     if (detail.severity !== 2) { console.warn('[shaka recoverable]', detail); return; }
+    if (loaded && !reconnecting && detail.category === SHAKA_NETWORK
+      && (detail.code === SHAKA_HTTP_ERROR || detail.code === SHAKA_TIMEOUT)) {
+      console.warn('[shaka no answer]', detail);
+      retryStream();
+      return;
+    }
     console.error('[shaka critical]', detail);
     scheduleRecovery(recoveryOptions(), '播放發生錯誤，正在重試…');
   }
@@ -661,7 +729,17 @@ export function createPlayback({ player, video, source, onEvent,
     return true;
   }
   function installListeners() {
-    player.getNetworkingEngine().registerResponseFilter(tracks.readPlaylist);
+    const net = player.getNetworkingEngine();
+    net.registerResponseFilter(tracks.readPlaylist);
+    net.registerRequestFilter((type, request) => { if (type === SHAKA_SEGMENT) link.started(request); });
+    listen(player, 'downloadcompleted', e => {
+      if (e.requestType !== SHAKA_SEGMENT) return;
+      link.completed(e.request);
+      streamRetries = 0;
+    });
+    listen(player, 'downloadfailed', e => {
+      if (e.requestType === SHAKA_SEGMENT) link.failed(e.request, e.error?.code, !!e.aborted);
+    });
     listen(player, 'error', e => handleError(e.detail));
     listen(player, 'manifestparsed', () => player.configure({ streaming: playerIsLive() ? LIVE_STREAMING_CFG : VOD_STREAMING_CFG }));
     listen(player, 'buffering', e => {
@@ -707,11 +785,15 @@ export function createPlayback({ player, video, source, onEvent,
         // A reload brings no more of an audio that is over, and there is
         // nothing to judge while one is under way, due, or given up on.
         if (audioOver || !loaded || recoveryTimer !== null) return;
+        // Each look at a playhead that stands asks the network first: the time
+        // that makes it stuck is time the network did not explain.
+        if (standstill.look() > 0 && waitsForLink()) return;
         // While it waits, each look counts from here: what is listed next is
         // given its time to arrive.
         const stuck = standstill.isStuck(), waits = ranOut?.at === video.currentTime;
         if ((stuck || waits) && !waitsForSource() && stuck) recoverStall();
       }, 2000);
+      every(watchPlayhead, 500);
       const autoplay = await play(true);
       checkAlive();
       if (!autoplay.ok && !autoplay.blocked) {

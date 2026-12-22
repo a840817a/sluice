@@ -81,6 +81,15 @@ The interface is in Traditional Chinese. These terms are fixed:
   has loaded and after a fatal error, except for mute, volume and fullscreen.
 - After a source outage the page waits with the spinner and does not reload: a
   reload plays the last seconds again.
+- The spinner follows the playhead: it shows once playback that is meant to
+  play has stood for 1 s, whatever the video reports, and goes when the
+  playhead moves. It has no text.
+- While a segment is on its way, or the server gives no answer, the page waits
+  with the spinner and neither reloads nor gives up, however long it takes: a
+  reload shows a black picture and throws away what has arrived. The stream is
+  asked for again every 2 s. Only a standstill that the network does not
+  explain is reloaded.
+- A VOD waits for 10 s ahead before it plays on, on a slow link too.
 - A failed load shows one of five sentences by kind (`loadFailure`), without a
   retry button for Shaka errors 6000, 6001, 6002 and 6012.
 - Menus stay inside the player and scroll. They may cover the progress bar, and
