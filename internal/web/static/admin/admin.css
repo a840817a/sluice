@@ -102,6 +102,10 @@
 [hidden] { display: none !important; }
 
 html { color-scheme: dark; }
+/* The other interface languages set their own face first, as the player does; a stream's label in
+ * Chinese still finds one further down. Japanese lines do not start with a long-vowel mark or a small kana. */
+html[lang="ja"] { --font: "Hiragino Sans", "Noto Sans JP", system-ui, "PingFang TC", "Noto Sans TC", sans-serif; line-break: strict; }
+html[lang="en"] { --font: system-ui, "PingFang TC", "Noto Sans TC", sans-serif; }
 body {
   font-family: var(--font);
   background: var(--bg);
@@ -153,6 +157,17 @@ input, select { font: inherit; }
   color: var(--text-muted); background: none; border: none; cursor: pointer;
 }
 .logout-btn:hover { color: var(--text); background: var(--surface); }
+/* The language switch: a button like the logout one, with a menu under it (the row's .menu). */
+.lang-btn {
+  display: flex; align-items: center; gap: 8px; height: var(--h-lg); padding: 0 12px; white-space: nowrap;
+  border-radius: var(--radius-md); font-size: var(--fs-base); font-weight: 500;
+  color: var(--text-muted); background: none; border: none; cursor: pointer;
+}
+.lang-btn:hover { color: var(--text); background: var(--surface); }
+.lang-switch .menu { min-width: 160px; }
+.menu-item[role="menuitemradio"] { display: flex; align-items: center; gap: 8px; }
+.menu-item[role="menuitemradio"]::before { content: ""; width: 14px; flex: none; }
+.menu-item[aria-checked="true"]::before { content: "\2713"; color: var(--accent); }
 
 /* ── Login page ── */
 .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
@@ -884,12 +899,53 @@ table.tracks .r { text-align: right; }
   .d-up { display: inline; }
   .content { padding-left: 16px; padding-right: 16px; }
 }
+/* ── English and Japanese: longer words than the Chinese the columns were cut for ──
+ * What each column holds, in the widest state the page shows: the status
+ * column the tag "VOD conversion failed" or "Not running" with its warning
+ * count (en 152px); the rate cell its unit (ja 106px); the rate and bandwidth
+ * cells together the headline "Processed 1,200 segments · 4.7 GiB" (en 215px,
+ * ja 213px); the last column Restart, Play and the chevron (en 158px, ja
+ * 151px). The name column gives up what they take. These rules come after the
+ * narrow-screen ones above, so they restate the columns for its two layouts. */
+html[lang="en"] { --ch-cols: minmax(0, 1fr) 52px 156px 88px 120px 72px 100px 160px; }
+html[lang="ja"] { --ch-cols: minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152px; }
+@media (max-width: 1100px) {
+  html[lang="en"] { --ch-cols: minmax(0, 1fr) 156px 88px 120px 72px 160px; }
+  html[lang="ja"] { --ch-cols: minmax(0, 1fr) 124px 112px 96px 72px 152px; }
+}
+/* The same words in smaller places. A dialog's or drawer's buttons ("Permanently
+ * delete channel and data") wrap instead of leaving the box; the first column of
+ * the per-track table keeps room for a track's id, and the table scrolls sideways
+ * as it does when it is too wide. On a phone: a headline too long for its cell
+ * ("Processed 1,200 segments · 4.7 GiB" at 320px) takes a second line; a state's
+ * warning count goes under its tag instead of beside it (beside it, the stopped
+ * channel "Not running, 1 warning" left its name 30px); the note in a drawer's
+ * foot takes a line above its buttons (beside them it squeezed "Cancel" into two
+ * lines). Below 380px the top bar drops the name SLUICE, which its mark stands
+ * for, so that the gateway's state, the switch and the way out keep their size. */
+html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { flex-wrap: wrap; justify-content: flex-end; }
+html[lang="en"] .foot-actions .btn, html[lang="ja"] .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }
+html[lang="en"] table.tracks tbody th, html[lang="ja"] table.tracks tbody th { min-width: 12ch; }
+@media (max-width: 760px) {
+  html[lang="en"] .r-headline, html[lang="ja"] .r-headline { white-space: normal; }
+  html[lang="en"] .r-state:has(.r-warn:not([hidden])), html[lang="ja"] .r-state:has(.r-warn:not([hidden])) { flex-direction: column; align-items: flex-end; gap: 2px; }
+  html[lang="en"] .r-state:has(.r-warn:not([hidden])) .r-warn, html[lang="ja"] .r-state:has(.r-warn:not([hidden])) .r-warn { order: 0; }
+  html[lang="en"] .drawer-foot, html[lang="ja"] .drawer-foot { flex-wrap: wrap; row-gap: 10px; }
+  html[lang="en"] .drawer-foot > .hint, html[lang="ja"] .drawer-foot > .hint { flex: 1 1 100%; }
+  html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { margin-left: auto; }
+}
+@media (max-width: 380px) {
+  html[lang="en"] .brand-name, html[lang="ja"] .brand-name { display: none; }
+}
+
 @media (max-width: 760px) {
   :root { --row-pad: 14px; }
   .topbar { gap: 8px; padding: 0 16px; }
   .gw-sub { display: none; }
   .logout-btn { width: var(--h-touch); height: var(--h-touch); padding: 0; justify-content: center; }
   .logout-label { display: none; }
+  .lang-btn { width: var(--h-touch); height: var(--h-touch); padding: 0; justify-content: center; }
+  .lang-label { display: none; }
   .content { padding: 16px; gap: 14px; }
   .page-head h1 { font-size: var(--fs-xl); flex: 1; }
   /* The heading and the add button share the first line; the summary takes

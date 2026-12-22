@@ -1,4 +1,4 @@
-// The "more" menu on each channel's detail.
+// The "more" menu on each channel's detail, and the top bar's language menu.
 //
 // A menu button ([data-menu-toggle]) opens the [data-menu] beside it. The
 // items are ordinary [data-action] buttons, so main.js's item handler runs them
@@ -15,7 +15,7 @@
 let open = null;
 
 function items(menu) {
-  return [...menu.querySelectorAll('[role="menuitem"]')].filter(el => !el.hidden && !el.disabled);
+  return [...menu.querySelectorAll('[role="menuitem"], [role="menuitemradio"]')].filter(el => !el.hidden && !el.disabled);
 }
 
 function openMenu(toggle, focus) {
@@ -65,7 +65,7 @@ export function initMenus() {
       return;
     }
     if (!open) return;
-    const item = e.target.closest('[role="menuitem"]');
+    const item = e.target.closest('[role="menuitem"], [role="menuitemradio"]');
     if (item && open.menu.contains(item)) closeMenu(true);
     else if (!open.menu.contains(e.target)) closeMenu(false);
   }, true);

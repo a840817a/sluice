@@ -4415,7 +4415,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop },
       './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop },
       './dialog.js': { confirmAction: noop, initDialog: noop },
       './disk.js': { renderDisk: d => disks.push(d) },
       './toast.js': { announce: text => said.push(text), clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
@@ -4844,7 +4844,7 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
       './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
       './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
       './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: (...a) => said.push(a) },
     },
   });
@@ -5414,8 +5414,8 @@ const codeScripts = () => adminScripts().filter(f => !CATALOGUE_FILES.includes(f
 const rawIndexHTML = () => fs.readFileSync(`${ADMIN_DIR}/index.html`, 'utf8');
 // The keys the markup names: data-t="key" for text, data-t-<attribute>="key" for an attribute.
 const markupKeys = () => [...rawIndexHTML().matchAll(/\bdata-t(?:-[\w-]+)?="([^"]+)"/g)].map(m => m[1]);
-// The keys the code names outright: t('key'.
-const codeKeys = () => codeScripts().flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/\bt\(\s*'([^']+)'/g)].map(m => m[1]));
+// The keys the code names outright: t('key' or inEveryLanguage('key'.
+const codeKeys = () => codeScripts().flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/\b(?:t|inEveryLanguage)\(\s*'([^']+)'/g)].map(m => m[1]));
 // Keys the code builds from a code the server or the page names: `<table>:<code>`.
 // Each table has one lookup, found in the code by the pattern given here.
 const TABLE_LOOKUPS = {
@@ -5478,7 +5478,7 @@ test('main.js writes the words into the page and into every template at start-up
       './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
       './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
     },
   });
@@ -5885,7 +5885,7 @@ function bootMain(globals) {
       './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
       './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
     },
   });
@@ -6225,6 +6225,189 @@ test('what an action is called and asks, says and refuses with, in English and i
   assert.equal(spec('vod', infoOf(LIVE)).ask.confirmLabel, 'VOD に変換');
   assert.equal(spec('restore-live', infoOf(VOD, isVOD), 'on_expire').ask.confirmLabel, 'ライブに戻す');
   assert.deepEqual([spec('vod', infoOf(LIVE)).done, spec('vod', infoOf(LIVE)).failed], ['VOD への変換を開始しました', 'VOD 変換失敗']);
+});
+
+// ── The language switch in the top bar ──────────────────────────────────────
+
+test('choosing a language: the same one only closes the menu; another reloads the page from an address with no ?lang=, keeping the other parameters and the hash; a failed write puts the choice in the address', () => {
+  const { switchTo } = langNs;
+  const href = 'http://gw.test:8080/admin/';
+  // The language the page is in: nothing to do but close the menu.
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'en', href, stored: true })), { action: 'close' });
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'ja', href: `${href}?lang=ja`, stored: false })), { action: 'close' });
+  // Another one, written: a ?lang= in the address would win over the stored choice, so it goes; nothing else does.
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?lang=en`, stored: true })), { action: 'go', url: href });
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?x=1&lang=en&y=a%20b#top`, stored: true })), { action: 'go', url: `${href}?x=1&y=a%20b#top` });
+  assert.deepEqual(plain(switchTo({ chosen: 'zh-Hant', current: 'en', href: `${href}?lang=en&lang=ja#a`, stored: true })), { action: 'go', url: `${href}#a` });
+  // A parameter that only contains the name stays, and one named lang without a value goes.
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href: `${href}?xlang=1&lang`, stored: true })), { action: 'go', url: `${href}?xlang=1` });
+  // The address does not change: it is loaded again (a hash alone would not do it).
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href, stored: true })), { action: 'reload' });
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href: `${href}?x=1#top`, stored: true })), { action: 'reload' });
+  // The write failed: the choice rides in the address, replacing a ?lang= that was there.
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href, stored: false })), { action: 'go', url: `${href}?lang=ja` });
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?x=1&lang=en#h`, stored: false })), { action: 'go', url: `${href}?x=1&lang=ja#h` });
+  assert.deepEqual(plain(switchTo({ chosen: 'zh-Hant', current: 'ja', href: `${href}?lang=ja`, stored: false })), { action: 'go', url: `${href}?lang=zh-Hant` });
+  // What the address says is a language the page then picks (the same rules as at start-up).
+  const { languageForPage } = langNs;
+  for (const code of ['zh-Hant', 'en', 'ja']) {
+    const { url } = switchTo({ chosen: code, current: 'x', href: `${href}?x=1`, stored: false });
+    assert.equal(languageForPage({ search: url.slice(url.indexOf('?')), storage: null, languages: ['fr'] }), code);
+  }
+});
+
+// The switch on a page of its own: the markup of the top bar, filled by the real lang-switch.js.
+function switchPage({ language, storage, href = 'http://gw.test/admin/' }) {
+  const closest = function (sel) { return sel.includes('menuitemradio') && this.attrs.role === 'menuitemradio' ? this : null; };
+  const nodes = { langBtn: fakeEl('button'), langMenu: fakeEl('div'), langName: fakeEl('span') };
+  const document = { getElementById: id => nodes[id] || null, createElement: tag => Object.assign(fakeEl(tag), { closest }) };
+  const go = [];
+  const location = { href, assign: url => go.push(['assign', url]), reload: () => go.push(['reload']) };
+  i18nNs.setLanguage(language);
+  const ctx = harness('admin/js/lang-switch.js', { document, location, localStorage: storage, imports: { './i18n.mjs': i18nNs, './lang.mjs': langNs } });
+  ctx.initLanguageSwitch();
+  const items = nodes.langMenu.children;
+  const choose = item => nodes.langMenu.dispatch('click', { target: item });
+  return { ...nodes, items, go, choose };
+}
+const memoryStorage = () => { const kept = {}; return { kept, setItem: (k, v) => { kept[k] = v; } }; };
+
+test('the switch lists each language in its own spelling, in the order of LANGUAGES, with its lang, the current one checked, and a button that names the interface language and the current one', async () => {
+  const c = await loadCatalogues();
+  for (const language of ['zh-Hant', 'en', 'ja']) {
+    const page = switchPage({ language, storage: memoryStorage() });
+    assert.deepEqual(page.items.map(i => i.attrs.lang), [...i18nNs.LANGUAGES], language);
+    assert.deepEqual(page.items.map(i => i.textContent), ['繁體中文', 'English', '日本語'], `${language}: each language in its own spelling, whatever the page speaks`);
+    assert.deepEqual(page.items.map(i => i.attrs.role), ['menuitemradio', 'menuitemradio', 'menuitemradio']);
+    assert.deepEqual(page.items.map(i => i.className), ['menu-item', 'menu-item', 'menu-item'], 'it reuses the row menu\'s classes');
+    assert.deepEqual(page.items.map(i => i.attrs['aria-checked']), i18nNs.LANGUAGES.map(code => String(code === language)), `${language}: the current one is checked`);
+    assert.equal(page.langName.textContent, c[language].languageName);
+    assert.equal(page.langBtn.attrs['aria-label'], c[language].interfaceLanguageIs + c[language].languageName);
+  }
+  assert.equal(c['zh-Hant'].interfaceLanguageIs + c['zh-Hant'].languageName, '介面語言：繁體中文');
+  assert.equal(c.en.interfaceLanguageIs + c.en.languageName, 'Interface language: English');
+  assert.equal(c.ja.interfaceLanguageIs + c.ja.languageName, '表示言語：日本語');
+  assert.deepEqual([c['zh-Hant'].interfaceLanguage, c.en.interfaceLanguage, c.ja.interfaceLanguage], ['介面語言', 'Interface language', '表示言語']);
+  // The markup: a menu button with a name, in the top bar, just before the logout form, over a menu of the row menu's kind.
+  const html = rawIndexHTML();
+  const bar = html.match(/<header class="topbar">([\s\S]*?)<\/header>/)[1];
+  assert.ok(bar.indexOf('class="menu-wrap lang-switch"') > bar.indexOf('id="gwStatus"') && bar.indexOf('class="menu-wrap lang-switch"') < bar.indexOf('<form class="logout"'));
+  const button = bar.match(/<button type="button" class="lang-btn"[^>]*>/)[0];
+  for (const part of ['id="langBtn"', 'aria-haspopup="menu"', 'aria-expanded="false"', 'data-menu-toggle']) assert.ok(button.includes(part), part);
+  assert.match(bar, /<svg[^>]*aria-hidden="true"><circle cx="12" cy="12" r="9"\/>[\s\S]*?<\/svg>\s*<span class="lang-label" id="langName"><\/span>/, 'a globe, then the name');
+  assert.match(bar, /<div class="menu" role="menu" id="langMenu" data-t-aria-label="interfaceLanguage" data-menu hidden><\/div>/);
+  assert.doesNotMatch(bar, /English|繁體|日本語/, 'no language name is written in the markup');
+  const code = ['lang-switch.js', 'lang.mjs'].map(f => fs.readFileSync(`${ADMIN_DIR}/js/${f}`, 'utf8').replace(/\/\/[^\n]*/g, '')).join('\n');
+  assert.doesNotMatch(code, /English|繁體中文|日本語/, 'nor in the code');
+  assert.match(fs.readFileSync(`${ADMIN_DIR}/js/lang-switch.js`, 'utf8'), /inEveryLanguage\('languageName'\)/);
+});
+
+test('languageName is each language\'s own name, never a translation: the same three names whatever the page speaks', async () => {
+  const c = await loadCatalogues();
+  assert.deepEqual([c['zh-Hant'].languageName, c.en.languageName, c.ja.languageName], ['繁體中文', 'English', '日本語']);
+  for (const language of ['zh-Hant', 'en', 'ja']) {
+    i18nNs.setLanguage(language);
+    assert.equal(i18nNs.inEveryLanguage('languageName')[0], c[language].languageName, 'the language in use comes first');
+    assert.deepEqual([...i18nNs.inEveryLanguage('languageName')].sort(), ['English', '日本語', '繁體中文'].sort(), language);
+  }
+  i18nNs.setLanguage('zh-Hant');
+});
+
+test('choosing in the switch: the same language only closes; another is stored under sluice.lang and the page loads again without ?lang=; a refused write loads ?lang=<code>', () => {
+  // Another language, written.
+  let storage = memoryStorage();
+  let page = switchPage({ language: 'en', storage, href: 'http://gw.test/admin/?lang=en&x=1#a' });
+  page.choose(page.items[2]);
+  assert.deepEqual(storage.kept, { 'sluice.lang': 'ja' });
+  assert.deepEqual(page.go, [['assign', 'http://gw.test/admin/?x=1#a']]);
+  // The address has no ?lang= already: the same address is loaded again.
+  storage = memoryStorage();
+  page = switchPage({ language: 'ja', storage });
+  page.choose(page.items[0]);
+  assert.deepEqual(storage.kept, { 'sluice.lang': 'zh-Hant' });
+  assert.deepEqual(page.go, [['reload']]);
+  // The language in use: nothing is written and nothing is loaded.
+  storage = memoryStorage();
+  page = switchPage({ language: 'en', storage, href: 'http://gw.test/admin/?lang=en' });
+  page.choose(page.items[1]);
+  assert.deepEqual([storage.kept, page.go], [{}, []]);
+  // A write that throws (storage blocked or full): the choice rides in the address.
+  page = switchPage({ language: 'en', storage: { setItem() { throw new Error('blocked'); } }, href: 'http://gw.test/admin/?lang=en#a' });
+  page.choose(page.items[2]);
+  assert.deepEqual(page.go, [['assign', 'http://gw.test/admin/?lang=ja#a']]);
+  // Reading the property itself can throw.
+  const hostile = {};
+  Object.defineProperty(hostile, 'setItem', { get() { throw new Error('blocked'); } });
+  page = switchPage({ language: 'ja', storage: hostile, href: 'http://gw.test/admin/' });
+  page.choose(page.items[1]);
+  assert.deepEqual(page.go, [['assign', 'http://gw.test/admin/?lang=en']]);
+  // Something inside the menu that is not an item does nothing.
+  page = switchPage({ language: 'en', storage: memoryStorage() });
+  page.langMenu.dispatch('click', { target: Object.assign(fakeEl(), { closest: () => null }) });
+  assert.deepEqual(page.go, []);
+  i18nNs.setLanguage('zh-Hant');
+});
+
+test('the language menu is a row-style menu: menu.js moves between and closes on its radio items too, and main.js builds it after the words are written and the menus are wired', () => {
+  const menu = fs.readFileSync(`${ADMIN_DIR}/js/menu.js`, 'utf8');
+  assert.equal(menu.split(`'[role="menuitem"], [role="menuitemradio"]'`).length - 1, 2, 'the arrows and the click both know a radio item');
+  const main = fs.readFileSync(`${ADMIN_DIR}/js/main.js`, 'utf8');
+  const at = text => { const i = main.indexOf(text); assert.ok(i >= 0, text); return i; };
+  assert.match(main, /import \{ initLanguageSwitch \} from '\.\/lang-switch\.js';/);
+  assert.ok(at('fillTexts(document)') < at('initLanguageSwitch();') && at('initMenus();') < at('initLanguageSwitch();'));
+  const css = fs.readFileSync(`${ADMIN_DIR}/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // On a phone the button is the globe alone (its name stays for a screen reader) and a touch target.
+  const phone = css.match(/@media \(max-width: 760px\) \{(\n  :root \{ --row-pad: 14px; \}[\s\S]*?)\n\}\n/)[1];
+  assert.match(phone, /\.lang-btn \{ width: var\(--h-touch\); height: var\(--h-touch\); padding: 0; justify-content: center; \}/);
+  assert.match(phone, /\.lang-label \{ display: none; \}/);
+  assert.match(css, /\.lang-btn \{\n  display: flex; align-items: center; gap: 8px; height: var\(--h-lg\); padding: 0 12px; white-space: nowrap;/);
+  assert.match(css, /\.menu-item\[aria-checked="true"\]::before \{ content: "\\2713"; color: var\(--accent\); \}/);
+});
+
+test('each language sets its own font first in the stylesheet, keeping the Traditional Chinese faces as fallbacks; Japanese breaks lines strictly; the base stack is the Chinese one', () => {
+  const css = fs.readFileSync(`${ADMIN_DIR}/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /--font: "PingFang TC", "Noto Sans TC", system-ui, sans-serif;/, 'the Chinese page keeps its stack');
+  assert.match(css, /html\[lang="ja"\] \{ --font: "Hiragino Sans", "Noto Sans JP", system-ui, "PingFang TC", "Noto Sans TC", sans-serif; line-break: strict; \}/);
+  assert.match(css, /html\[lang="en"\] \{ --font: system-ui, "PingFang TC", "Noto Sans TC", sans-serif; \}/);
+  assert.equal((css.match(/line-break: strict/g) || []).length, 1, 'only Japanese');
+  // The page draws with the property, so a language's stack reaches the whole page.
+  assert.match(css, /body \{\n  font-family: var\(--font\);/);
+  // The player says the same for the same languages.
+  const player = fs.readFileSync(`${__dirname}/static/player.html`, 'utf8');
+  assert.ok(player.includes('font-family: "Hiragino Sans", "Noto Sans JP", system-ui, "PingFang TC", "Noto Sans TC", sans-serif;'));
+  assert.ok(player.includes('font-family: system-ui, "PingFang TC", "Noto Sans TC", sans-serif;'));
+});
+
+test('English and Japanese have their own column widths, restated for the narrow layout too, and every other size rule they have; the Chinese page keeps its rules', () => {
+  const css = fs.readFileSync(`${ADMIN_DIR}/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // What the Chinese page uses is as it was.
+  assert.ok(css.includes('--ch-cols: minmax(0, 1fr) 52px 124px 88px 96px 72px 100px 140px;\n  --row-pad: 16px;'), 'the Chinese columns');
+  assert.ok(css.includes('  :root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }'), 'the Chinese columns up to 1100px');
+  assert.doesNotMatch(css, /html\[lang="zh-Hant"\]/, 'no rule is for Chinese');
+  // One rule each. Status 156 (the tag "VOD conversion failed" and "Not running" + 1 warning), bandwidth 120 (the headline
+  // over rate and bandwidth), last column 160 (Restart, Play, the chevron).
+  assert.ok(css.includes('html[lang="en"] { --ch-cols: minmax(0, 1fr) 52px 156px 88px 120px 72px 100px 160px; }'), 'en columns');
+  // Rate 112 ("2.0 セグメント/秒" is 106px), last column 152.
+  assert.ok(css.includes('html[lang="ja"] { --ch-cols: minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152px; }'), 'ja columns');
+  // They are restated where the source and uptime columns are gone, after the rule that drops them.
+  const narrow = css.match(/@media \(max-width: 1100px\) \{\n  html\[lang="en"\][^\n]*\n  html\[lang="ja"\][^\n]*\n\}/)[0];
+  assert.ok(narrow.includes('html[lang="en"] { --ch-cols: minmax(0, 1fr) 156px 88px 120px 72px 160px; }'), 'en columns up to 1100px');
+  assert.ok(narrow.includes('html[lang="ja"] { --ch-cols: minmax(0, 1fr) 124px 112px 96px 72px 152px; }'), 'ja columns up to 1100px');
+  assert.ok(css.indexOf(narrow) > css.indexOf(':root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }'));
+  // The buttons of a dialog or drawer wrap, the track table keeps room for a track's id, a headline wraps on a phone, the bar loses its name below 380px.
+  assert.ok(css.includes('html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { flex-wrap: wrap; justify-content: flex-end; }'), 'foot buttons wrap');
+  assert.ok(css.includes('html[lang="en"] .foot-actions .btn, html[lang="ja"] .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }'), 'a long button label wraps');
+  assert.ok(css.includes('html[lang="en"] table.tracks tbody th, html[lang="ja"] table.tracks tbody th { min-width: 12ch; }'), 'track ids');
+  const phone = css.match(/@media \(max-width: 760px\) \{\n  html\[lang="en"\] \.r-headline[\s\S]*?\n\}/)[0];
+  assert.ok(phone.includes('  html[lang="en"] .r-headline, html[lang="ja"] .r-headline { white-space: normal; }\n'), 'headline wraps on a phone');
+  // A warning count goes under its tag, so a stopped channel's name keeps its room.
+  assert.ok(phone.includes('  html[lang="en"] .r-state:has(.r-warn:not([hidden])), html[lang="ja"] .r-state:has(.r-warn:not([hidden])) { flex-direction: column; align-items: flex-end; gap: 2px; }\n'), 'warning under the tag');
+  assert.ok(phone.includes('  html[lang="en"] .r-state:has(.r-warn:not([hidden])) .r-warn, html[lang="ja"] .r-state:has(.r-warn:not([hidden])) .r-warn { order: 0; }\n'), 'the tag stays first');
+  // A drawer's note takes a line above its buttons, which end the line below.
+  assert.ok(phone.includes('  html[lang="en"] .drawer-foot, html[lang="ja"] .drawer-foot { flex-wrap: wrap; row-gap: 10px; }\n'), 'the foot wraps');
+  assert.ok(phone.includes('  html[lang="en"] .drawer-foot > .hint, html[lang="ja"] .drawer-foot > .hint { flex: 1 1 100%; }\n'), 'the note has a line');
+  assert.ok(phone.includes('  html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { margin-left: auto; }\n'), 'the buttons end the line');
+  assert.ok(css.includes('@media (max-width: 380px) {\n  html[lang="en"] .brand-name, html[lang="ja"] .brand-name { display: none; }\n}'), 'the bar below 380px');
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a
