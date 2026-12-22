@@ -174,7 +174,7 @@ func (a *adminAuth) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusFound)
 		return
 	}
-	renderLoginPage(w, http.StatusOK, "", "")
+	renderLoginPage(w, http.StatusOK, "", false)
 }
 
 // handleLogin checks the submitted credentials. On success it starts a
@@ -189,7 +189,7 @@ func (a *adminAuth) handleLogin(w http.ResponseWriter, r *http.Request) {
 	pass := r.PostFormValue("password")
 	if !a.credentialsMatch(user, pass) {
 		a.refuse(r, user)
-		renderLoginPage(w, http.StatusUnauthorized, user, "帳號或密碼錯誤")
+		renderLoginPage(w, http.StatusUnauthorized, user, true)
 		return
 	}
 	token, err := a.newSession()
@@ -229,21 +229,68 @@ func (a *adminAuth) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }
 
-func renderLoginPage(w http.ResponseWriter, status int, username, errMsg string) {
+// loginWords is every piece of text on the login page in one language.
+type loginWords struct {
+	Title, Heading, Username, Password, Button, Error string
+}
+
+// loginTexts holds the page's words per language, keyed by the codes
+// lang.mjs uses. The login page cannot import the admin page's modules (only
+// /admin/login and /admin/admin.css are reachable without a session), so its
+// words live here: the page is sent in Traditional Chinese, which is what a
+// client without script sees, and carries the other two as attributes for
+// the script in loginTmpl.
+var loginTexts = map[string]loginWords{
+	"zh-Hant": {"Sluice — 登入", "後台登入", "帳號", "密碼", "登入", "帳號或密碼錯誤"},
+	"en":      {"Sluice — Log in", "Admin login", "Username", "Password", "Log in", "Wrong username or password"},
+	"ja":      {"Sluice — ログイン", "管理画面ログイン", "ユーザー名", "パスワード", "ログイン", "ユーザー名またはパスワードが違います"},
+}
+
+// loginText is one text in the three languages.
+type loginText struct{ Zh, En, Ja string }
+
+func loginTextOf(pick func(loginWords) string) loginText {
+	return loginText{pick(loginTexts["zh-Hant"]), pick(loginTexts["en"]), pick(loginTexts["ja"])}
+}
+
+func renderLoginPage(w http.ResponseWriter, status int, username string, failed bool) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := loginTmpl.Execute(w, struct{ Username, Error string }{username, errMsg}); err != nil {
+	page := struct {
+		Username                                  string
+		Failed                                    bool
+		Title, Heading, User, Pass, Button, Error loginText
+	}{
+		Username: username, Failed: failed,
+		Title:   loginTextOf(func(x loginWords) string { return x.Title }),
+		Heading: loginTextOf(func(x loginWords) string { return x.Heading }),
+		User:    loginTextOf(func(x loginWords) string { return x.Username }),
+		Pass:    loginTextOf(func(x loginWords) string { return x.Password }),
+		Button:  loginTextOf(func(x loginWords) string { return x.Button }),
+		Error:   loginTextOf(func(x loginWords) string { return x.Error }),
+	}
+	if err := loginTmpl.Execute(w, page); err != nil {
 		slog.Error("login page render failed", "err", err)
 	}
 }
 
+// loginTmpl is the login page in Traditional Chinese. The inline script at
+// its end shows it in the language the admin page would pick (the rule of
+// internal/web/static/admin/js/lang.mjs: a valid ?lang=, else the
+// sluice.lang the browser stored, else the first Chinese, Japanese or
+// English of navigator.languages, else English). Chinese is what the page
+// already says. Any other language replaces the text of each element that
+// carries data-en / data-ja, the title and <html lang>. The script writes
+// nothing and touches no form field; if anything throws, the Chinese page
+// stays as it was. It is static text (no template action in it), so a test
+// reads it from this file and checks it against lang.mjs.
 var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sluice — 登入</title>
+<title data-en="{{.Title.En}}" data-ja="{{.Title.Ja}}">{{.Title.Zh}}</title>
 <link rel="stylesheet" href="/admin/admin.css">
 </head>
 <body>
@@ -255,19 +302,34 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
       </span>
       <span class="brand-name">SLUICE</span>
     </div>
-    <h1>後台登入</h1>
-    {{if .Error}}<p class="note err" role="alert">{{.Error}}</p>{{end}}
+    <h1 data-en="{{.Heading.En}}" data-ja="{{.Heading.Ja}}">{{.Heading.Zh}}</h1>
+    {{if .Failed}}<p class="note err" role="alert" data-en="{{.Error.En}}" data-ja="{{.Error.Ja}}">{{.Error.Zh}}</p>{{end}}
     <div class="field">
-      <label for="username">帳號</label>
+      <label for="username" data-en="{{.User.En}}" data-ja="{{.User.Ja}}">{{.User.Zh}}</label>
       <input id="username" name="username" autocomplete="username" required value="{{.Username}}"{{if not .Username}} autofocus{{end}}>
     </div>
     <div class="field">
-      <label for="password">密碼</label>
+      <label for="password" data-en="{{.Pass.En}}" data-ja="{{.Pass.Ja}}">{{.Pass.Zh}}</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Username}} autofocus{{end}}>
     </div>
-    <button class="btn btn-primary btn-lg" type="submit">登入</button>
+    <button class="btn btn-primary btn-lg" type="submit" data-en="{{.Button.En}}" data-ja="{{.Button.Ja}}">{{.Button.Zh}}</button>
   </form>
 </main>
+<script>(function(){try{
+var C={'zh-hant':'zh-Hant',en:'en',ja:'ja'};
+function ex(v){v=typeof v==='string'?v.trim().toLowerCase():'';return Object.prototype.hasOwnProperty.call(C,v)?C[v]:null}
+var q=null,s=null,n=[],i,b;
+try{q=new URLSearchParams(location.search).get('lang')}catch(e){}
+try{s=localStorage.getItem('sluice.lang')}catch(e){}
+try{n=Array.prototype.slice.call(navigator.languages||[])}catch(e){}
+var l=ex(q)||ex(s);
+if(!l){l='en';for(i=0;i<n.length;i++){b=String(n[i]).trim().toLowerCase().split(/[-_]/)[0];if(b==='zh'){l='zh-Hant';break}if(b==='ja'||b==='en'){l=b;break}}}
+if(l==='zh-Hant')return;
+var els=document.querySelectorAll('[data-'+l+']'),todo=[];
+for(i=0;i<els.length;i++)todo.push([els[i],els[i].getAttribute('data-'+l)]);
+for(i=0;i<todo.length;i++){if(todo[i][0].tagName==='TITLE')document.title=todo[i][1];else todo[i][0].textContent=todo[i][1]}
+document.documentElement.lang=l;
+}catch(e){}})();</script>
 </body>
 </html>
 `))

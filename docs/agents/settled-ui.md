@@ -48,6 +48,8 @@ The interface is in Traditional Chinese. These terms are fixed:
   alone on phones); each language is named in its own spelling (繁體中文,
   English, 日本語), and choosing one reloads the page and stores it under
   `sluice.lang`, which the player reads too.
+- The login page is sent in Traditional Chinese and a script shows it in the
+  language the admin page would pick; it has no switch.
 - A detail takes the row's whole width: what the channel does now and its
   buttons on the left, its lists (keys, Exports, tracks) on the right, and one
   column from 1100 px down. An Export is one line, except on phones.

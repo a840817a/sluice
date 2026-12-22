@@ -5766,6 +5766,10 @@ test('the language is a valid ?lang=, else the stored preference, else the first
   assert.equal(pick('zh', 'xx', ['ja']), 'ja');
   assert.equal(pick('', '', ['ja']), 'ja');
   assert.equal(pick(5, {}, ['ja']), 'ja');
+  // A name every object answers to is no language either: the page would not start.
+  assert.deepEqual(['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'].map(q => pick(q, null, ['ja'])), ['ja', 'ja', 'ja', 'ja', 'ja']);
+  assert.equal(pick(null, 'constructor', ['zh-TW']), 'zh-Hant');
+  assert.equal(pick('__proto__', 'en', ['ja']), 'en');
   // The browser: the first language that is Chinese, Japanese or English decides.
   assert.equal(pick(null, null, ['zh-CN']), 'zh-Hant', 'Simplified Chinese reads Traditional');
   assert.equal(pick(null, null, ['zh']), 'zh-Hant');

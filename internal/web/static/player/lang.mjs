@@ -6,8 +6,10 @@ export const STORAGE_KEY = 'sluice.lang';
 const CODES = { 'zh-hant': 'zh-Hant', en: 'en', ja: 'ja' };
 
 // A value that names one of the three languages, in its own spelling, or null.
+// Only CODES' own entries count: "constructor" names no language.
 function exact(value) {
-  return typeof value === 'string' ? CODES[value.trim().toLowerCase()] || null : null;
+  const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return Object.hasOwn(CODES, key) ? CODES[key] : null;
 }
 
 // What the browser's own languages say: the first one that is Chinese

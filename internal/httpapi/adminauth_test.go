@@ -405,3 +405,96 @@ func TestCrossOriginWritesRejected(t *testing.T) {
 		t.Errorf("session after rejected cross-origin logout: got %d, want 200", w.Code)
 	}
 }
+
+// The login page is sent in Traditional Chinese, so it works without script;
+// each text also carries its English and Japanese for the script at the end
+// of the page (adminauth.go), which picks the language in the browser.
+func TestLoginPageCarriesThreeLanguages(t *testing.T) {
+	f := newFixture(t)
+	w := f.do(httptest.NewRequest(http.MethodGet, "/admin/login", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, `<html lang="zh-Hant">`) {
+		t.Errorf("login page is not sent as zh-Hant")
+	}
+	// element, then the text it shows as sent, then its English and Japanese.
+	for _, c := range []struct{ open, zh, en, ja string }{
+		{"<title", "Sluice — 登入", "Sluice — Log in", "Sluice — ログイン"},
+		{"<h1", "後台登入", "Admin login", "管理画面ログイン"},
+		{`<label for="username"`, "帳號", "Username", "ユーザー名"},
+		{`<label for="password"`, "密碼", "Password", "パスワード"},
+		{`<button`, "登入", "Log in", "ログイン"},
+	} {
+		i := strings.Index(body, c.open)
+		if i < 0 {
+			t.Errorf("login page lacks %s", c.open)
+			continue
+		}
+		tag := body[i : i+strings.Index(body[i:], "</")]
+		for _, want := range []string{`data-en="` + c.en + `"`, `data-ja="` + c.ja + `"`, ">" + c.zh} {
+			if !strings.Contains(tag, want) {
+				t.Errorf("%s ... lacks %q: %s", c.open, want, tag)
+			}
+		}
+	}
+	if strings.Contains(body, `role="alert"`) {
+		t.Errorf("a fresh login page shows an error")
+	}
+}
+
+func TestLoginFailureCarriesTheErrorInThreeLanguages(t *testing.T) {
+	f := newFixture(t)
+	w := f.do(loginReq(testAdminUser, "nope"))
+	body := w.Body.String()
+	i := strings.Index(body, `role="alert"`)
+	if i < 0 {
+		t.Fatalf("failed login shows no alert")
+	}
+	tag := body[i : i+strings.Index(body[i:], "</p>")]
+	for _, want := range []string{
+		`data-en="Wrong username or password"`,
+		`data-ja="ユーザー名またはパスワードが違います"`,
+		">帳號或密碼錯誤",
+	} {
+		if !strings.Contains(tag, want) {
+			t.Errorf("error lacks %q: %s", want, tag)
+		}
+	}
+}
+
+// What the form echoes back after a failed login is the user's text: it is
+// escaped, in the value and nowhere else.
+func TestLoginFailureEscapesTheUsername(t *testing.T) {
+	f := newFixture(t)
+	w := f.do(loginReq(`"><script>alert(1)</script>`, "nope"))
+	body := w.Body.String()
+	if strings.Contains(body, `<script>alert(1)`) || strings.Contains(body, `"><script>`) {
+		t.Errorf("the username came back unescaped:\n%s", body)
+	}
+	if !strings.Contains(body, `value="&#34;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"`) {
+		t.Errorf("the username is not echoed escaped in the value")
+	}
+	if n := strings.Count(body, "<script"); n != 1 {
+		t.Errorf("page has %d <script> elements, want only its own one", n)
+	}
+}
+
+// Every text exists in all three languages, and the Chinese one is what the
+// page has always said.
+func TestLoginTextsAreFilledInEveryLanguage(t *testing.T) {
+	for _, code := range []string{"zh-Hant", "en", "ja"} {
+		w, ok := loginTexts[code]
+		if !ok {
+			t.Errorf("no login words for %s", code)
+			continue
+		}
+		for name, v := range map[string]string{"Title": w.Title, "Heading": w.Heading, "Username": w.Username,
+			"Password": w.Password, "Button": w.Button, "Error": w.Error} {
+			if strings.TrimSpace(v) == "" {
+				t.Errorf("%s: %s is empty", code, name)
+			}
+		}
+	}
+	if len(loginTexts) != 3 {
+		t.Errorf("login words for %d languages, want 3", len(loginTexts))
+	}
+}
