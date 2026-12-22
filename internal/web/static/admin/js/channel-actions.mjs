@@ -105,11 +105,21 @@ export function actionSpec(action, id, channel, cleanup) {
  * `confirm(options)` resolves to whether the operator agreed; `channel(id)` is
  * the last poll's ChannelInfo and `cleanup()` the gateway's store.cleanup. The
  * list is refreshed only when the gateway did what was asked.
+ *
+ * From the moment the operator agrees until the request settles, `setBusy(id,
+ * action, true)` says that action of that channel is in flight, and false when
+ * it is over, whichever way: the page disables its buttons meanwhile, and an
+ * action already in flight for the channel is not sent twice.
  */
-export function channelActions({ api, confirm, notify, changed, channel, cleanup }) {
+export function channelActions({ api, confirm, notify, changed, channel, cleanup, setBusy = () => {} }) {
+  const inFlight = new Set();
   const run = (action, send) => async id => {
+    const key = `${action} ${id}`;
+    if (inFlight.has(key)) return;
     const { ask, done, failed } = actionSpec(action, id, channel(id), cleanup());
     if (!(await confirm(ask))) return;
+    inFlight.add(key);
+    setBusy(id, action, true);
     try {
       await send(id);
       notify(done, 'ok');
@@ -117,6 +127,9 @@ export function channelActions({ api, confirm, notify, changed, channel, cleanup
     } catch (err) {
       const failure = fmt.failureText(failed, err);
       notify(failure.text, 'err', { detail: failure.detail });
+    } finally {
+      inFlight.delete(key);
+      setBusy(id, action, false);
     }
   };
   return {

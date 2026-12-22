@@ -3,6 +3,10 @@
 
 let msgTimer = null;
 
+// How long a hidden toast keeps its words: longer than its fade-out.
+const WIPE_MS = 400;
+let wipeTimer = null;
+
 // What is left clear above the toast, so the last thing on the page is not under it.
 const ROOM_GAP = 16;
 
@@ -40,6 +44,10 @@ export function showMsg(text, type, { sticky = type === 'err', detail = '' } = {
   const more = document.getElementById('msgDetail');
   more.textContent = detail ? `技術細節：${detail}` : '';
   more.hidden = !detail;
+  if (wipeTimer) {
+    clearTimeout(wipeTimer);
+    wipeTimer = null;
+  }
   el.className = `toast ${type}`;
   el.setAttribute('aria-live', type === 'err' ? 'assertive' : 'polite');
   el.hidden = false;
@@ -66,11 +74,21 @@ export function clearMsg() {
   const el = document.getElementById('msg');
   el.hidden = true;
   reserveRoom();
-  document.getElementById('msgText').textContent = '';
+  // The toast fades out (admin.css) and is empty to a screen reader and to the
+  // next message once it has: its words stay in it until then, so it does not
+  // fade out as an empty box. `hidden` is not delayed.
+  if (wipeTimer) clearTimeout(wipeTimer);
+  wipeTimer = setTimeout(wipe, WIPE_MS);
   if (msgTimer) {
     clearTimeout(msgTimer);
     msgTimer = null;
   }
+}
+
+/** Empties the toast's text, unless a message has come in since it was hidden. */
+function wipe() {
+  wipeTimer = null;
+  if (document.getElementById('msg').hidden) document.getElementById('msgText').textContent = '';
 }
 
 /**
@@ -78,5 +96,5 @@ export function clearMsg() {
  * is the one meant and not a message the operator has not read yet.
  */
 export function clearMsgIf(text) {
-  if (document.getElementById('msgText').textContent === text) clearMsg();
+  if (!document.getElementById('msg').hidden && document.getElementById('msgText').textContent === text) clearMsg();
 }

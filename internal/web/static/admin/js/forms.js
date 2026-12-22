@@ -250,6 +250,8 @@ function clearFormError(form) {
   form.querySelectorAll('[aria-describedby]').forEach(el => el.removeAttribute('aria-describedby'));
 }
 
+// A form whose request is out is aria-busy and its submit button disabled; the
+// stylesheet draws a spinner on the button of a busy form.
 function setSubmitting(form, pending) {
   form.querySelector('button[type="submit"]').disabled = pending;
   form.setAttribute('aria-busy', String(pending));
@@ -542,10 +544,20 @@ function initDeleteModal() {
     if (!deletingID || deleteSession.busy) return;
     const id = deletingID;
     const purge = document.getElementById('deletePurge').checked;
+    // Not setSubmitting: this form's button is found by id, and a purge that
+    // leaves data behind hides it.
+    const form = document.getElementById('deleteForm');
+    const submit = document.getElementById('deleteSubmit');
+    const pending = on => {
+      submit.disabled = on;
+      form.setAttribute('aria-busy', String(on));
+    };
     const r = await deleteSession.submit(() => {
-      clearFormError(document.getElementById('deleteForm'));
+      clearFormError(form);
+      pending(true);
       return api.deleteChannel(id, { purge });
     });
+    pending(false);
     if (r.status === 'ok') {
       closeDelete();
       showMsg(purge ? '已刪除頻道和它的資料' : '已刪除頻道', 'ok');
