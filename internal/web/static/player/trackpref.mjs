@@ -14,6 +14,7 @@
 // selectTextTrack(track), configure(config), isLive() and seekRange().
 // storage is as in quality.mjs. shortBy is how many seconds an HLS VOD may end
 // before its longest playlist and still count as whole.
+import { t } from './i18n.mjs';
 import { menuModel, trackNames, matchText, matchTier, wantOf, audioKeys, parsePreference, serialisePreference } from './tracks.mjs';
 
 const SHAKA_MANIFEST = 0; // the request type of a manifest or a playlist
@@ -220,7 +221,7 @@ export function createTrackPreference({ player, storage, key, shortBy }) {
     toggleText() {
       const tracks = loaded ? readText() : null;
       if (!tracks) return null;
-      if (!tracks.length) return '此頻道沒有字幕';
+      if (!tracks.length) return t('noSubtitles');
       const on = tracks.find(t => t.active);
       const remembered = text && text !== 'off' ? text : textOn;
       const known = remembered ? matchText(tracks, remembered) : null;
@@ -231,7 +232,7 @@ export function createTrackPreference({ player, storage, key, shortBy }) {
         borrowed = on ? null : wantOf(track);
         applyText();
       } else chooseText(track ? track.id : null);
-      return `字幕：${track ? trackNames(tracks)[tracks.indexOf(track)] : '關閉'}`;
+      return t('subtitlesState', track ? trackNames(tracks)[tracks.indexOf(track)] : t('off'));
     },
     // The finished tracks menu, or null when the tracks cannot be read.
     view() {

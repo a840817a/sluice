@@ -7,6 +7,9 @@ const playbackModule = import('./static/player/playback.mjs');
 const timelineModule = import('./static/player/timeline.mjs');
 const menufitModule = import('./static/player/menufit.mjs');
 const controlsModule = import('./static/player/controls.mjs');
+const i18nModule = import('./static/player/i18n.mjs');
+const zhCatalogue = () => import('./static/player/i18n/zh-Hant.mjs');
+const langModule = import('./static/player/lang.mjs');
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
 class Clock {
@@ -1136,13 +1139,17 @@ function eventTarget() {
 async function pageHarness(t, {
   health = { title: 'Channel One', running: true, manifest_url: '/v1/channels/c1/manifest.m3u8', drm: { playready: false, widevine: false } },
   healthFails = false, healthResponse = null, supported = true, ready = true, pip = false, real = false, deferStart = false, refusePlay = false, liveSource = false,
-  storage = mapStorage(), textTracks = () => [], audioTracks = () => [],
+  storage = mapStorage(), textTracks = () => [], audioTracks = () => [], search = '', languages = ['zh-Hant'],
 } = {}) {
-  const { SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG } = await playbackModule, timeline = await timelineModule;
+  const { SourceUnavailable } = await playbackModule, timeline = await timelineModule;
+  const i18n = await i18nModule;
   const { createSurfaceTaps } = await tapsModule, { createShortcuts } = await keysModule;
   const clock = new Clock(), frames = [], warnings = [], players = [], calls = [];
   const window = eventTarget(), document = eventTarget();
-  Object.assign(document, { title: '', hidden: false, activeElement: null, fullscreenElement: null,
+  // The page chooses its language as it starts and fills its markup's keys;
+  // a test that sets another one leaves the default behind it.
+  t.after(() => i18n.setLanguage('zh-Hant'));
+  Object.assign(document, { title: '', documentElement: { lang: '' }, hidden: false, activeElement: null, fullscreenElement: null,
     pictureInPictureElement: null, pictureInPictureEnabled: pip });
   const ids = new Map();
   const pageEl = tag => {
@@ -1162,6 +1169,9 @@ async function pageHarness(t, {
         return out;
       },
       getBoundingClientRect: () => e.rect,
+      getAttributeNames: () => Object.keys(e.attrs),
+      // The title attribute is the title property, as in a browser.
+      setAttribute(k, v) { e.attrs[k] = String(v); if (k === 'title') e.title = String(v); },
       setPointerCapture(id) { e.captures.push(['set', id]); },
       releasePointerCapture(id) { e.captures.push(['release', id]); },
       removeEventListener(type, fn) {
@@ -1186,6 +1196,7 @@ async function pageHarness(t, {
     return ids.get(id);
   };
   document.getElementById = el;
+  document.querySelectorAll = () => { const out = []; const walk = n => n.children.forEach(c => { out.push(c); walk(c); }); walk(body); return out; };
   document.createElement = pageEl;
 
   // Events go the way a browser sends them: capturing handlers of window and
@@ -1224,7 +1235,7 @@ async function pageHarness(t, {
   // sends it events through the page's own onEvent.
   let options = null, playbackLive = false;
   const playbackFake = {
-    SourceUnavailable, NO_ANSWER_MSG, BAD_ANSWER_MSG,
+    SourceUnavailable,
     createPlayback(o) {
       options = o;
       return {
@@ -1265,11 +1276,11 @@ async function pageHarness(t, {
   const answerHealth = h => { laterHealth = h; };
   const shaka = { polyfill: { installAll() {} },
     Player: class extends Player { static isBrowserSupported() { return supported; } constructor() { super(); this.live = liveSource; players.push(this); this.textTracks = textTracks(); this.audioTracks = audioTracks(); } } };
-  const navigator = { mediaSession: { handlers: {}, setActionHandler(action, fn) { this.handlers[action] = fn; } } };
-  const location = { pathname: '/player/c1', reloads: 0, reload() { this.reloads++; } };
+  const navigator = { languages, mediaSession: { handlers: {}, setActionHandler(action, fn) { this.handlers[action] = fn; } } };
+  const location = { pathname: '/player/c1', search, reloads: 0, reload() { this.reloads++; } };
   const page = domHarness('player/page.js', {
     document, window, location, navigator, shaka,
-    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule, './controls.mjs': await controlsModule },
+    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule, './controls.mjs': await controlsModule, './i18n.mjs': i18n, './lang.mjs': await langModule },
     fetch: url => {
       fetched.push(url);
       if (fetched.length === 1 || laterHealth === undefined) return health$.promise;
@@ -2468,15 +2479,18 @@ test('each control is named for what it does now, with its shortcut in the toolt
   pg.playback.emit({ type: 'progress' }); assert.deepEqual(named(btnLive), ['回到直播', '回到直播']);
 });
 
-test('the markup names every control before any script runs, and marks what is announced', async t => {
+test('the markup gives every control the keys of its names, in Traditional Chinese the names it always had, and marks what is announced', async t => {
   const html = PLAYER_HTML;
   const buttons = [...html.matchAll(/<button class="ibtn" id="([\w-]+)"([^>]*)>/g)];
   assert.deepEqual(buttons.map(b => b[1]), ['btn-play', 'btn-back', 'btn-fwd', 'btn-live', 'btn-mute', 'trk-btn', 'qual-btn', 'btn-pip', 'btn-fs']);
+  // The markup carries keys (data-t-aria-label, data-t-title); the page writes
+  // their words at start-up, and here the Traditional Chinese ones are read.
+  const zh = (await zhCatalogue()).default;
   const names = {};
   for (const [, id, attrs] of buttons) {
-    const label = attrs.match(/aria-label="([^"]+)"/), title = attrs.match(/title="([^"]+)"/);
+    const label = attrs.match(/data-t-aria-label="([^"]+)"/), title = attrs.match(/data-t-title="([^"]+)"/);
     assert.ok(label && title, id);
-    names[id] = [label[1], title[1]];
+    names[id] = [zh[label[1]], zh[title[1]]];
   }
   assert.deepEqual(names, {
     'btn-play': ['播放', '播放（Space / K）'], 'btn-back': ['倒退 10 秒', '倒退 10 秒（← / J），倒退 60 秒（Shift+←）'],
@@ -2496,8 +2510,10 @@ test('the markup names every control before any script runs, and marks what is a
   // The menu speaks the page's language.
   const script = fs.readFileSync(`${__dirname}/static/player/page.js`, 'utf8');
   const qualitySource = fs.readFileSync(`${__dirname}/static/player/quality.mjs`, 'utf8');
-  assert.ok(qualitySource.includes("activeHeight ? `自動（${activeHeight}p）` : '自動'"));
-  assert.ok(qualitySource.includes('`畫質選單，已指定 ${pinned}p`'));
+  assert.ok(qualitySource.includes("activeHeight ? t('qualityAutoNow', activeHeight) : t('qualityAuto')"));
+  assert.ok(qualitySource.includes("t('qualityMenuPinned', pinned)"));
+  assert.equal(zh.qualityAutoNow(720), '自動（720p）');
+  assert.equal(zh.qualityMenuPinned(720), '畫質選單，已指定 720p');
   assert.ok(!/['`]Auto\b/.test(script) && !/['`]Auto\b/.test(qualitySource));
 });
 
@@ -5223,7 +5239,7 @@ test('the messages of the controls, as pure functions', async () => {
     { text: '倒退 10 秒', side: -1 }, { text: '倒退 60 秒', side: -1 }, { text: '倒退 30 秒', side: -1 }]);
   assert.deepEqual([10, 60, 20].map(c.seekMessage), [
     { text: '快轉 10 秒', side: 1 }, { text: '快轉 60 秒', side: 1 }, { text: '快轉 20 秒', side: 1 }]);
-  assert.equal(c.FULLSCREEN_REFUSED, '無法進入全螢幕');
+  assert.equal(c.fullscreenRefused(), '無法進入全螢幕');
 });
 
 test('M says 靜音 when it mutes and 取消靜音 when it unmutes, in the centre; the button says nothing', async t => {
@@ -5627,4 +5643,195 @@ test('keys follow the same rule: a key that does nothing shows nothing', async t
   // Able again: the same keys act.
   pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
   assert.deepEqual(pg.press('ArrowRight').did.filter(d => d !== 'controls shown'), ['seek 10']);
+});
+
+
+// ── Interface languages ─────────────────────────────────────────────────────
+// Three catalogues (zh-Hant, en, ja) of one flat shape; i18n.mjs looks a key
+// up in the language in use; lang.mjs picks the language. The tests above run
+// in zh-Hant, the default, and assert its words as they always were.
+const loadCatalogues = async () => ({
+  'zh-Hant': (await import('./static/player/i18n/zh-Hant.mjs')).default,
+  en: (await import('./static/player/i18n/en.mjs')).default,
+  ja: (await import('./static/player/i18n/ja.mjs')).default,
+});
+// Real values for each key that is a function, one set per key. A new
+// function key without a line here fails the first test below.
+const SAMPLES = {
+  keyHint: [['Play', 'Space / K']], volumeToast: [[50]], seekTo: [[30]], seekBack: [[10]], seekForward: [[60]],
+  healthHttp: [[500]], retryIn: [['Playback stalled.', 4]], qualityAutoNow: [[720]],
+  qualityMenuPinned: [[1080]], qualityMenuAutoNow: [[480]], subtitlesState: [['English']],
+  trackName: [['English', []], ['English', ['Kids']], ['English', ['Kids', 'Forced']]],
+  channelsCount: [[1], [3]],
+};
+// Every text a catalogue has, functions called with their samples.
+const textsOf = catalogue => Object.entries(catalogue).flatMap(([key, value]) =>
+  typeof value === 'function' ? SAMPLES[key].map(args => [key, value(...args), args]) : [[key, value, []]]);
+const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
+
+test('the three catalogues have the same keys, and a key is a function in all three or in none, with the same parameters', async () => {
+  const c = await loadCatalogues();
+  const keys = Object.keys(c['zh-Hant']).sort();
+  assert.ok(keys.length > 80, 'the catalogue was read');
+  for (const code of ['en', 'ja']) assert.deepEqual(Object.keys(c[code]).sort(), keys, code);
+  for (const key of keys) {
+    const shapes = Object.values(c).map(cat => typeof cat[key] === 'function' ? cat[key].length : null);
+    assert.equal(new Set(shapes).size, 1, `${key}: ${shapes}`);
+    assert.ok(['string', 'function'].includes(typeof c['zh-Hant'][key]), key);
+    if (typeof c['zh-Hant'][key] === 'function') assert.ok(SAMPLES[key], `${key} is a function and has no sample`);
+  }
+  for (const key of Object.keys(SAMPLES)) assert.equal(typeof c['zh-Hant'][key], 'function', `${key} has a sample but is no function`);
+});
+
+// Words that are the same word in Traditional Chinese and in Japanese, or
+// that carry only Latin letters, digits and full-width punctuation both use.
+const SAME_IN_JAPANESE = ['sectionText', 'roleForced', 'termsForced', 'volume', 'volumeToast', 'qualityAuto', 'qualityAutoNow',
+  'keyHint', 'trackName', 'subtitlesState'];
+
+test('en has no Chinese or Japanese character, and ja repeats no Traditional Chinese text but a short list of the same words', async () => {
+  const c = await loadCatalogues();
+  for (const [key, text] of textsOf(c.en)) {
+    assert.equal(typeof text, 'string', key);
+    assert.ok(!CJK.test(text), `en ${key}: ${text}`);
+    assert.ok(text.trim(), `en ${key} is empty`);
+  }
+  const zh = new Map(textsOf(c['zh-Hant']).map(([key, text, args]) => [key + JSON.stringify(args), text]));
+  const same = new Set();
+  for (const [key, text, args] of textsOf(c.ja)) {
+    assert.ok(text.trim(), `ja ${key} is empty`);
+    if (zh.get(key + JSON.stringify(args)) === text) same.add(key);
+  }
+  assert.deepEqual([...same].sort(), [...SAME_IN_JAPANESE].sort());
+});
+
+test('the sentences that take values, whole, in English and in Japanese; the English plurals settle themselves', async () => {
+  const { en, ja } = await loadCatalogues();
+  assert.deepEqual([en.keyHint('Play', 'Space / K'), ja.keyHint('再生', 'Space / K')], ['Play (Space / K)', '再生（Space / K）']);
+  assert.deepEqual([en.volumeToast(50), ja.volumeToast(50)], ['Volume 50%', '音量 50%']);
+  assert.deepEqual([en.seekTo(30), ja.seekTo(30)], ['Jump to 30%', '30% の位置へ移動']);
+  assert.deepEqual([en.seekBack(10), ja.seekBack(10)], ['Back 10 s', '10 秒戻る']);
+  assert.deepEqual([en.seekForward(60), ja.seekForward(60)], ['Forward 60 s', '60 秒進む']);
+  assert.deepEqual([en.healthHttp(500), ja.healthHttp(500)], ['health response HTTP 500', 'health の応答 HTTP 500']);
+  assert.deepEqual([en.retryIn('Playback stalled. Trying to recover…', 4), ja.retryIn('再生が止まりました。復旧を試みています…', 4)],
+    ['Playback stalled. Trying to recover… Retrying in 4 s…', '再生が止まりました。復旧を試みています… 4 秒後に再試行します…']);
+  assert.deepEqual([en.qualityAutoNow(720), ja.qualityAutoNow(720)], ['Auto (720p)', '自動（720p）']);
+  assert.deepEqual([en.qualityMenuPinned(1080), ja.qualityMenuPinned(1080)], ['Quality menu, set to 1080p', '画質メニュー、1080p を指定中']);
+  assert.deepEqual([en.qualityMenuAutoNow(480), ja.qualityMenuAutoNow(480)], ['Quality menu, auto, now 480p', '画質メニュー、自動、現在 480p']);
+  assert.deepEqual([en.subtitlesState('English'), ja.subtitlesState('英語')], ['Subtitles: English', '字幕：英語']);
+  assert.deepEqual([[], ['Kids'], ['Kids', 'Forced']].map(a => en.trackName('English', a)), ['English', 'English (Kids)', 'English (Kids, Forced)']);
+  assert.deepEqual([[], ['Kids'], ['Kids', '強制']].map(a => ja.trackName('英語', a)), ['英語', '英語（Kids）', '英語（Kids、強制）']);
+  assert.deepEqual([1, 2, 3].map(en.channelsCount), ['1 channel', '2 channels', '3 channels']);
+  assert.deepEqual([1, 3].map(ja.channelsCount), ['1ch', '3ch']);
+});
+
+test('no Chinese is left in the markup or in the code outside the catalogues, every key the markup names exists, and a missing key throws', async () => {
+  const dir = `${__dirname}/static/player`;
+  const files = [];
+  const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => {
+    const p = `${d}/${e.name}`;
+    if (e.isDirectory()) walk(p); else if (/\.(js|mjs)$/.test(e.name)) files.push(p);
+  });
+  walk(dir);
+  assert.ok(files.length > 12 && files.some(f => f.endsWith('/i18n/en.mjs')), 'the player files were found');
+  const own = ['/i18n/zh-Hant.mjs', '/i18n/ja.mjs'];
+  const left = [...files.filter(f => !own.some(o => f.endsWith(o))), `${__dirname}/static/player.html`].filter(f => CJK.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(left, []);
+  const c = await loadCatalogues();
+  const named = [...PLAYER_HTML.matchAll(/\bdata-t(?:-[\w-]+)?="([^"]+)"/g)].map(m => m[1]);
+  assert.ok(named.length > 20, 'the markup names keys');
+  for (const key of named) for (const code of Object.keys(c)) assert.ok(Object.hasOwn(c[code], key), `${code} lacks ${key}`);
+  // The filler and the lookup do not guess: a key without text is an error.
+  const i18n = await i18nModule;
+  const element = (name, value) => ({ getAttributeNames: () => [name], getAttribute: () => value, setAttribute() {}, textContent: '' });
+  assert.throws(() => i18n.fillTexts({ querySelectorAll: () => [element('data-t', 'noSuchKey')] }), /noSuchKey/);
+  assert.throws(() => i18n.fillTexts({ querySelectorAll: () => [element('data-t-title', 'noSuchKey')] }), /noSuchKey/);
+  assert.throws(() => i18n.t('noSuchKey'), /noSuchKey/);
+  assert.throws(() => i18n.setLanguage('fr'), /fr/);
+  assert.equal(i18n.language(), 'zh-Hant', 'a refused language changes nothing');
+  assert.deepEqual(i18n.LANGUAGES, ['zh-Hant', 'en', 'ja']);
+});
+
+test('the language is a valid ?lang=, else the stored preference, else the first Chinese, Japanese or English of the browser, else English', async () => {
+  const { pickLanguage, languageForPage, STORAGE_KEY } = await langModule;
+  const pick = (query, stored, browser) => pickLanguage({ query, stored, browser });
+  assert.equal(STORAGE_KEY, 'sluice.lang');
+  // The query beats the stored preference, and that beats the browser.
+  assert.equal(pick('ja', 'en', ['zh-TW']), 'ja');
+  assert.equal(pick(undefined, 'en', ['zh-TW']), 'en');
+  assert.equal(pick(null, null, ['zh-TW']), 'zh-Hant');
+  // Any case; the three codes only.
+  assert.deepEqual(['EN', 'Ja', 'zh-hant', 'ZH-HANT', ' en '].map(q => pick(q, null, ['ja'])), ['en', 'ja', 'zh-Hant', 'zh-Hant', 'en']);
+  // An invalid query or stored value is ignored, not an error and not a stop.
+  assert.equal(pick('fr', 'en', ['ja']), 'en');
+  assert.equal(pick('zh', 'xx', ['ja']), 'ja');
+  assert.equal(pick('', '', ['ja']), 'ja');
+  assert.equal(pick(5, {}, ['ja']), 'ja');
+  // The browser: the first language that is Chinese, Japanese or English decides.
+  assert.equal(pick(null, null, ['zh-CN']), 'zh-Hant', 'Simplified Chinese reads Traditional');
+  assert.equal(pick(null, null, ['zh']), 'zh-Hant');
+  assert.equal(pick(null, null, ['fr', 'ja']), 'ja');
+  assert.equal(pick(null, null, ['fr-CA', 'en-GB', 'ja']), 'en');
+  assert.equal(pick(null, null, ['ja-JP', 'zh-TW']), 'ja');
+  assert.equal(pick(null, null, ['fr']), 'en');
+  assert.equal(pick(null, null, []), 'en');
+  assert.equal(pick(null, null, undefined), 'en');
+  assert.equal(pick(), 'en');
+  // For a page: the address, a storage that answers, one that throws, none.
+  const store = value => ({ getItem: key => (key === 'sluice.lang' ? value : 'other') });
+  const throwing = { getItem() { throw new Error('blocked'); } };
+  assert.equal(languageForPage({ search: '?lang=ja', storage: store('en'), languages: ['zh-TW'] }), 'ja');
+  assert.equal(languageForPage({ search: '?x=1', storage: store('en'), languages: ['zh-TW'] }), 'en');
+  assert.equal(languageForPage({ search: '', storage: store(null), languages: ['ja'] }), 'ja');
+  assert.equal(languageForPage({ search: '?lang=bad', storage: store('bad'), languages: ['ja'] }), 'ja');
+  assert.equal(languageForPage({ search: '', storage: throwing, languages: ['zh-TW'] }), 'zh-Hant');
+  assert.equal(languageForPage({ search: '', storage: null, languages: ['fr'] }), 'en');
+  assert.equal(languageForPage({ search: undefined, storage: undefined, languages: undefined }), 'en');
+});
+
+for (const [code, words] of Object.entries({
+  en: { play: ['Play', 'Play (Space / K)'], pause: ['Pause', 'Pause (Space / K)'], error: 'Cannot reach the server. Check your network and try again.',
+    detail: 'offline', retry: 'Retry', rows: ['Off', 'English (Commentary)', 'Unknown language'], group: 'Subtitles', tracks: 'Subtitles and audio', hint: 'Click the screen to turn on sound',
+    said: ['French (評論)', 'French (コメンタリー)', 'French (Commentary track)', 'French (Kids, Commentary)'] },
+  ja: { play: ['再生', '再生（Space / K）'], pause: ['一時停止', '一時停止（Space / K）'], error: 'サーバーに接続できません。ネットワークを確認して、もう一度お試しください。',
+    detail: 'offline', retry: '再試行', rows: ['オフ', '英語（コメンタリー）', '不明な言語'], group: '字幕', tracks: '字幕と音声', hint: '画面をクリックして音を出す',
+    said: ['フランス語（評論）', 'フランス語（コメンタリー）', 'フランス語（Commentary track）', 'フランス語（Kids、コメンタリー）'] },
+})) {
+  test(`with ?lang=${code} the page, from its markup to its error and its track menu, speaks ${code}`, async t => {
+    const pg = await pageHarness(t, { search: `?lang=${code}`, languages: ['zh-Hant'] });
+    assert.equal(pg.document.documentElement.lang, code);
+    assert.deepEqual(named(pg.el('btn-play')), words.play);
+    pg.video.paused = false;
+    pg.playback.emit({ type: 'play' });
+    assert.deepEqual(named(pg.el('btn-play')), words.pause);
+    assert.equal(pg.el('trk-btn').getAttribute('aria-label'), words.tracks);
+    assert.equal(pg.el('unmute-hint').children.find(c => c.tag === 'span').textContent, words.hint);
+    assert.equal(pg.el('btn-retry').textContent, words.retry);
+    // A track menu built by the real rules: the origin's roles in the interface language.
+    const { menuModel } = await tracksModule;
+    pg.playback.emit({ type: 'tracks', view: menuModel({ text: [
+      textTrack(1, 'en', { roles: ['subtitle', 'commentary'] }), textTrack(2, 'und')] }) });
+    assert.deepEqual(rowsOf(pg).map(r => r.firstElementChild.textContent), words.rows);
+    assert.equal(pg.el('trk-menu').children[0].getAttribute('aria-label'), words.group);
+    // A stream's own label does not follow the interface: one that says the
+    // role in Chinese, Japanese or English is not followed by the role again.
+    const said = label => nameOf(textTrack(3, 'fr', { label, roles: ['subtitle', 'commentary'] }));
+    assert.deepEqual([await said('評論'), await said('コメンタリー'), await said('Commentary track'), await said('Kids')], words.said);
+    // The error of a health request that failed, through the real playback.
+    const down = await pageHarness(t, { healthFails: true, real: true, search: `?lang=${code}` });
+    assert.deepEqual([down.el('error-msg').textContent, down.el('error-detail').textContent, down.el('btn-retry').textContent],
+      [words.error, words.detail, words.retry]);
+    assert.equal(down.document.documentElement.lang, code);
+  });
+}
+
+test('the page takes its language from the stored preference, then from the browser, and ?lang= wins over both', async t => {
+  const lang = async (more) => (await pageHarness(t, more)).document.documentElement.lang;
+  assert.equal(await lang({}), 'zh-Hant');
+  assert.equal(await lang({ languages: ['fr', 'ja'] }), 'ja');
+  assert.equal(await lang({ languages: ['fr'] }), 'en');
+  assert.equal(await lang({ languages: ['ja'], storage: mapStorage({ 'sluice.lang': 'en' }) }), 'en');
+  assert.equal(await lang({ languages: ['ja'], storage: mapStorage({ 'sluice.lang': 'en' }), search: '?lang=zh-Hant' }), 'zh-Hant');
+  assert.equal(await lang({ languages: ['ja'], storage: mapStorage({ 'sluice.lang': 'nonsense' }) }), 'ja');
+  const blocked = { getItem() { throw new Error('blocked'); }, setItem() {}, removeItem() {} };
+  assert.equal(await lang({ languages: ['en'], storage: blocked }), 'en');
 });
