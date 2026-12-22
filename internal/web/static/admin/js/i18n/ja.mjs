@@ -100,7 +100,7 @@ export default {
 
   // A row's figures and a channel's facts line
   quantity: (figure, unit) => `${figure} ${unit}`,
-  unitSegPerSec: 'seg/秒',
+  unitSegPerSec: 'セグメント/秒',
   unitBytesPerSec: unit => `${unit}/秒`,
   unitSegments: n => 'セグメント',
   unitSegmentsPct: (percent, n) => `セグメント（${percent}%）`,

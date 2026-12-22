@@ -5661,7 +5661,7 @@ const SAY = {
   ],
   startFailed: [[['12-22 15:25'], 'Last start failed (12-22 15:25)', '前回の起動に失敗（12-22 15:25）'], [[''], 'Last start failed', '前回の起動に失敗']],
   warnCount: [[[1], '1 warning', '警告 1 件'], [[2], '2 warnings', '警告 2 件']],
-  quantity: [[['3.2', 'seg/s'], '3.2 seg/s', '3.2 seg/秒', ['3.2', 'seg/秒']]],
+  quantity: [[['3.2', 'seg/s'], '3.2 seg/s', '3.2 セグメント/秒', ['3.2', 'セグメント/秒']]],
   unitBytesPerSec: [[['MiB'], 'MiB/s', 'MiB/秒']],
   unitSegments: [[[1], 'segment', 'セグメント'], [[75], 'segments', 'セグメント']],
   unitSegmentsPct: [[[30, 4000], 'segments (30%)', 'セグメント（30%）'], [[100, 1], 'segment (100%)', 'セグメント（100%）']],
@@ -5670,7 +5670,7 @@ const SAY = {
   progVodDone: [[['1,200'], 'Done · 1,200', '完了 · 1,200']],
   progProcessed: [[['1,200'], 'Processed 1,200', '処理済み 1,200']],
   processedSegments: [[['48,213', 48213], 'Processed 48,213 segments', '処理済み 48,213 セグメント'], [['1', 1], 'Processed 1 segment', '処理済み 1 セグメント']],
-  rateWithBytes: [[['3.2 seg/s', '1.3 MiB/s'], '3.2 seg/s (1.3 MiB/s)', '3.2 seg/秒（1.3 MiB/秒）', ['3.2 seg/秒', '1.3 MiB/秒']]],
+  rateWithBytes: [[['3.2 seg/s', '1.3 MiB/s'], '3.2 seg/s (1.3 MiB/s)', '3.2 セグメント/秒（1.3 MiB/秒）', ['3.2 セグメント/秒', '1.3 MiB/秒']]],
   etaRemaining: [[['5 min'], 'About 5 min left', '残り約 5 分', ['5 分']]],
   queueDepth: [[['4'], 'Queue 4', 'キュー 4']],
   uptime: [[['2 h 5 min'], 'Uptime 2 h 5 min', '稼働時間 2 時間 5 分', ['2 時間 5 分']]],
@@ -5912,7 +5912,7 @@ test('the page picks its language at start-up: a valid ?lang=, else the browser\
     [{ search: '', storage: undefined, languages: ['fr'] }, 'en'],
     [{ search: '', storage: undefined, languages: [] }, 'en'],
   ];
-  const rate = { en: 'seg/s', ja: 'seg/秒', 'zh-Hant': '段/秒' };
+  const rate = { en: 'seg/s', ja: 'セグメント/秒', 'zh-Hant': '段/秒' };
   const duration = { en: '2 h 5 min', ja: '2 時間 5 分', 'zh-Hant': '2 小時 5 分' };
   for (const [given, code] of cases) {
     i18nNs.setLanguage(code === 'en' ? 'ja' : 'en'); // a start-up does not depend on what the module held before
@@ -5966,7 +5966,7 @@ test('a row, a state tag, the warnings and a failed start say what they hold in 
       stopped: { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] },
     },
     ja: {
-      live: { rate: '2.0 seg/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      live: { rate: '2.0 セグメント/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
       idle: { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: ['rate', 'bw'] },
       total: { rate: null, bw: null, head: '1,200 / 4,000 セグメント（30%）', bar: true, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
       floor: { rate: null, bw: null, head: '1,200 / ≥4,000 セグメント（ソース側の数が多すぎるため、合計は下限値）', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
@@ -6027,7 +6027,7 @@ test('a row, a state tag, the warnings and a failed start say what they hold in 
 test('durations, rates and stored sizes read in English and in Japanese as the language writes them, and the figure and its unit come apart without splitting text', () => {
   const cases = {
     en: { sec: '45 s', dh: '2 d 3 h', d: '2 d', h: '3 h', hm: '3 h 5 min', m: '5 min', seg: '2.0 seg/s', segBig: '12 seg/s', bytes: '1.5 MiB/s', parts: ['seg/s', 'MiB/s'] },
-    ja: { sec: '45 秒', dh: '2 日 3 時間', d: '2 日', h: '3 時間', hm: '3 時間 5 分', m: '5 分', seg: '2.0 seg/秒', segBig: '12 seg/秒', bytes: '1.5 MiB/秒', parts: ['seg/秒', 'MiB/秒'] },
+    ja: { sec: '45 秒', dh: '2 日 3 時間', d: '2 日', h: '3 時間', hm: '3 時間 5 分', m: '5 分', seg: '2.0 セグメント/秒', segBig: '12 セグメント/秒', bytes: '1.5 MiB/秒', parts: ['セグメント/秒', 'MiB/秒'] },
     'zh-Hant': { sec: '45 秒', dh: '2 天 3 小時', d: '2 天', h: '3 小時', hm: '3 小時 5 分', m: '5 分', seg: '2.0 段/秒', segBig: '12 段/秒', bytes: '1.5 MiB/秒', parts: ['段/秒', 'MiB/秒'] },
   };
   for (const [code, want] of Object.entries(cases)) {
