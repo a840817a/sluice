@@ -4519,6 +4519,35 @@ test("the per-track table's box hides its edge glow with the colour of the open 
   assert.ok(tpl.indexOf('tracks-scroll') > tpl.indexOf('<div class="ch-detail" data-f="detail" hidden>') && tpl.indexOf('tracks-scroll') < tpl.indexOf('</article>'));
 });
 
+test("a detail takes the row's whole width: two halves on a wide screen, one column from 1100px down, and an Export on one line except on a phone", () => {
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
+  const wide = css.slice(0, css.indexOf('@media (max-width: 1100px)'));
+  const mid = css.slice(css.indexOf('@media (max-width: 1100px)'), css.indexOf('@media (max-width: 760px)'));
+  const narrow = css.slice(css.indexOf('@media (max-width: 760px)'), css.indexOf('@media (max-width: 360px)'));
+  assert.match(wide, /\.ch-detail \{\s*display: grid; grid-template-columns: minmax\(0, 5fr\) minmax\(0, 6fr\);/, 'what the channel does on the left, its lists on the right');
+  assert.doesNotMatch(css, /\.ch-(detail|main|more)[^{]*\{[^}]*max-width/, 'nothing in it is held to a narrow column');
+  assert.match(mid, /\.ch-detail \{ grid-template-columns: minmax\(0, 1fr\); \}/, 'one under the other where two halves do not fit');
+  // The first list has a line above it only when it comes under the rest.
+  assert.match(wide, /\.ch-more > :nth-child\(1 of :not\(\[hidden\]\)\) \{ padding-top: 0; border-top: none; \}/);
+  assert.match(mid, /\.ch-more > :nth-child\(1 of :not\(\[hidden\]\)\) \{ padding-top: 10px; border-top: 1px solid var\(--border-subtle\); \}/);
+  // The two halves are the detail's only children, so every ref is in one of them.
+  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const detail = tpl.slice(tpl.indexOf('<div class="ch-detail"'), tpl.indexOf('</article>'));
+  const depth1 = [];
+  let depth = 0;
+  for (const m of detail.matchAll(/<(\/?)(div|details|p|span|button|form|table|ul|progress|a)\b([^>]*)>/g)) {
+    if (m[1]) { depth--; continue; }
+    if (depth === 1) depth1.push((m[3].match(/class="([^" ]+)/) || [])[1]);
+    depth++;
+  }
+  assert.deepEqual(depth1, ['ch-main', 'ch-more']);
+  assert.match(wide, /\.export-row \{\s*display: grid; grid-template-columns: minmax\(0, 1fr\) auto auto; grid-template-areas: "main meta btns" "error error error";/, 'an Export is one line, its error under it');
+  for (const [sel, area] of [['.export-main', 'main'], ['.export-meta', 'meta'], ['.export-btns', 'btns'], ['.export-row > .note', 'error']]) {
+    assert.match(wide, new RegExp(`${sel.replace(/[.>]/g, '\\$&')} \\{ grid-area: ${area};`), sel);
+  }
+  assert.match(narrow, /\.export-row \{ grid-template-columns: minmax\(0, 1fr\); grid-template-areas: "main" "meta" "error" "btns";/, 'stacked on a phone, the buttons last');
+});
+
 test('a row shows the title, and the id only beside a title; a channel without one is its id', () => {
   const v = cfg => itemView('abc', cfg, { running: true, mode: 'live' }).refs;
   assert.deepEqual([v({ title: 'News' }).title.text, v({ title: 'News' }).id.text, v({ title: 'News' }).id.hidden], ['News', 'abc', false]);

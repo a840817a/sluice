@@ -42,6 +42,9 @@ The interface is in Traditional Chinese. These terms are fixed:
   in the detail, and an ordinary row shows only the number of warnings. Several
   rows may be open.
 - Sorting is frozen between clicks, absent on phones, and reset on reload.
+- A detail takes the row's whole width: what the channel does now and its
+  buttons on the left, its lists (keys, Exports, tracks) on the right, and one
+  column from 1100 px down. An Export is one line, except on phones.
 - In the code the root is an "item", the visible line a "row" and the panel the
   "detail".
 - Dark only. The year shows only when it is not this year, and a missing value
