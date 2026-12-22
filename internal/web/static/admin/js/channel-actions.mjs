@@ -5,6 +5,7 @@
 
 import { historyDeletes } from './channel-form.mjs';
 import * as fmt from './format.mjs';
+import { t } from './i18n.mjs';
 
 /**
  * What an action is called for a channel with this status: on its button, and
@@ -13,10 +14,10 @@ import * as fmt from './format.mjs';
  */
 export function actionLabel(action, status) {
   switch (action) {
-    case 'restart': return status.running ? '重啟' : '啟動';
-    case 'vod': return status.mode === 'vod_failed' ? '重試' : '轉成 VOD';
-    case 'stop': return '停止';
-    default: return '還原成直播';
+    case 'restart': return status.running ? t('actionRestart') : t('actionStart');
+    case 'vod': return status.mode === 'vod_failed' ? t('actionRetry') : t('actionVod');
+    case 'stop': return t('actionStop');
+    default: return t('actionRestore');
   }
 }
 
@@ -28,24 +29,22 @@ const SPECS = {
   restart(name, { config, status }) {
     const label = actionLabel('restart', status);
     const [restarts, starts] = config.is_vod
-      ? ['播放會短暫中斷，頻道會重新載入已錄下的 VOD。',
-        '頻道會重新提供已錄下的 VOD，之後 gateway 重新啟動時也會自動啟動它。']
-      : ['播放會短暫中斷，頻道會重新連上來源。',
-        '頻道會開始擷取來源，之後 gateway 重新啟動時也會自動啟動它。'];
+      ? [t('restartBodyVod'), t('startBodyVod')]
+      : [t('restartBodyLive'), t('startBodyLive')];
     return {
-      ask: { title: `${label}「${name}」？`, body: [status.running ? restarts : starts] },
-      done: `已${label}`,
-      failed: `${label}失敗`,
+      ask: { title: t('askActionTitle', label, name), body: [status.running ? restarts : starts] },
+      done: status.running ? t('actionDoneRestart') : t('actionDoneStart'),
+      failed: status.running ? t('actionFailedRestart') : t('actionFailedStart'),
     };
   },
 
   stop: name => ({
     ask: {
-      title: `停止「${name}」？`,
-      body: ['停止後觀眾無法播放這個頻道。頻道的設定和已錄下的資料都會保留，之後可以按「啟動」重新開始。'],
+      title: t('stopTitle', name),
+      body: [t('stopBody')],
     },
-    done: '已停止',
-    failed: '停止失敗',
+    done: t('stopDone'),
+    failed: t('stopFailed'),
   }),
 
   vod: (name, { status }) => ({
@@ -53,15 +52,15 @@ const SPECS = {
     // second try; the first one says what the conversion does.
     ask: status.mode === 'vod_failed'
       ? {
-        title: `再試一次把「${name}」轉成 VOD？`,
-        body: ['會用已錄下的片段再試一次。之後可以從「更多」還原成直播。'],
+        title: t('vodRetryTitle', name),
+        body: [t('vodRetryBody')],
       }
       : {
-        title: `把「${name}」轉成 VOD？`,
-        body: ['頻道會停止擷取直播，把已錄下的片段轉成 VOD。之後可以從「更多」還原成直播。'],
+        title: t('vodTitle', name),
+        body: [t('vodBody')],
       },
-    done: '已開始轉成 VOD',
-    failed: '轉成 VOD 失敗',
+    done: t('vodDone'),
+    failed: t('vodFailed'),
   }),
 
   // The channel comes back under the history its status reports, so that one
@@ -70,20 +69,16 @@ const SPECS = {
     const { mode } = status.history || {};
     const deletes = historyDeletes(mode, cleanup);
     let warning = '';
-    if (deletes) {
-      warning = mode === 'limited'
-        ? `這個頻道設定為「有上限」：還原後${deletes.when}，${deletes.what}就會被刪除，無法復原。`
-        : `還原後，頻道${deletes.when}，${deletes.what}就會被刪除，無法復原。`;
-    }
+    if (deletes) warning = deletes === 'limited' ? t('restoreWarningLimited') : t('restoreWarningWindow');
     return {
       ask: {
-        title: `把「${name}」還原成直播？`,
-        body: [deletes ? '頻道會重新開始擷取直播。' : '頻道會重新開始擷取直播，已錄下的片段不會刪除。'],
+        title: t('restoreTitle', name),
+        body: [deletes ? t('restoreBodyDeletes') : t('restoreBodyKeeps')],
         warning,
         destructive: !!deletes,
       },
-      done: '已還原成直播',
-      failed: '還原成直播失敗',
+      done: t('restoreDone'),
+      failed: t('restoreFailed'),
     };
   },
 };

@@ -12,6 +12,7 @@ import { channelFor, fillError, renderExportRows } from './items.js';
 import { confirmAction } from './dialog.js';
 import { allowHolesRowVisible, createExportDrawer, exportActions, groupExports, sizeView } from './export-drawer.mjs';
 import * as fmt from './format.mjs';
+import { t } from './i18n.mjs';
 import { closeOverlay, openOverlay } from './overlay.js';
 
 let showMsg = () => {};
@@ -77,7 +78,7 @@ const drawer = createExportDrawer({
 export function openExport(id) {
   const channel = channelFor(id);
   if (!channel) {
-    showMsg('找不到這個頻道，請重新載入頁面。', 'err');
+    showMsg(t('channelMissingReload'), 'err');
     return;
   }
   drawn = undefined;
@@ -109,7 +110,7 @@ function buildControls(p, sel) {
   const video = $('exportVideo');
   video.replaceChildren();
   const videos = p.options.filter(o => o.kind === 'video');
-  if (!videos.length) addOption(video, '', '沒有可匯出的影像軌', { disabled: true });
+  if (!videos.length) addOption(video, '', t('noVideoToExport'), { disabled: true });
   videos.forEach(o => addOption(video, o.rep_id, optionLabel(o), { disabled: !o.selectable }));
   if (sel.video_rep) video.value = sel.video_rep;
 
@@ -119,7 +120,7 @@ function buildControls(p, sel) {
   if (!audios.length) {
     const none = document.createElement('span');
     none.className = 'hint';
-    none.textContent = '沒有音軌';
+    none.textContent = t('noAudioTracks');
     audio.appendChild(none);
   }
   audios.forEach(o => {
@@ -138,8 +139,8 @@ function buildControls(p, sel) {
 
   const period = $('exportPeriod');
   period.replaceChildren();
-  addOption(period, '', '全部時段（依序接成一個檔案）');
-  (p.periods || []).forEach(id => addOption(period, id, id === '' ? '（未命名）' : id));
+  addOption(period, '', t('allPeriods'));
+  (p.periods || []).forEach(id => addOption(period, id, id === '' ? t('periodUnnamed') : id));
   period.value = sel.period_id || '';
   $('exportPeriodField').hidden = (p.periods || []).length <= 1;
 }
@@ -150,13 +151,13 @@ function renderVerdict(p) {
   const holes = (p && p.holes) || [];
 
   const included = (p && p.included) || [];
-  fillList($('exportIncluded'), included.map(t => fmt.includedText(t, p.options)));
+  fillList($('exportIncluded'), included.map(track => fmt.includedText(track, p.options)));
   $('exportIncludedBox').hidden = included.length === 0;
 
   fillReasons($('exportReasons'), reasons.map(fmt.reasonText));
   $('exportReasonBox').hidden = reasons.length === 0;
   fillList($('exportHoles'), holes.map(h =>
-    `軌道 ${h.rep_id}${h.period_id ? `，時段 ${h.period_id}` : ''}：缺 ${fmt.int(h.count)} 段（${fmt.holeRanges(h)}）`));
+    t('holeLine', h.rep_id, h.period_id || '', fmt.int(h.count), fmt.holeRanges(h), h.count)));
   $('exportHoleBox').hidden = holes.length === 0;
   $('exportProblems').hidden = reasons.length === 0 && holes.length === 0;
 
@@ -170,9 +171,9 @@ function renderVerdict(p) {
 
 function fillList(ul, lines) {
   ul.replaceChildren();
-  lines.forEach(t => {
+  lines.forEach(line => {
     const li = document.createElement('li');
-    li.textContent = t;
+    li.textContent = line;
     ul.appendChild(li);
   });
 }
@@ -231,6 +232,9 @@ export function renderExports(all, channels) {
 
 export function initExports() {
   const form = $('exportForm');
+
+  // The summary counts the limits the list below it holds.
+  $('exportLimitsSummary').textContent = t('exportLimitsSummary', $('exportLimitsList').children.length);
 
   document.addEventListener('click', e => {
     if (e.target.closest('[data-action="close-export"]')) drawer.close();

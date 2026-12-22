@@ -8,58 +8,42 @@
 
 import { actionLabel } from './channel-actions.mjs';
 import * as fmt from './format.mjs';
+import { t, language } from './i18n.mjs';
 
 /** Public player URL for a channel. */
 function playerURL(id) {
   return `/player/${encodeURIComponent(id)}`;
 }
 
-// What each decrypt warning kind means for the operator. The server's message
-// is kept as the second line; a kind this page does not know says only that
-// the content cannot be decrypted, with the kind beside the message.
-const DECRYPT_SENTENCE = new Map([
-  ['missing_key', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。'],
-  ['unsupported_scheme', '不支援這種加密方式，內容維持加密。'],
-  ['malformed', '加密資料的格式有問題，無法解密。'],
-  ['key_unmatched', '這些金鑰還沒有任何內容用到，請確認 KID 是否正確。'],
-  ['conversion_failed', '已存的內容沒能轉成明文，仍然維持加密。'],
-  ['hls_closed', '還有內容維持加密，所以這個頻道不提供 HLS。'],
-]);
+// What each decrypt warning kind means for the operator is the catalogue's
+// `decrypt:<kind>`. The server's message is kept as the second line; a kind
+// this page does not know says only that the content cannot be decrypted,
+// with the kind beside the message.
 
 /** One decrypt warning as a note entry: what it means, where, and the server's words. */
 function decryptWarningEntry(w) {
-  const where = w.adaptation_set ? `（時段 ${w.period || '—'}、軌道群組 ${w.adaptation_set}）` : '';
-  const kids = w.kids && w.kids.length ? `（KID：${w.kids.join('、')}）` : '';
-  const sentence = DECRYPT_SENTENCE.get(w.kind);
-  return fmt.noteEntry(`解密警告${where}：${sentence || '無法解密。'}${kids}`, sentence ? w.message : `${w.kind}: ${w.message}`);
+  const sentence = fmt.codeText('decrypt', w.kind);
+  return fmt.noteEntry(
+    t('decryptLine', w.adaptation_set ? w.period || '—' : '', w.adaptation_set || '', sentence || t('decryptUnknown'), w.kids || []),
+    sentence ? w.message : `${w.kind}: ${w.message}`);
 }
 
-// What a source error says about the stage that failed. The server's message
-// is free-form, so it is kept as the second line.
-const SOURCE_ERROR_SENTENCE = new Map([
-  ['manifest', '來源異常：無法讀取來源的 MPD，gateway 會持續重試。'],
-  ['playlist', '來源異常：無法讀取來源的播放清單，gateway 會持續重試。'],
-]);
+// What a source error says about the stage that failed is the catalogue's
+// `sourceError:<stage>`. The server's message is free-form, so it is kept as
+// the second line.
 
 /** The source error of a running channel as a note entry. */
 function sourceErrorEntry(err) {
-  return fmt.noteEntry(SOURCE_ERROR_SENTENCE.get(err.stage) || '來源異常，gateway 會持續重試。', err.message);
+  return fmt.noteEntry(fmt.codeText('sourceError', err.stage) || t('sourceErrorDefault'), err.message);
 }
 
-// What failed in the segment pipeline, by stage.
-const SEGMENT_STAGE_TEXT = new Map([
-  ['fetch', '下載片段失敗'],
-  ['init', '讀取初始化片段失敗'],
-  ['decrypt', '解密片段失敗'],
-  ['validate', '片段內容不正確'],
-  ['write', '片段寫入磁碟失敗'],
-]);
+// What failed in the segment pipeline, by stage, is the catalogue's
+// `segStage:<stage>`.
 
 /** The last segment error as a note entry. */
 function segmentErrorEntry(err) {
-  const what = SEGMENT_STAGE_TEXT.get(err.stage) || '處理片段失敗';
-  const where = err.rep_id ? `（${err.rep_id} #${err.seg_no}）` : '';
-  return fmt.noteEntry(`最近一次片段錯誤：${what}${where}`, err.message);
+  const what = fmt.codeText('segStage', err.stage) || t('segStageDefault');
+  return fmt.noteEntry(t('segmentErrorLine', what, err.rep_id || '', err.seg_no), err.message);
 }
 
 /**
@@ -68,20 +52,18 @@ function segmentErrorEntry(err) {
  */
 function vodWarningEntry(warnings, failed) {
   const n = warnings.length;
-  return fmt.noteEntry(failed
-    ? `轉成 VOD 失敗，過程中有 ${n} 個問題。`
-    : `已轉成 VOD，但過程中有 ${n} 個問題，部分內容可能無法播放，或在重啟後遺失。`, ...warnings);
+  return fmt.noteEntry(failed ? t('vodWarningFailed', n) : t('vodWarningDone', n), ...warnings);
 }
 
-// The origin's own end-of-stream signal, by origin_type.
-const ORIGIN_LABEL = new Map([['dynamic', '來源直播中'], ['static', '來源已結束']]);
+// The origin's own end-of-stream signal, by origin_type, is the catalogue's
+// `origin:<type>`.
 
 /** Renders the origin's end-of-stream signal, or '' when it has not said. */
 export function sourceLabel(src) {
   if (!src) return '';
-  if (src.origin_type) return ORIGIN_LABEL.get(src.origin_type) || '';
+  if (src.origin_type) return fmt.codeText('origin', src.origin_type) || '';
   if (src.poll_targets) {
-    return `已結束 ${fmt.int(src.ended_targets || 0)}/${fmt.int(src.poll_targets)} 個播放清單`;
+    return t('playlistsEnded', fmt.int(src.ended_targets || 0), fmt.int(src.poll_targets), Number(src.poll_targets));
   }
   return '';
 }
@@ -102,15 +84,12 @@ export function isDegraded(status) {
 }
 
 /**
- * The groups the channel list is laid out in, in the order they are shown.
- * The first two are both running: the page summary's 執行中 counts them
- * together, so the second is named for what sets it apart.
+ * The groups the channel list is laid out in, in the order they are shown;
+ * each one's heading is the catalogue's `group:<key>`. The first two are both
+ * running: the page summary's "running" counts them together, so the second
+ * is named for what sets it apart.
  */
-const GROUPS = [
-  { key: 'attention', label: '需要處理' },
-  { key: 'healthy', label: '正常' },
-  { key: 'stopped', label: '未執行' },
-];
+const GROUP_KEYS = ['attention', 'healthy', 'stopped'];
 
 /** The group a channel's row sits in. */
 function groupOf(status) {
@@ -126,8 +105,8 @@ function groupOf(status) {
  */
 export function groupChannels(data) {
   const ids = Object.keys(data).sort();
-  return GROUPS
-    .map(g => ({ ...g, ids: ids.filter(id => groupOf(data[id].status || {}) === g.key) }))
+  return GROUP_KEYS
+    .map(key => ({ key, label: t(`group:${key}`), ids: ids.filter(id => groupOf(data[id].status || {}) === key) }))
     .filter(g => g.ids.length > 0);
 }
 
@@ -183,7 +162,7 @@ export function sortGroups(groups, data, sort) {
     const ids = g.ids.slice().sort((a, b) => {
       const x = value.get(a), y = value.get(b);
       if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
-      const by = sort.key === 'name' ? x.localeCompare(y, 'zh-Hant') : x - y;
+      const by = sort.key === 'name' ? x.localeCompare(y, language()) : x - y;
       return sign * by;
     });
     return { ...g, ids };
@@ -209,7 +188,7 @@ function primaryAction(status, degraded) {
   if (!status.running) return canDo(status, 'restart') ? remedy('restart') : null;
   if (status.mode === 'vod_failed' && canDo(status, 'transition_to_vod')) return remedy('vod');
   if (degraded && canDo(status, 'restart')) return remedy('restart');
-  if (canDo(status, 'export')) return { action: 'export', label: '匯出', remedy: false };
+  if (canDo(status, 'export')) return { action: 'export', label: t('actionExport'), remedy: false };
   return null;
 }
 
@@ -307,7 +286,7 @@ export function itemView(id, cfg, status, exports, busy = []) {
   // Keys can be added to a DASH channel that decrypts; the list shows KIDs only.
   const kids = cfg.content_key_ids || [];
   set('keysBox', { hidden: !canDo(status, 'add_keys') });
-  set('keysSummary', { text: `解密金鑰（${kids.length}）` });
+  set('keysSummary', { text: t('keysSummary', kids.length) });
   set('keyIds', { text: kids.join('\n') });
 
   const headline = progressView(set, status);
@@ -321,17 +300,17 @@ export function itemView(id, cfg, status, exports, busy = []) {
   // A row says how many warnings its detail holds, and a channel that needs
   // someone says why in a sentence instead: the warnings are in the detail.
   const warns = warningCount(refs);
-  set('warnCount', { text: `${warns} 則警告`, hidden: warns === 0 || group === 'attention' });
+  set('warnCount', { text: t('warnCount', warns), hidden: warns === 0 || group === 'attention' });
   const sentence = group === 'attention' ? attentionSentence(refs, status, headline) : '';
   set('rowNote', { text: sentence, hidden: !sentence });
 
   const tracks = status.tracks || [];
   set('tracksBox', { hidden: tracks.length === 0 });
-  set('tracksSummary', { text: `每軌明細（${tracks.length}）` });
+  set('tracksSummary', { text: t('tracksSummary', tracks.length) });
 
   if (exports) {
     set('exportsBox', { hidden: exports.length === 0 });
-    set('exportsSummary', { text: `匯出檔案（${exports.length}）` });
+    set('exportsSummary', { text: t('exportsSummary', exports.length) });
   }
 
   return {
@@ -360,20 +339,17 @@ function warningCount(refs) {
     + (shown('ingestHold') ? 1 : 0) + (shown('startFailure') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
 }
 
-/** The headline of a failed VOD build: the row's sentence when nothing says more. */
-const VOD_FAILED_HEADLINE = '轉成 VOD 失敗，可以重試';
-
 /**
- * The one sentence a row in 需要處理 shows under its line: the source error's
+ * The one sentence a row in the needs-attention group shows under its line: the source error's
  * sentence; else, for a failed VOD build, the first sentence of the VOD
- * warning note; else the headline of the state. The server's own words are
+ * warning note; else the headline of the state (for a failed VOD build, the row's sentence when nothing says more). The server's own words are
  * left to the detail.
  */
 function attentionSentence(refs, status, headline) {
   const first = name => (refs[name] && refs[name].hidden === false && refs[name].entries ? refs[name].entries[0].text : '');
   const fromSource = first('sourceError');
   if (fromSource) return fromSource;
-  if ((status.mode || 'live') === 'vod_failed') return first('vodWarning') || VOD_FAILED_HEADLINE;
+  if ((status.mode || 'live') === 'vod_failed') return first('vodWarning') || t('vodFailedHeadline');
   return headline;
 }
 
@@ -382,16 +358,16 @@ function attentionSentence(refs, status, headline) {
  * detail says what the track is, in one line: its type, its spec and its
  * language or name, leaving out what the manifest did not give.
  */
-export function trackRowView(t) {
-  const spec = fmt.trackSpec(t);
+export function trackRowView(track) {
+  const spec = fmt.trackSpec(track);
   return {
     refs: {
-      repId: { text: t.rep_id },
-      detail: { text: [fmt.mediaLabel(t.media_type), spec === '—' ? '' : spec, t.language || t.name].filter(Boolean).join(' · ') },
-      published: { text: fmt.int(t.published) },
-      committed: { text: fmt.int(t.committed) },
-      expired: { text: fmt.int(t.expired) },
-      maxSegNo: { text: fmt.int(t.max_seg_no) },
+      repId: { text: track.rep_id },
+      detail: { text: [fmt.mediaLabel(track.media_type), spec === '—' ? '' : spec, track.language || track.name].filter(Boolean).join(' · ') },
+      published: { text: fmt.int(track.published) },
+      committed: { text: fmt.int(track.committed) },
+      expired: { text: fmt.int(track.expired) },
+      maxSegNo: { text: fmt.int(track.max_seg_no) },
     },
   };
 }
@@ -407,10 +383,10 @@ export function trackRowView(t) {
  * replaces came from inventing a denominator for it — so the fix is to stop
  * dividing rather than to divide more carefully.
  *
- * The cells (擷取速率, 頻寬, 已存), by state:
+ * The cells (ingest rate, bandwidth, stored), by state:
  *   live              the three figures
- *   ingest, VOD       the headline over the rate and bandwidth cells; 已存
- *   vod_failed        a dash in the rate and bandwidth cells; 已存
+ *   ingest, VOD       the headline over the rate and bandwidth cells; stored
+ *   vod_failed        a dash in the rate and bandwidth cells; stored
  *   not running       a dash in each
  * A figure the gateway did not send is a dash, never 0.
  */
@@ -443,9 +419,9 @@ function progressView(set, status) {
   set('cellRate', { hidden: headed });
   set('cellBw', { hidden: headed });
 
-  figure(set, 'cellRate', 'statRate', 'statRateU', live ? fmt.segRate(p.segments_per_sec) : '');
-  figure(set, 'cellBw', 'statBw', 'statBwU', live ? fmt.byteRate(p.bytes_per_sec) : '');
-  figure(set, 'cellStored', 'statBytes', 'statBytesU', running && p && p.bytes_stored != null ? fmt.bytes(p.bytes_stored) : '');
+  figure(set, 'cellRate', 'statRate', 'statRateU', live ? fmt.segRateParts(p.segments_per_sec) : null);
+  figure(set, 'cellBw', 'statBw', 'statBwU', live ? fmt.byteRateParts(p.bytes_per_sec) : null);
+  figure(set, 'cellStored', 'statBytes', 'statBytesU', running && p && p.bytes_stored != null ? fmt.byteParts(p.bytes_stored) : null);
   // The uptime is not 0 when the gateway did not say: a running channel
   // without a start time shows a dash, and one that is not running, nothing.
   set('rowUp', { text: running ? (p && fmt.since(p.started_at)) || '—' : '' });
@@ -454,7 +430,7 @@ function progressView(set, status) {
     set('progMain', { text: headline.main });
     set('progUnit', { text: headline.unit || '' });
     set('progBar', headline.bar || { hidden: true });
-    const text = `${headline.main}${headline.unit ? ` ${headline.unit}` : ''}`;
+    const text = headline.unit ? t('quantity', headline.main, headline.unit) : headline.main;
     // The cell cuts what does not fit; the tooltip has all of it.
     set('cellHead', { attrs: { title: text, 'data-none': headline.main === '—' ? '' : null } });
     return text;
@@ -475,11 +451,11 @@ function progressView(set, status) {
   if (mode === 'static_ingesting' && p.total_known && total > 0) {
     // A capped total is a floor, so it is shown with a ≥ and drives no bar.
     if (p.total_capped) {
-      headlineText = head({ main: `${fmt.int(stored)} / ≥${fmt.int(total)}`, unit: '段（來源數量過大，總數為下限）' });
+      headlineText = head({ main: `${fmt.int(stored)} / ≥${fmt.int(total)}`, unit: t('unitSegmentsCapped') });
     } else {
       headlineText = head({
         main: `${fmt.int(stored)} / ${fmt.int(total)}`,
-        unit: `段（${fmt.pct(stored, total)}%）`,
+        unit: t('unitSegmentsPct', fmt.pct(stored, total), total),
         bar: {
           hidden: false,
           attrs: { max: String(total), value: String(Math.min(stored, total)) },
@@ -488,7 +464,7 @@ function progressView(set, status) {
       });
     }
   } else if (mode === 'vod_failed') {
-    headlineText = VOD_FAILED_HEADLINE;
+    headlineText = t('vodFailedHeadline');
     // No figures come with a failed build; its headline is the row's sentence.
     set('progMain', { text: headlineText });
     set('progUnit', { text: '' });
@@ -496,17 +472,17 @@ function progressView(set, status) {
   } else if (mode === 'transitioning') {
     // Completion includes draining downloads and rebuilding the index; there
     // is no reliable percentage for the whole operation.
-    headlineText = head({ main: '正在轉成 VOD…', bar: { hidden: false, attrs: { value: null }, variant: { fixed: 'prog-bar', cls: '' } } });
+    headlineText = head({ main: t('progTransitioning'), bar: { hidden: false, attrs: { value: null }, variant: { fixed: 'prog-bar', cls: '' } } });
   } else if (mode === 'vod') {
     headlineText = head({
-      main: `完成 · ${fmt.int(stored)}`,
-      unit: hasTotal && total !== stored ? `/ ${fmt.int(total)} 段` : '段',
+      main: t('progVodDone', fmt.int(stored)),
+      unit: hasTotal && total !== stored ? t('unitSegmentsOfTotal', fmt.int(total), total) : t('unitSegments', stored),
     });
   } else if (!live) {
     // An ingest whose total is not known yet: a cumulative count, no bar.
-    headlineText = head({ main: `已處理 ${fmt.int(stored)}`, unit: `段 · ${fmt.bytes(p.bytes_stored || 0)}` });
+    headlineText = head({ main: t('progProcessed', fmt.int(stored)), unit: t('unitSegmentsBytes', fmt.bytes(p.bytes_stored || 0), stored) });
   } else {
-    headlineText = `已處理 ${fmt.int(stored)} 段`;
+    headlineText = t('processedSegments', fmt.int(stored), stored);
     set('progMain', { text: '' });
     set('progUnit', { text: '' });
     set('progBar', { hidden: true });
@@ -515,31 +491,31 @@ function progressView(set, status) {
   // ── facts line of the detail ──
   // A live channel has no headline to count by, so the detail says how many
   // segments it has handled; the rate is in its row.
-  set('factSegs', { text: live ? `已處理 ${fmt.int(stored)} 段` : '' });
+  set('factSegs', { text: live ? t('processedSegments', fmt.int(stored), stored) : '' });
   // Live shows the rate in its row, so the line leaves it out.
   const rate = live ? '' : fmt.segRate(p.segments_per_sec);
   const bps = fmt.byteRate(p.bytes_per_sec);
-  set('metaRate', { text: rate ? (bps ? `${rate}（${bps}）` : rate) : '' });
+  set('metaRate', { text: rate ? (bps ? t('rateWithBytes', rate, bps) : rate) : '' });
 
-  set('metaEta', { text: p.eta_seconds != null ? `剩餘約 ${fmt.duration(p.eta_seconds)}` : '' });
+  set('metaEta', { text: p.eta_seconds != null ? t('etaRemaining', fmt.duration(p.eta_seconds)) : '' });
 
-  set('metaQueue', { text: p.queue_depth ? `佇列 ${fmt.int(p.queue_depth)}` : '' });
+  set('metaQueue', { text: p.queue_depth ? t('queueDepth', fmt.int(p.queue_depth)) : '' });
 
   // The row has the uptime on a wide screen; the detail has it where the row
   // has no room for it.
   const up = fmt.since(p.started_at);
-  set('metaUptime', { text: up ? `已執行 ${up}` : '' });
+  set('metaUptime', { text: up ? t('uptime', up) : '' });
 
   // Why the channel has or has not settled into VOD: the origin's own
   // end-of-stream signal. A single playlist that never reaches ENDLIST holds
   // the whole channel in live, and this line is what names it.
   set('metaSource', { text: sourceLabel(status.source_status) });
 
-  // Only surface failures and drops when there are some: a permanent "0 失敗"
+  // Only surface failures and drops when there are some: a permanent "0 failed"
   // is noise that trains the eye to skip the line where it matters.
   const extra = [];
-  if (p.segments_dropped) extra.push(`已放棄 ${fmt.int(p.segments_dropped)} 段`);
-  if (p.segments_failed) extra.push(`失敗 ${fmt.int(p.segments_failed)} 次`);
+  if (p.segments_dropped) extra.push(t('segmentsDropped', fmt.int(p.segments_dropped), Number(p.segments_dropped)));
+  if (p.segments_failed) extra.push(t('segmentsFailed', fmt.int(p.segments_failed), Number(p.segments_failed)));
   set('metaExtra', { text: extra.join(' · ') });
 
   // ── errors ──
@@ -558,15 +534,15 @@ function progressView(set, status) {
 }
 
 /**
- * A formatted quantity such as "1.3 MiB/秒" as a figure and a smaller unit, in
- * the cell named cellRef. A quantity that is idle or missing formats as '' and
- * shows as a dash; the cell is marked, so a phone can leave it out.
+ * A quantity such as 1.3 MiB/s, given as its figure and its unit ({ num, unit },
+ * from format.mjs), in the cell named cellRef: the figure, and the unit
+ * smaller. A quantity that is idle or missing is null and shows as a dash; the
+ * cell is marked, so a phone can leave it out.
  */
-function figure(set, cellRef, numRef, unitRef, formatted) {
-  const at = formatted.lastIndexOf(' ');
-  set(numRef, { text: formatted ? formatted.slice(0, at) : '—' });
-  set(unitRef, { text: formatted ? formatted.slice(at + 1) : '' });
-  set(cellRef, { attrs: { 'data-none': formatted ? null : '' } });
+function figure(set, cellRef, numRef, unitRef, parts) {
+  set(numRef, { text: parts ? parts.num : '—' });
+  set(unitRef, { text: parts ? parts.unit : '' });
+  set(cellRef, { attrs: { 'data-none': parts ? null : '' } });
 }
 
 /**
@@ -601,15 +577,15 @@ function historyTrimView(set, cfg, history) {
   const files = limited ? Number(history.trimmed_files) || 0 : 0;
   set('historyTrimmed', {
     hidden: files <= 0,
-    text: files > 0 ? `已刪除 ${fmt.int(files)} 個舊片段（${fmt.bytes(history.trimmed_bytes)}）` : '',
+    text: files > 0 ? t('historyTrimmed', fmt.int(files), fmt.bytes(history.trimmed_bytes), files) : '',
   });
   const over = limited && !!history.over_limit;
-  set('historyOver', { hidden: !over, text: over ? '容量超過上限，直播視窗內的片段不會刪除' : '' });
+  set('historyOver', { hidden: !over, text: over ? t('historyOver') : '' });
   set('historyBox', { hidden: !(cfg.history || files > 0 || over) });
 }
 
-/** Why a channel's ingest is held, by the reason the status gives. */
-const HOLD_REASON = { low_disk_space: '磁碟空間不足' };
+// Why a channel's ingest is held, by the reason the status gives, is the
+// catalogue's `hold:<reason>`.
 
 /**
  * A held ingest is the gateway's doing, not a fault of the channel: the detail
@@ -619,10 +595,10 @@ const HOLD_REASON = { low_disk_space: '磁碟空間不足' };
 function ingestHoldView(set, hold) {
   set('ingestHold', { hidden: !hold });
   if (!hold) return;
-  const reason = HOLD_REASON[hold.reason];
+  const reason = fmt.codeText('hold', hold.reason);
   const when = fmt.shortTime(hold.since);
   set('ingestHold', {
-    text: `擷取暫停${reason ? `：${reason}` : ''}${when ? `（自 ${when} 起）` : ''}`,
+    text: t('ingestHeld', reason || '', when),
     attrs: { title: fmt.fullTime(hold.since) || null },
   });
 }
@@ -630,7 +606,7 @@ function ingestHoldView(set, hold) {
 /**
  * Why a channel that is not running did not start: the gateway's words for
  * its last failed start, kept until a start works. The channel stays where it
- * is, in 未執行 with its 啟動 button; this is the one place that says why. It
+ * is, in the not-running group with its start button; this is the one place that says why. It
  * is the detail's only note about a channel that is not running, so unlike
  * the notes progressView writes, it is not hidden with the rest of that
  * state. A running channel never shows it, whatever its status carries.
@@ -641,16 +617,16 @@ function startFailureView(set, status) {
   if (!failure) return;
   const when = fmt.shortTime(failure.at);
   set('startFailure', {
-    entries: [fmt.noteEntry(`上次啟動失敗${when ? `（${when}）` : ''}`, failure.message)],
+    entries: [fmt.noteEntry(t('startFailed', when), failure.message)],
     attrs: { title: fmt.fullTime(failure.at) || null },
   });
 }
 
 /**
- * What the channel holds on disk, its Exports apart. Unlike 已存
+ * What the channel holds on disk, its Exports apart. Unlike "stored"
  * (bytes written since the channel last started) it counts what is there now,
  * and it is absent from the status until the first measurement has finished:
- * that says 計算中, never 0. Exports are named only when there are some.
+ * that says "measuring", never 0. Exports are named only when there are some.
  */
 function diskUsageView(set, disk) {
   set('diskMeasuring', { hidden: !!disk });

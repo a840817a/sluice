@@ -157,14 +157,35 @@ afterEach(() => {
 // it travels down.
 // What items.js imports: the real view modules (set below, once loaded), and a
 // fake api for the file URL.
+// index.html as the browser shows it once main.js has written the words in: the
+// markup carries keys (data-t="key" for an element's text, data-t-<attribute>="key"
+// for an attribute), and the page script fills them from the catalogue. Tests
+// that read the markup for what it says read it through this, so what they
+// assert is the page's words; the tests of the keys themselves read the file.
+function pageHTML(raw = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8')) {
+  const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  return raw.replace(/<([a-z][\w-]*)((?:\s[^<>]*?)?)(\/?)>/gi, (tag, name, attrs, close) => {
+    if (!/\bdata-t(?:-[\w-]+)?="/.test(attrs)) return tag;
+    let text = null;
+    const rest = attrs.replace(/\sdata-t(-[\w-]+)?="([^"]+)"/g, (_, attr, key) => {
+      if (!Object.hasOwn(zhWords, key)) throw new Error(`index.html names ${key}, which the catalogue lacks`);
+      if (!attr) { text = zhWords[key]; return ''; }
+      return ` ${attr.slice(1)}="${escape(zhWords[key])}"`;
+    });
+    return `<${name}${rest}${close}>${text === null ? '' : escape(text)}`;
+  });
+}
 const itemsImports = { './api.js': { exportFileURL: id => `/admin/api/exports/${id}/file` } };
 // items.js waits for an animation to end before it takes a transient class off
 // or a leaving row out. These timers fire at once, so a test that is not about
 // motion sees the DOM as it was before there was any; the tests of the motion
 // give their own (`manualTimers`).
 const syncTimers = { setTimeout: fn => { fn(); return 0; }, clearTimeout() {} };
-let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer;
+let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer, i18nNs, langNs, zhWords;
 before(async () => {
+  i18nNs = await import('./static/admin/js/i18n.mjs');
+  langNs = await import('./static/admin/js/lang.mjs');
+  zhWords = (await import('./static/admin/js/i18n/zh-Hant.mjs')).default;
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
     trackSpec: [['TrackStats']], reasonText: [['Reason']], exportErrorText: [['Failure']],
     exportActive: [['Job']], exportPercent: [['Job']], exportLine: [['Job']], holeRanges: [['Hole']],
@@ -211,6 +232,10 @@ before(async () => {
     './item-view.mjs': itemViewModule, './export-drawer.mjs': exportDrawer, './format.mjs': fmt,
   });
 });
+// What main.js reads from the browser to choose its language: the tests run in
+// zh-Hant, the language of a browser that says Chinese. A test of the choice
+// gives its own.
+const pageGlobals = ({ search = '', storage, languages = ['zh-TW'] } = {}) => ({ location: { search }, navigator: { languages }, localStorage: storage });
 // What itemView writes to each ref of channel c, titled T.
 const view = status => itemView('c', { title: 'T' }, status).refs;
 // What the page scripts' tests share: the harness, fakeEl, deferred and plain.
@@ -224,8 +249,9 @@ const DOM_ENTRIES = {
   },
   'exports.js': { renderExports: [['[]Job', 'map[string]ChannelInfo']] },
 };
-function domHarness(file, opts) {
-  const ctx = harness(`admin/js/${file}`, opts);
+function domHarness(file, opts = {}) {
+  // Every page script imports the catalogue's lookup; the tests run it in the default language.
+  const ctx = harness(`admin/js/${file}`, { ...opts, imports: { './i18n.mjs': i18nNs, ...opts.imports } });
   for (const [name, how] of Object.entries(DOM_ENTRIES[file] || {})) {
     if (typeof ctx[name] !== 'function') throw new Error(`${file} has no function ${name}`);
     ctx[name] = checked(ctx[name], how[0], how[1]);
@@ -339,7 +365,7 @@ function formsDom({ FormData, config = {}, channel = {}, confirm = async () => t
   }
   // The fields template as a fragment holds, for the two selectors that stamp
   // ids: its data-role elements and the labels that point at one.
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
   const stamped = {
     '[data-role]': () => [...fieldsTpl.matchAll(/data-role="([\w-]+)"/g)].map(m => Object.assign(fakeEl(), { dataset: { role: m[1] } })),
@@ -721,7 +747,7 @@ test('opening an overlay that is open changes nothing: its place, its remembered
 });
 
 test('markFilter presses the active pill only, and 異常 comes right after 全部', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const markup = [...html.matchAll(/class="pill[^"]*" data-filter="(\w+)" aria-pressed="(\w+)"/g)];
   const names = markup.map(m => m[1]);
   // 異常 is second, so it is on screen on a phone, where the row scrolls sideways.
@@ -874,7 +900,7 @@ test('a DASH source submits every licence field and header', () => {
 // A new channel signals no DRM system unless the operator ticks it, and the
 // request says so rather than leaving the switches to the server's default.
 test('the DRM boxes start unticked, and an unticked box is sent as false', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   for (const name of ['enable_playready', 'enable_widevine']) {
     const input = html.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`));
     assert.ok(input, `index.html has no ${name} box`);
@@ -1010,7 +1036,7 @@ test('the form\'s field table is the Config\'s fields and the template\'s contro
   const table = channelForm.FIELDS;
   const sorted = list => [...list].sort();
   assert.deepEqual(sorted(table.map(f => f.name)), sorted([...operatorFields(), 'key_mode', 'content_keys']));
-  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const tpl = templateHTML(pageHTML(), 'channelFieldsTpl');
   // Each control with the blocks (div with a data-role) it stands in.
   const controls = new Map(), rows = new Map(), open = [];
   for (const m of tpl.matchAll(/<(\/?)(div|input|select|textarea)\b([^>]*)>/g)) {
@@ -1087,7 +1113,7 @@ test('a licence URL typed while its system is unticked earns a hint; nothing els
 });
 
 test('each licence URL has a hidden hint beside it in the shared fields', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fields = templateHTML(html, 'channelFieldsTpl');
   for (const [role, input, system] of [['playready-hint', 'playready_license_url', 'PlayReady'], ['widevine-hint', 'widevine_license_url', 'Widevine']]) {
     const field = fields.match(new RegExp(`<input name="${input}"[^>]*>\\s*<span class="hint" data-role="${role}" hidden>([^<]*)</span>\\s*</div>`));
@@ -1159,7 +1185,7 @@ test('create form sends content keys as a list, only for dash decrypt', () => {
 // A role the form looks up by id has to be in the template, and a role of the
 // template to have an id: forms.js passes over some it does not find.
 test('every data-role of the channel fields has its id, and the form writes the key mode description to the one the role gets', () => {
-  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const tpl = templateHTML(pageHTML(), 'channelFieldsTpl');
   const roles = [...tpl.matchAll(/data-role="([\w-]+)"/g)].map(m => m[1]);
   assert.deepEqual([...roles].sort(), Object.keys(channelForm.fieldIds('add')).sort());
   const h = formsDom();
@@ -1173,7 +1199,7 @@ test('every data-role of the channel fields has its id, and the form writes the 
 
 // The add-keys form is read by selector: without its box, a refused key says nothing.
 test('the add-keys form of a channel has the box for its error and the field for the keys', () => {
-  const tpl = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelItemTpl');
+  const tpl = templateHTML(pageHTML(), 'channelItemTpl');
   const form = tpl.match(/<form[^>]*\bdata-keys-form\b[^>]*>([\s\S]*?)<\/form>/)[1];
   assert.match(form, /data-f="keysError"/);
   assert.match(form, /<textarea name="content_keys"/);
@@ -1295,7 +1321,7 @@ test('the origin signal reads as live or ended, and an unknown value shows nothi
 });
 
 test('a note that has not changed is left alone, and one that has is redrawn', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
   const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
@@ -1356,7 +1382,7 @@ function exportsDom({ page = overlayPage() } = {}) {
   const nodes = new Map(), calls = [], messages = [];
   // The page's markup: an id index.html does not declare is an error, and the
   // row template's refs are the data-f names it declares.
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const declared = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const node = id => {
     if (!declared.has(id)) throw new Error(`index.html declares no element with id ${id}`);
@@ -1511,7 +1537,7 @@ test('the drawer names tracks and periods in plain words, with the empty cases a
   assert.equal(h.node('exportAudio').children[0].textContent, '沒有音軌');
   assert.deepEqual(h.node('exportPeriod').children.map(o => o.textContent), ['全部時段（依序接成一個檔案）', '0', '（未命名）', 'p2']);
   assert.equal(h.node('exportPeriodField').hidden, false);
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   for (const text of ['把選定的軌道重新封裝成一個 MP4，不重新編碼。', '<label for="exportPeriod">時段</label>', '將包含的軌道',
     'MPEG-TS 來源的預檢只看每個時段開頭的片段；時段中途若更換編碼']) {
     assert.ok(html.includes(text), text);
@@ -1901,7 +1927,7 @@ test('Export lists: per-item rows, orphan list, buttons by state, all text', asy
 });
 
 test('renderItems draws an item on the real templates, Exports rows included', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
   const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
@@ -2082,8 +2108,8 @@ test('the item shows Export only for a running VOD channel, and its progress as 
 });
 
 test("a row's tag names its state in the filter pills' words", () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  const pill = name => html.match(new RegExp(`data-filter="${name}"[^>]*>([^<]+?) <span`))[1];
+  const html = pageHTML();
+  const pill = name => html.match(new RegExp(`data-filter="${name}"[^>]*>(?:<span>)?([^<]+?)(?:</span>)? <span class="n"`))[1];
   const tag = status => view(status).modeBadge.text;
   const err = { source_error: { stage: 's', message: 'm' } };
   assert.equal(tag({ running: true, mode: 'live' }), pill('live'));
@@ -2183,7 +2209,7 @@ test('the stop button follows the stop action, and the tag tells an operator sto
   // The button is the stop action of its channel, and not the headline.
   const refs = view({ running: true, mode: 'live', progress, actions: ['restart', 'stop'] });
   assert.deepEqual([refs.primaryBtn.hidden, refs.detailPrimaryBtn.hidden], [true, true]);
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(html, /<button class="btn" data-action="stop" data-f="stopBtn" hidden>停止<\/button>/);
   // Both kinds of channel that are not running offer 啟動 and sit in the
   // one group and under the one pill for channels that are not running.
@@ -2220,7 +2246,7 @@ test('the play link is on the row of a running channel in any mode, and not on o
 });
 
 test('every ref a view writes exists in its template: item, export row and track row', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fieldsOf = id => new Set([...templateHTML(html, id).matchAll(/data-f="([^"]+)"/g)].map(m => m[1]));
   const check = (tpl, minRefs, views) => {
     const inTemplate = fieldsOf(tpl);
@@ -2311,7 +2337,7 @@ test('a track row shows its identity and counts as text; a detail hides its trac
 });
 
 test("a detail's track table holds one tbody per track, and drops a track that is gone", () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const names = [...templateHTML(html, 'trackRowTpl').matchAll(/data-f="([^"]+)"/g)].map(m => m[1]);
   // The template as the page has it: a <tbody> that holds every ref.
   const clone = () => {
@@ -2883,7 +2909,7 @@ test('saving an edit of a stopped channel does not say it was restarted or appli
 // ── History ─────────────────────────────────────────────────────────────────
 
 test('the form offers all, limited and window, with the limits under limited alone', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fields = templateHTML(html, 'channelFieldsTpl');
   assert.equal(/name="keep_all_segments"/.test(html), false, 'the retired checkbox is gone');
   const select = fields.match(/<select name="history"[^>]*>([\s\S]*?)<\/select>/);
@@ -2892,8 +2918,8 @@ test('the form offers all, limited and window, with the limits under limited alo
   assert.deepEqual(options, [['all', '全部保留'], ['limited', '有上限'], ['window', '只保留直播視窗']], 'no inherit option in the template');
   const limits = fields.match(/data-role="history-limits"[^>]*>([\s\S]*?)<span class="hint">([^<]*)<\/span>/);
   assert.ok(limits, 'a limits block');
-  assert.match(limits[1], /<label>最長保存時間<[\s\S]*name="history_max_age"[^>]*placeholder="例如 168h"/);
-  assert.match(limits[1], /<label>容量上限<[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500 GiB"/);
+  assert.match(limits[1], /<label><span>最長保存時間<\/span>[\s\S]*name="history_max_age"[^>]*placeholder="例如 168h"/);
+  assert.match(limits[1], /<label><span>容量上限<\/span>[\s\S]*name="history_max_bytes"[^>]*placeholder="例如 500 GiB"/);
   assert.equal(limits[2], '超過保存時間或容量（先到者為準）的舊片段會被刪除；直播視窗內的片段一律保留。');
   assert.match(fields, /data-role="history-limits" hidden/, 'hidden until limited is chosen');
 });
@@ -2991,7 +3017,7 @@ test('the detail says what history the channel runs under, one limit alone shown
   assert.deepEqual(line({ mode: 'limited', max_age_seconds: 5400 }), { text: '上限 1 小時 30 分' });
   assert.deepEqual(view(diskStatus()).historyLine, { text: '' }, 'a status without history writes nothing');
 
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /歷史保留<\/span>\s*<span data-f="historyLine">/);
 });
 
@@ -3215,7 +3241,7 @@ test('the detail says what a limited channel has trimmed, and when it is over it
   assert.deepEqual(view(diskStatus()).historyTrimmed, HIDDEN, 'a status without history');
   assert.deepEqual(view(diskStatus()).historyOver, HIDDEN);
 
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /data-f="historyTrimmed"[^>]*>.*\n\s*<\/div>\s*<p class="note warn" data-f="historyOver"/);
 });
 
@@ -3435,7 +3461,7 @@ test('a confirmation paints above the drawers, which the edit form opens it over
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const z = sel => Number(new RegExp(`${sel.replace(/\./g, '\\.')}\\s*\\{[^}]*z-index:\\s*(\\d+)`).exec(css)?.[1]);
   assert.ok(z('.drawer-overlay.dialog') > z('.drawer-overlay'), 'same height, the drawer after it in the page would cover the question');
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(html, /class="drawer-overlay dialog" id="confirmOverlay"/);
 });
 
@@ -3495,7 +3521,7 @@ test('the summary says counts and rate as text, each a figure and its unit, in t
 
 test('the page leaves validation to the server, labels briefly, and stacks a header row on a phone', () => {
   const dir = `${__dirname}/static/admin`;
-  const html = fs.readFileSync(`${dir}/index.html`, 'utf8');
+  const html = pageHTML(fs.readFileSync(`${dir}/index.html`, 'utf8'));
   // A field the browser checks itself reports in the browser's own bubble;
   // an empty source URL has to read like any other error from the server.
   assert.doesNotMatch(html, /\s(required|pattern|minlength|maxlength)[\s=>]/);
@@ -3526,7 +3552,7 @@ test('mounting the fields gives each field and the label that names it the form\
 });
 
 test('the add and edit forms ask for the source URL first and the title second, the other fields in their order, and the first field is what an opened drawer focuses', () => {
-  const fields = templateHTML(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), 'channelFieldsTpl');
+  const fields = templateHTML(pageHTML(), 'channelFieldsTpl');
   const names = [];
   for (const m of fields.matchAll(/<(?:input|textarea|select)\b[^>]*\bname="(\w+)"/g)) if (!names.includes(m[1])) names.push(m[1]);
   assert.deepEqual(names, ['source_url', 'title', 'source_type', 'key_mode', 'content_keys', 'enable_playready', 'playready_license_url',
@@ -3540,7 +3566,7 @@ test('the add and edit forms ask for the source URL first and the title second, 
 });
 
 test('every text field, select and progress bar of the page has a name, and a visible label points at its field', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const fieldsTpl = templateHTML(html, 'channelFieldsTpl');
   // The shared fields: a label names the field it has data-for, which forms.js
   // turns into `for` with the id the form's prefix gives that field.
@@ -3623,7 +3649,7 @@ test('the options of a disabled segmented control read at 4.5:1 on what is behin
 
 test('the page words its Chinese with full-width brackets and colons, an em dash for no value and one middle dot', () => {
   const dir = `${__dirname}/static/admin`;
-  const files = ['index.html', ...fs.readdirSync(`${dir}/js`).map(f => `js/${f}`)];
+  const files = ['index.html', ...fs.readdirSync(`${dir}/js`, { withFileTypes: true }).filter(e => e.isFile()).map(e => `js/${e.name}`), 'js/i18n/zh-Hant.mjs'];
   const offences = [];
   for (const f of files) {
     let inComment = false;
@@ -3650,7 +3676,7 @@ test('the page words its Chinese with full-width brackets and colons, an em dash
   });
 
 test('the page has a place for every summary figure and filter count, and no other', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const keys = Object.keys(dashboard.summaryView(itemViewModule.summarize({})));
   const sums = [...html.matchAll(/data-sum="([\w.]+)"/g)].map(m => m[1]);
   const counts = [...html.matchAll(/data-count="(\w+)"/g)].map(m => `count.${m[1]}`);
@@ -3823,7 +3849,7 @@ test('the page keeps room for the toast at its end while the toast shows, as the
   assert.notEqual(room(), '');
   h.timers.forEach(t => t.fn());
   assert.equal(room(), '', 'a message that clears itself gives it back too');
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<div class="toast-room" id="toastRoom" aria-hidden="true"><\/div>\n<\/div>/, 'the last thing in the shell');
+  assert.match(pageHTML(), /<div class="toast-room" id="toastRoom" aria-hidden="true"><\/div>\n<\/div>/, 'the last thing in the shell');
 });
 
 test('announce writes the status region and nothing else, and says the same words again after a reset', () => {
@@ -4039,11 +4065,11 @@ test('api.js calls only endpoints the Go side serves, sends each its names, and 
 const diskStatus = (extra = {}) => ({ running: true, mode: 'live', actions: [], ...extra });
 
 test('a detail shows what its directory holds, 計算中 until it is measured, and 0 B for no Exports', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const item = templateHTML(html, 'channelItemTpl');
   assert.match(item, /磁碟用量/);
   assert.match(item, /<span data-f="diskMeasuring">計算中<\/span>/);
-  assert.match(item, /頻道資料 <span class="mono" data-f="diskData">/);
+  assert.match(item, /<span>頻道資料<\/span> <span class="mono" data-f="diskData">/);
   assert.match(item, /Export <span class="mono" data-f="diskExport">/);
 
   const measured = view(diskStatus({ disk: { data_bytes: 1572864, export_bytes: 2048 } }));
@@ -4088,14 +4114,14 @@ test('the page head says what the disk holds and has free, and 未知 where it c
   const failed = diskView(null);
   assert.deepEqual([failed.used.text, failed.free.text, failed.free.label, failed.leftovers], ['未知', '—', '磁碟剩餘', []]);
 
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(html, /id="diskUsed">—<\/span>磁碟已用/);
+  const html = pageHTML();
+  assert.match(html, /id="diskUsed">—<\/span><span>磁碟已用<\/span>/);
   assert.match(html, /id="diskFree">—<\/span><span id="diskFreeLabel">磁碟剩餘<\/span>/);
   assert.doesNotMatch(html, /已存<\/li>|data-sum="stored"/, 'the summary no longer says 已存');
 });
 
 function diskDom() {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const declared = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const nodes = new Map(Object.entries(itemTemplates(html)));
   const node = id => {
@@ -4130,7 +4156,7 @@ test('the leftover list is hidden when empty, and shows each directory with its 
     { name: 'old-c', size: '資料 1.5 KiB · Export 1.0 MiB' },
     { name: 'old-d', size: '0 B' },
   ]);
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<h2>已刪除頻道留下的資料<\/h2>/);
+  assert.match(pageHTML(), /<h2>已刪除頻道留下的資料<\/h2>/);
 });
 
 test('a leftover directory name is shown as text, and a row is reused while its directory stays', () => {
@@ -4174,7 +4200,7 @@ test('the low-space notice is hidden while the space is fine, absent, or the dis
   assert.deepEqual(diskView(diskAnswer([], { low_space: lowSpace('ok') })).lowSpace, { hidden: true });
   assert.deepEqual(diskView(diskAnswer([])).lowSpace, { hidden: true }, 'an answer without low_space');
   assert.deepEqual(diskView(null).lowSpace, { hidden: true });
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /<p class="note warn" id="lowSpaceNote" role="status" hidden><\/p>/);
+  assert.match(pageHTML(), /<p class="note warn" id="lowSpaceNote" role="status" hidden><\/p>/);
   assert.equal(lowNote(diskAnswer([], { low_space: lowSpace('ok') })).shown, false);
   assert.equal(lowNote(diskAnswer([])).shown, false);
   assert.equal(lowNote(null).shown, false);
@@ -4260,7 +4286,7 @@ test('an item says its ingest is held for low disk space and since when, and kee
   // Local June 8th of this year, so the short time carries no year whatever the clock.
   const since = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
   const hold = (extra = {}) => ({ reason: 'low_disk_space', since, free_bytes: 1, resume_at_bytes: 2, ...extra });
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="ingestHold" hidden><\/p>/);
 
   const plainItem = view(diskStatus());
@@ -4305,7 +4331,7 @@ test('a channel that failed to start says so in its detail, with the server word
   const at = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
   const lastYear = new Date(new Date().getFullYear() - 1, 11, 3, 9, 5).toISOString();
   const message = 'recover interrupted decryption: /data/c/periods/p0/audio_1 and the copy moved aside both exist';
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   assert.match(templateHTML(html, 'channelItemTpl'), /<p class="note warn" data-f="startFailure" hidden><\/p>/);
   const stopped = (extra = {}) => ({ running: false, stopped: false, actions: ['restart', 'delete'], ...extra });
 
@@ -4372,11 +4398,13 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   const drawn = [], disks = [], shown = [], cleared = [], said = [], seen = {};
   let opts = null, diskCall = async () => diskAnswer([]);
   const node = () => Object.assign(fakeEl(), { querySelector: () => null });
-  const document = { getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener() {} };
+  // main.js writes the page's words in at start-up: the document has a root element and nothing with a key to fill.
+  const document = { getElementById: node, querySelector: node, querySelectorAll: () => [], documentElement: {}, createElement: fakeEl, hidden: false, addEventListener() {} };
   const noop = () => {};
   harness('admin/js/main.js', {
-    document,
+    document, ...pageGlobals(),
     imports: {
+      './i18n.mjs': i18nNs, './lang.mjs': langNs,
       './api.js': {
         listChannels: async signal => { seen.channels = signal; return { c: { config: {}, status: { running: false } } }; },
         listExports: async () => [],
@@ -4387,7 +4415,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop },
       './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop },
       './dialog.js': { confirmAction: noop, initDialog: noop },
       './disk.js': { renderDisk: d => disks.push(d) },
       './toast.js': { announce: text => said.push(text), clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
@@ -4426,7 +4454,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
 });
 
 test('only a message, a notice and the status region are live: no element whose text follows a poll is', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   // The toast is the one aria-live; the low-space notice and the announcement
   // region are the only role=status.
   assert.deepEqual([...html.matchAll(/<[^>]*\baria-live="[^"]*"[^>]*>/g)].map(m => m[0].match(/id="(\w+)"/)[1]), ['msg']);
@@ -4514,7 +4542,7 @@ test("a row's progress bar lies under its words at the cell's whole width, and i
   assert.match(narrow, /\n  \.r-figs \.r-head \.prog-bar \{ min-width: 96px; \}/, 'the words of a phone row can be short');
   assert.doesNotMatch(narrow, /\.r-head \{[^}]*flex-direction/, 'and on a phone too it is under them');
   // Both are in the one cell, so the bar is as wide as that cell and no wider.
-  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpl = pageHTML();
   const cell = tpl.slice(tpl.indexOf('data-f="cellHead"'), tpl.indexOf('data-f="cellStored"'));
   assert.deepEqual(['data-f="progBar"', 'data-f="progMain"'].map(ref => [cell.split(ref).length, tpl.split(ref).length]), [[2, 2], [2, 2]]);
 });
@@ -4532,7 +4560,7 @@ test("the per-track table's box hides its edge glow with the colour of the open 
     ['left', 'var(--scroll-glow)', 'scroll'], ['right', 'var(--scroll-glow)', 'scroll'],
   ]);
   // A detail, and so the table, is only ever shown in an open row.
-  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpl = pageHTML();
   assert.equal(tpl.split('tracks-scroll').length - 1, 1);
   assert.ok(tpl.indexOf('tracks-scroll') > tpl.indexOf('<div class="ch-detail" data-f="detail" hidden>') && tpl.indexOf('tracks-scroll') < tpl.indexOf('</article>'));
 });
@@ -4549,7 +4577,7 @@ test("a detail takes the row's whole width: two halves on a wide screen, one col
   assert.match(wide, /\.ch-more > :nth-child\(1 of :not\(\[hidden\]\)\) \{ padding-top: 0; border-top: none; \}/);
   assert.match(mid, /\.ch-more > :nth-child\(1 of :not\(\[hidden\]\)\) \{ padding-top: 10px; border-top: 1px solid var\(--border-subtle\); \}/);
   // The two halves are the detail's only children, so every ref is in one of them.
-  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const tpl = pageHTML();
   const detail = tpl.slice(tpl.indexOf('<div class="ch-detail"'), tpl.indexOf('</article>'));
   const depth1 = [];
   let depth = 0;
@@ -4780,7 +4808,7 @@ test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
 // index.html. A target for a click has a closest() that answers for the
 // selectors it is asked: a button or a link, or nothing.
 function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } = {}) {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const tpls = itemTemplates(html);
   const els = {};
   const list = fakeEl();
@@ -4793,7 +4821,7 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   list.querySelector = sel => (sel === '.ch-item:not(.leaving)' ? list.children.find(c => c.dataset.channelId !== undefined && !c.classList.contains('leaving')) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
   const node = id => (els[id] ||= Object.assign(fakeEl(), { querySelector: () => null, value: '' }));
   const document = {
-    hidden: false, activeElement: null, addEventListener() {},
+    hidden: false, activeElement: null, addEventListener() {}, querySelectorAll: () => [], documentElement: {},
     getElementById: id => (tpls[id] || (id === 'channelList' ? list : node(id))),
     querySelector: () => node('any'), createElement: tag => Object.assign(fakeEl(tag), { querySelector: () => null }),
   };
@@ -4811,12 +4839,12 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   let opts = null, polls = 0;
   const said = [];
   harness('admin/js/main.js', {
-    document,
+    document, ...pageGlobals(),
     imports: {
-      './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
+      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
       './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
       './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: (...a) => said.push(a) },
     },
   });
@@ -5009,7 +5037,7 @@ test('a click on a column header reorders the rows inside each group, and a poll
 test('the column header shows while there are rows, and hides when the list is empty or the filter leaves none', () => {
   const page = rowsPage();
   assert.equal(page.header.hidden, true, 'hidden to start with, as index.html has it');
-  assert.match(fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8'), /id="channelCols" hidden>/);
+  assert.match(pageHTML(), /id="channelCols" hidden>/);
   page.poll(rowsData());
   assert.equal(page.header.hidden, false);
   page.search('zzz');
@@ -5027,7 +5055,7 @@ test('with no channels the summary, search, filters and header add button are hi
   assert.deepEqual(plain(dashboard.chromeView(null)), { summary: { hidden: false }, toolbar: { hidden: false }, headerAdd: { hidden: false } });
   assert.deepEqual(plain(dashboard.chromeView(1)), plain(dashboard.chromeView(null)));
   assert.deepEqual(plain(dashboard.chromeView(0)), { summary: { hidden: true }, toolbar: { hidden: true }, headerAdd: { hidden: true } });
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   for (const tag of ['<ul class="summary" id="summary"', '<div class="toolbar" id="toolbar"', '<button class="btn btn-primary btn-lg" id="openAdd"']) {
     assert.ok(html.includes(tag), tag);
   }
@@ -5056,14 +5084,14 @@ test('with no channels the summary, search, filters and header add button are hi
 });
 
 test('the page gives the row its words: a toggle, a column header of buttons, and a note that closes with the row', () => {
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  const html = pageHTML();
   const tpl = templateHTML(html, 'channelItemTpl');
   assert.match(tpl, /<button type="button" class="r-toggle" data-f="toggle" aria-expanded="false">/);
   assert.match(tpl, /<div class="ch-detail" data-f="detail" hidden>/, 'a closed detail is hidden');
   // Each figure cell names itself for a screen reader, the header having the visible names.
   for (const name of ['擷取速率', '頻寬', '已存', '已執行']) assert.match(tpl, new RegExp(`<span class="vh">${name} </span>`), name);
   const cols = html.match(/<div class="ch-cols"[\s\S]*?<\/div>/)[0];
-  assert.deepEqual([...cols.matchAll(/data-sort="(\w+)" aria-sort="none">([^<]+)</g)].map(m => [m[1], m[2]]),
+  assert.deepEqual([...cols.matchAll(/data-sort="(\w+)" aria-sort="none"><span>([^<]+)<\/span></g)].map(m => [m[1], m[2]]),
     [['name', '頻道'], ['rate', '擷取速率'], ['bw', '頻寬'], ['stored', '已存']]);
   // The stylesheet: the sentence goes while the row is open, the chevron turns, and the turn is not forced on those who ask for less motion.
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
@@ -5311,9 +5339,9 @@ test('the toast keeps its words while it fades out and loses them after, and a n
 test('a form that is submitting says so on itself, and the stylesheet draws the spinner on the submit button of a busy form', () => {
   const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /form\[aria-busy="true"\] \.btn\[type="submit"\]/);
-  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
-  assert.match(html, /<p class="empty"><span class="spin" aria-hidden="true"><\/span>載入中…<\/p>/);
-  assert.match(html, /id="exportLoading"><span class="spin" aria-hidden="true"><\/span>檢查中…<\/p>/);
+  const html = pageHTML();
+  assert.match(html, /<p class="empty"><span class="spin" aria-hidden="true"><\/span><span>載入中…<\/span><\/p>/);
+  assert.match(html, /id="exportLoading"><span class="spin" aria-hidden="true"><\/span><span>檢查中…<\/span><\/p>/);
 });
 
 test('the stylesheet fades overlays and the toast both ways with transitions, takes no clicks while they leave, and switches every motion off for reduced motion', () => {
@@ -5356,6 +5384,1035 @@ test('the stylesheet fades overlays and the toast both ways with transitions, ta
     ':is(.btn[aria-busy="true"], form[aria-busy="true"] .btn[type="submit"])::after',
     'progress.prog-bar:indeterminate',
   ].sort());
+});
+
+// ── Interface languages ─────────────────────────────────────────────────────
+// The admin page's words are one catalogue (js/i18n/zh-Hant.mjs), looked up
+// through t() from js/i18n.mjs when they are used. The tests above run in
+// zh-Hant, the default, and assert its words as they always were. These tests
+// hold the catalogues to their shape: no Chinese or Japanese outside them, a
+// text for every key the markup or the code names, no key nobody uses, the
+// shared modules in step with the player's copies, and each sentence that
+// takes values said whole, in each of the three languages.
+const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
+const ADMIN_DIR = `${__dirname}/static/admin`;
+const CATALOGUE_FILE = `${ADMIN_DIR}/js/i18n/zh-Hant.mjs`;
+const CATALOGUE_FILES = ['zh-Hant', 'en', 'ja'].map(code => `${ADMIN_DIR}/js/i18n/${code}.mjs`);
+// The interface language is a module-level setting: a test that changes it, and one
+// that fails half way, must not leave the next in English.
+afterEach(() => i18nNs.setLanguage('zh-Hant'));
+const adminScripts = () => {
+  const found = [];
+  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).forEach(e => {
+    const path = `${dir}/${e.name}`;
+    if (e.isDirectory()) walk(path); else if (/\.(js|mjs)$/.test(e.name)) found.push(path);
+  });
+  walk(`${ADMIN_DIR}/js`);
+  return found;
+};
+const codeScripts = () => adminScripts().filter(f => !CATALOGUE_FILES.includes(f));
+const rawIndexHTML = () => fs.readFileSync(`${ADMIN_DIR}/index.html`, 'utf8');
+// The keys the markup names: data-t="key" for text, data-t-<attribute>="key" for an attribute.
+const markupKeys = () => [...rawIndexHTML().matchAll(/\bdata-t(?:-[\w-]+)?="([^"]+)"/g)].map(m => m[1]);
+// The keys the code names outright: t('key' or inEveryLanguage('key'.
+const codeKeys = () => codeScripts().flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/\b(?:t|inEveryLanguage)\(\s*'([^']+)'/g)].map(m => m[1]));
+// Keys the code builds from a code the server or the page names: `<table>:<code>`.
+// Each table has one lookup, found in the code by the pattern given here.
+const TABLE_LOOKUPS = {
+  mode: /codeText\('mode'/, media: /codeText\('media'/, reason: /codeText\('reason'/, failure: /codeText\('failure'/,
+  exportState: /codeText\('exportState'/, error: /codeText\('error'/, field: /codeText\('field'/, keyModeDesc: /codeText\('keyModeDesc'/,
+  decrypt: /codeText\('decrypt'/, sourceError: /codeText\('sourceError'/, segStage: /codeText\('segStage'/, origin: /codeText\('origin'/,
+  hold: /codeText\('hold'/, group: /t\(`group:\$\{key\}`\)/,
+};
+
+test('no Chinese or Japanese is left in the markup, the stylesheet or the code outside the zh-Hant and ja catalogues', () => {
+  const files = adminScripts();
+  assert.ok(files.length > 15 && files.includes(CATALOGUE_FILE), 'the admin scripts were found');
+  assert.equal(files.filter(f => CATALOGUE_FILES.includes(f)).length, 3, 'and the three catalogues');
+  const own = CATALOGUE_FILES.filter(f => !f.endsWith('/en.mjs'));
+  const left = [...files.filter(f => !own.includes(f)), `${ADMIN_DIR}/index.html`, `${ADMIN_DIR}/admin.css`].filter(f => CJK.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(left, []);
+  for (const f of own) assert.ok(CJK.test(fs.readFileSync(f, 'utf8')), `${f} is where its words are`);
+});
+
+test('every key the markup or the code names has a text, and the filler and the lookup throw for one that has none', () => {
+  const keys = markupKeys();
+  assert.ok(keys.length > 100, 'the markup names its keys');
+  for (const key of [...keys, ...codeKeys()]) assert.ok(Object.hasOwn(zhWords, key), `no text for ${key}`);
+  // The templates are read by the same rule: the keys inside a <template> are among those above, and
+  // main.js fills each template's content (the test after this one).
+  const templates = [...rawIndexHTML().matchAll(/<template id="[^"]+">([\s\S]*?)<\/template>/g)].map(m => m[1]);
+  assert.ok(templates.length >= 5 && templates.some(tpl => /\bdata-t(?:-[\w-]+)?="/.test(tpl)), 'the templates carry keys');
+  const { fillTexts, t, setLanguage, language, LANGUAGES } = i18nNs;
+  const element = (name, value) => ({ getAttributeNames: () => [name], getAttribute: () => value, setAttribute() {}, textContent: '' });
+  assert.throws(() => fillTexts({ querySelectorAll: () => [element('data-t', 'noSuchKey')] }), /noSuchKey/);
+  assert.throws(() => fillTexts({ querySelectorAll: () => [element('data-t-title', 'noSuchKey')] }), /noSuchKey/);
+  assert.throws(() => t('noSuchKey'), /noSuchKey/);
+  assert.throws(() => setLanguage('fr'), /fr/);
+  assert.equal(language(), 'zh-Hant', 'a refused language changes nothing');
+  assert.deepEqual([...LANGUAGES], ['zh-Hant', 'en', 'ja']);
+  // The filler writes the words in: the text, and an attribute.
+  const written = { text: null, attrs: {} };
+  const both = {
+    getAttributeNames: () => ['data-t', 'data-t-aria-label', 'class'], getAttribute: n => ({ 'data-t': 'cancel', 'data-t-aria-label': 'close' })[n],
+    setAttribute: (n, v) => { written.attrs[n] = v; }, set textContent(v) { written.text = v; },
+  };
+  fillTexts({ querySelectorAll: () => [both] });
+  assert.deepEqual(written, { text: zhWords.cancel, attrs: { 'aria-label': zhWords.close } });
+});
+
+test('main.js writes the words into the page and into every template at start-up, and sets the language of the page', () => {
+  const noop = () => {};
+  const node = () => Object.assign(fakeEl(), { querySelector: () => null });
+  const filled = [];
+  const content = { querySelectorAll: () => [{ getAttributeNames: () => ['data-t'], getAttribute: () => 'cancel', set textContent(v) { filled.push(v); } }] };
+  const documentElement = {};
+  const document = {
+    getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener: noop, documentElement,
+    querySelectorAll: sel => (sel === 'template' ? [{ content }] : []), querySelectorAllCalls: 0,
+  };
+  harness('admin/js/main.js', {
+    document, ...pageGlobals(),
+    imports: {
+      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
+      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
+      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+    },
+  });
+  assert.deepEqual(filled, [zhWords.cancel], 'the template content was filled once, in the default language');
+  assert.equal(documentElement.lang, 'zh-Hant');
+  assert.equal(document.title, zhWords.pageTitle);
+});
+
+test('every catalogue key is used: named by the markup or the code, or looked up by a table whose one lookup is in the code', () => {
+  const sources = codeScripts().map(f => fs.readFileSync(f, 'utf8')).join('\n');
+  const named = new Set([...markupKeys(), ...codeKeys()]);
+  for (const [table, lookup] of Object.entries(TABLE_LOOKUPS)) assert.match(sources, lookup, `${table}: the code has no lookup of it`);
+  const dead = Object.keys(zhWords).filter(key => !named.has(key) && !TABLE_LOOKUPS[key.slice(0, key.indexOf(':'))]);
+  assert.deepEqual(dead, [], 'keys nothing uses');
+  for (const key of Object.keys(zhWords)) assert.ok(['string', 'function'].includes(typeof zhWords[key]), `${key} is a string or a function`);
+  // The tables that follow the server's codes hold only codes the server has, written as it writes them.
+  const codes = table => Object.keys(zhWords).filter(k => k.startsWith(`${table}:`)).map(k => k.slice(table.length + 1));
+  const serverErrors = new Set(names.errors.map(errorKey));
+  const exportCodes = new Set([...names.export_reason_codes, ...names.export_failure_codes]);
+  for (const code of codes('error')) assert.ok(serverErrors.has(code) || code === 'unauthorized' || !code.includes('/') , `error:${code} is not a code the Go side defines`);
+  for (const table of ['reason', 'failure']) for (const code of codes(table)) assert.ok(exportCodes.has(code), `${table}:${code} is not an Export code of the Go side`);
+  assert.deepEqual(codes('exportState').sort(), [...names.export_states].sort());
+  for (const mode of names.modes) assert.ok(codes('mode').includes(mode), `mode:${mode}`);
+});
+
+test('the admin page keeps its own copies of i18n.mjs and lang.mjs in step with the player', () => {
+  // The pages are served from different roots, so each has its own copy. What may differ: the header
+  // comment, and the catalogues the language table imports (each page has its own).
+  const normalise = text => text
+    .replace(/^(\/\/[^\n]*\n)+/, '')
+    .replace(/^import \w+ from '\.\/i18n\/[^']+';\n/gm, '')
+    .replace(/^const CATALOGUES = \{[^}]*\};$/m, 'const CATALOGUES = {...};');
+  for (const file of ['i18n.mjs', 'lang.mjs']) {
+    const admin = fs.readFileSync(`${ADMIN_DIR}/js/${file}`, 'utf8');
+    const player = fs.readFileSync(`${__dirname}/static/player/${file}`, 'utf8');
+    assert.ok(normalise(admin).length > 400, `${file} was read`);
+    assert.equal(normalise(admin), normalise(player), `${file} differs from the player's`);
+  }
+});
+
+// Each sentence of the catalogue that takes values, called with real values, and what it says whole: the
+// strings the page produced before its words moved into the catalogue.
+const SENTENCES = {
+  diskFreeLabelOf: [[['500 GiB'], '磁碟剩餘（共 500 GiB）']],
+  leftoverBoth: [[['1.0 KiB', '2.0 KiB'], '資料 1.0 KiB · Export 2.0 KiB']],
+  leftoverExport: [[['2.0 KiB'], 'Export 2.0 KiB']],
+  lowSpaceWarn: [[['12 GiB', '20 GiB'], '磁碟空間偏低：剩餘 12 GiB，低於警告門檻 20 GiB'], [['', '20 GiB'], '磁碟空間偏低：低於警告門檻 20 GiB']],
+  lowSpaceHeld: [
+    [['1.0 GiB', '5.0 GiB'], '磁碟空間不足（剩餘 1.0 GiB），所有頻道已暫停擷取。已存內容仍可播放，不會刪除任何資料。剩餘空間回到 5.0 GiB 後自動恢復。'],
+    [['', '5.0 GiB'], '磁碟空間不足，所有頻道已暫停擷取。已存內容仍可播放，不會刪除任何資料。剩餘空間回到 5.0 GiB 後自動恢復。'],
+  ],
+  playlistsEnded: [[['1', '3'], '已結束 1/3 個播放清單']],
+  ingestHeld: [[['磁碟空間不足', '12-22 15:25'], '擷取暫停：磁碟空間不足（自 12-22 15:25 起）'], [['', ''], '擷取暫停']],
+  startFailed: [[['12-22 15:25'], '上次啟動失敗（12-22 15:25）'], [[''], '上次啟動失敗']],
+  interfaceLanguageIs: [[['繁體中文'], '介面語言：繁體中文']],
+  warnCount: [[[3], '3 則警告']],
+  quantity: [[['3.2', '段/秒'], '3.2 段/秒'], [['1.3', 'MiB/秒'], '1.3 MiB/秒']],
+  unitBytesPerSec: [[['MiB'], 'MiB/秒']],
+  unitSegments: [[[75], '段']],
+  unitSegmentsPct: [[[42], '段（42%）']],
+  unitSegmentsOfTotal: [[['1,200'], '/ 1,200 段']],
+  unitSegmentsBytes: [[['3.0 GiB'], '段 · 3.0 GiB']],
+  progVodDone: [[['3.0 GiB'], '完成 · 3.0 GiB']],
+  progProcessed: [[['3.0 GiB'], '已處理 3.0 GiB']],
+  processedSegments: [[['75'], '已處理 75 段']],
+  rateWithBytes: [[['3.2 段/秒', '1.3 MiB/秒'], '3.2 段/秒（1.3 MiB/秒）']],
+  etaRemaining: [[['5 分'], '剩餘約 5 分']],
+  queueDepth: [[['4'], '佇列 4']],
+  uptime: [[['2 小時 5 分'], '已執行 2 小時 5 分']],
+  segmentsDropped: [[['2'], '已放棄 2 段']],
+  segmentsFailed: [[['3'], '失敗 3 次']],
+  durSeconds: [[[45], '45 秒']],
+  durDays: [[[2], '2 天']],
+  durDaysHours: [[[2, 3], '2 天 3 小時']],
+  durHours: [[[3], '3 小時']],
+  durHoursMinutes: [[[3, 20], '3 小時 20 分']],
+  durMinutes: [[[5], '5 分']],
+  historyLimited: [[[['7 天', '500 GiB']], '上限 7 天 · 500 GiB'], [[['500 GiB']], '上限 500 GiB']],
+  historyTrimmed: [[['3', '1.0 GiB'], '已刪除 3 個舊片段（1.0 GiB）']],
+  tracksSummary: [[[2], '每軌明細（2）']],
+  exportsSummary: [[[1], '匯出檔案（1）']],
+  keysSummary: [[[2], '解密金鑰（2）']],
+  technicalDetail: [[['boom'], '技術細節：boom']],
+  decryptLine: [
+    [['1', 'video', '缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。', ['k1', 'k2']],
+      '解密警告（時段 1、軌道群組 video）：缺少這些 KID 的解密金鑰，內容維持加密或被略過。請在下方的「解密金鑰」新增。（KID：k1、k2）'],
+    [['', '', '無法解密。', []], '解密警告：無法解密。'],
+  ],
+  segmentErrorLine: [[['下載片段失敗', 'v1', 7], '最近一次片段錯誤：下載片段失敗（v1 #7）'], [['處理片段失敗', '', 0], '最近一次片段錯誤：處理片段失敗']],
+  vodWarningFailed: [[[2], '轉成 VOD 失敗，過程中有 2 個問題。']],
+  vodWarningDone: [[[2], '已轉成 VOD，但過程中有 2 個問題，部分內容可能無法播放，或在重啟後遺失。']],
+  askActionTitle: [[['重啟', '體育台'], '重啟「體育台」？']],
+  stopTitle: [[['體育台'], '停止「體育台」？']],
+  vodTitle: [[['體育台'], '把「體育台」轉成 VOD？']],
+  vodRetryTitle: [[['體育台'], '再試一次把「體育台」轉成 VOD？']],
+  restoreTitle: [[['體育台'], '把「體育台」還原成直播？']],
+  restartNote: [[[['來源 URL', '最長保存時間']], '儲存後會重啟此頻道（來源 URL、最長保存時間 已變更），播放會短暫中斷。']],
+  channelAdded: [[['體育台'], '已新增頻道「體育台」']],
+  savedRestartedFields: [[[['來源 URL']], '已儲存並重啟（來源 URL 已變更）']],
+  fixField: [[['無法儲存', '來源 URL'], '無法儲存：請修正「來源 URL」。']],
+  keysAdded: [[[2], '已新增 2 把金鑰']],
+  saveDeleteTitle: [[['體育台'], '儲存「體育台」並刪除舊片段？']],
+  historyToLimited: [
+    [[false], '「保留多少歷史」改為「有上限」：頻道重新啟動後，約一分鐘內就會刪除超過上限的舊片段。'],
+    [[true], '「保留多少歷史」改為「有上限」：這個設定會在頻道還原成直播後生效，之後約一分鐘內就會刪除超過上限的舊片段。'],
+  ],
+  historyLowered: [
+    [[false], '降低上限：頻道重新啟動後，約一分鐘內就會刪除超過新上限的舊片段。'],
+    [[true], '降低上限：這個設定會在頻道還原成直播後生效，之後約一分鐘內就會刪除超過新上限的舊片段。'],
+  ],
+  historyToWindow: [
+    [[false], '「保留多少歷史」改為「只保留直播視窗」：頻道重新啟動後，一存入新片段就會刪除直播視窗以外的舊片段。'],
+    [[true], '「保留多少歷史」改為「只保留直播視窗」：這個設定會在頻道還原成直播後生效，之後一存入新片段就會刪除直播視窗以外的舊片段。'],
+  ],
+  exportLimitsSummary: [[[3], '匯出限制（3）']],
+  holeLine: [[['v1', 'p1', '1,000', '#3–5、#9'], '軌道 v1，時段 p1：缺 1,000 段（#3–5、#9）'], [['v1', '', '2', '#3'], '軌道 v1：缺 2 段（#3）']],
+  holeRanges: [[[['#3–5', '#9'], false], '#3–5、#9'], [[['#1', '#2'], true], '#1、#2…']],
+  sizeLine: [[['2.0 GiB', '10 GiB'], '預估最多 2.0 GiB · 可用空間 10 GiB'], [['2.0 GiB', ''], '預估最多 2.0 GiB · 可用空間未知']],
+  estimatedMax: [[['2.0 GiB'], '預估最多 2.0 GiB']],
+  segmentCount: [[['1,800'], '1,800 段']],
+  optionMuxed: [[['AAC'], '影音合封（內嵌音訊 AAC）'], [[''], '影音合封（內嵌音訊）']],
+  includedLine: [[['影像', '', '1080p · H.264 · v1080'], '影像：1080p · H.264 · v1080'], [['音訊', 'v-mux', '英文 · AAC'], '音訊（內嵌於 v-mux）：英文 · AAC']],
+  exportLineRunning: [[[42, '1.0 GiB', '2.0 GiB'], '匯出中 42% · 1.0 GiB / 2.0 GiB']],
+  exportLineDone: [[['2.0 KiB'], '匯出完成 · 2.0 KiB']],
+  exportLineFailed: [[['磁碟已滿，請釋出空間後重新匯出'], '匯出失敗：磁碟已滿，請釋出空間後重新匯出']],
+  exportLineOther: [[['排隊中'], '匯出排隊中']],
+  exportFailedUnknown: [[['x'], '未知錯誤（x）']],
+  sentenceList: [[[['甲', '乙']], '甲；乙']],
+  reasonAt: [[['不支援的編碼', 'v1', 'p1'], '不支援的編碼（軌道 v1、時段 p1）'], [['x', 'v1', ''], 'x（軌道 v1）'], [['x', '', 'p1'], 'x（時段 p1）']],
+  exportCancelBody: [[['a.mp4'], '「a.mp4」已寫入的部分會刪除，要再匯出得從頭開始。']],
+  exportDeleteBody: [[['a.mp4'], '「a.mp4」會從磁碟移除，無法復原。']],
+  pollBadResponse: [[['HTTP 502'], 'gateway 回應異常（HTTP 502）']],
+  causeWithDetail: [[['無法取得頻道狀態', 'boom'], '無法取得頻道狀態：boom']],
+  willRetry: [[['取得頻道狀態逾時'], '取得頻道狀態逾時，將持續重試…']],
+  'error:content_keys/malformed_key': [[[1], '第 1 組金鑰格式不正確：每行一組 kid:key，各 32 位十六進位。']],
+  'error:content_keys/duplicate_kid': [[[3], '第 3 組金鑰的 KID 和前面重複。']],
+  'error:content_keys/key_exists': [[[2], '第 2 組金鑰的 KID 已經有金鑰，不能更改。']],
+  withLead: [[['重啟失敗', '找不到這個頻道，可能已經被刪除。'], '重啟失敗：找不到這個頻道，可能已經被刪除。']],
+  leadOnly: [[['重啟失敗'], '重啟失敗。']],
+};
+
+test('every sentence of the catalogue that takes values says, whole, what the page said before', () => {
+  const functions = Object.keys(zhWords).filter(k => typeof zhWords[k] === 'function').sort();
+  assert.ok(functions.length > 60, 'the functions were found');
+  assert.deepEqual(Object.keys(SENTENCES).sort(), functions, 'a function of the catalogue has no sample, or a sample has no function');
+  for (const [key, cases] of Object.entries(SENTENCES)) {
+    for (const [args, expected] of cases) assert.equal(i18nNs.t(key, ...args), expected, `${key}(${JSON.stringify(args)})`);
+  }
+});
+
+// ── The three languages of the admin page ───────────────────────────────────
+// en and ja have the keys of zh-Hant, in the same shapes; what they say is held
+// whole, below, for every sentence that takes values and for the page's rows.
+const loadCatalogues = async () => ({
+  'zh-Hant': zhWords,
+  en: (await import('./static/admin/js/i18n/en.mjs')).default,
+  ja: (await import('./static/admin/js/i18n/ja.mjs')).default,
+});
+// A function of the catalogue called with real values, for each language that
+// takes them. [args, en, ja] and, where a value passed in is itself a word of
+// the interface (a label, a lead), [args, en, ja, jaArgs]. A count a sentence
+// pluralises on follows the formatted number it prints, as the page passes it.
+const SAY = {
+  diskFreeLabelOf: [[['500 GiB'], 'Disk free (of 500 GiB)', 'ディスク空き（総容量 500 GiB）']],
+  leftoverBoth: [[['1.0 KiB', '2.0 KiB'], 'Data 1.0 KiB · Export 2.0 KiB', 'データ 1.0 KiB · Export 2.0 KiB']],
+  leftoverExport: [[['2.0 KiB'], 'Export 2.0 KiB', 'Export 2.0 KiB']],
+  lowSpaceWarn: [
+    [['12 GiB', '20 GiB'], 'Low disk space: 12 GiB free, below the warning threshold of 20 GiB', 'ディスクの空き容量が少なくなっています：空き 12 GiB、警告のしきい値 20 GiB を下回っています'],
+    [['', '20 GiB'], 'Low disk space: below the warning threshold of 20 GiB', 'ディスクの空き容量が少なくなっています：警告のしきい値 20 GiB を下回っています'],
+  ],
+  lowSpaceHeld: [
+    [['1.0 GiB', '5.0 GiB'], 'Not enough disk space (1.0 GiB free), so ingest is paused on all channels. Stored content stays playable and nothing is deleted. Ingest resumes automatically once free space is back to 5.0 GiB.',
+      'ディスクの空き容量が不足しています（空き 1.0 GiB）。すべてのチャンネルの取得を一時停止しました。保存済みのコンテンツは再生でき、データは削除されません。空き容量が 5.0 GiB に戻ると自動で再開します。'],
+    [['', '5.0 GiB'], 'Not enough disk space, so ingest is paused on all channels. Stored content stays playable and nothing is deleted. Ingest resumes automatically once free space is back to 5.0 GiB.',
+      'ディスクの空き容量が不足しています。すべてのチャンネルの取得を一時停止しました。保存済みのコンテンツは再生でき、データは削除されません。空き容量が 5.0 GiB に戻ると自動で再開します。'],
+  ],
+  playlistsEnded: [[['1', '3', 3], '1/3 playlists ended', '終了したプレイリスト 1/3'], [['1', '1', 1], '1/1 playlist ended', '終了したプレイリスト 1/1']],
+  ingestHeld: [
+    [['low disk space', '12-22 15:25'], 'Ingest paused: low disk space (since 12-22 15:25)', '取得を一時停止：ディスク容量不足（12-22 15:25 から）', ['ディスク容量不足', '12-22 15:25']],
+    [['', ''], 'Ingest paused', '取得を一時停止'],
+  ],
+  startFailed: [[['12-22 15:25'], 'Last start failed (12-22 15:25)', '前回の起動に失敗（12-22 15:25）'], [[''], 'Last start failed', '前回の起動に失敗']],
+  interfaceLanguageIs: [[['English'], 'Interface language: English', '表示言語：English']],
+  warnCount: [[[1], '1 warning', '警告 1 件'], [[2], '2 warnings', '警告 2 件']],
+  quantity: [[['3.2', 'seg/s'], '3.2 seg/s', '3.2 セグメント/秒', ['3.2', 'セグメント/秒']]],
+  unitBytesPerSec: [[['MiB'], 'MiB/s', 'MiB/秒']],
+  unitSegments: [[[1], 'segment', 'セグメント'], [[75], 'segments', 'セグメント']],
+  unitSegmentsPct: [[[30, 4000], 'segments (30%)', 'セグメント（30%）'], [[100, 1], 'segment (100%)', 'セグメント（100%）']],
+  unitSegmentsOfTotal: [[['1,200', 1200], '/ 1,200 segments', '/ 1,200 セグメント'], [['1', 1], '/ 1 segment', '/ 1 セグメント']],
+  unitSegmentsBytes: [[['3.0 GiB', 75], 'segments · 3.0 GiB', 'セグメント · 3.0 GiB'], [['2.0 KiB', 1], 'segment · 2.0 KiB', 'セグメント · 2.0 KiB']],
+  progVodDone: [[['1,200'], 'Done · 1,200', '完了 · 1,200']],
+  progProcessed: [[['1,200'], 'Processed 1,200', '処理済み 1,200']],
+  processedSegments: [[['48,213', 48213], 'Processed 48,213 segments', '処理済み 48,213 セグメント'], [['1', 1], 'Processed 1 segment', '処理済み 1 セグメント']],
+  rateWithBytes: [[['3.2 seg/s', '1.3 MiB/s'], '3.2 seg/s (1.3 MiB/s)', '3.2 セグメント/秒（1.3 MiB/秒）', ['3.2 セグメント/秒', '1.3 MiB/秒']]],
+  etaRemaining: [[['5 min'], 'About 5 min left', '残り約 5 分', ['5 分']]],
+  queueDepth: [[['4'], 'Queue 4', 'キュー 4']],
+  uptime: [[['2 h 5 min'], 'Uptime 2 h 5 min', '稼働時間 2 時間 5 分', ['2 時間 5 分']]],
+  segmentsDropped: [[['1', 1], 'Dropped 1 segment', '1 セグメントを破棄'], [['2', 2], 'Dropped 2 segments', '2 セグメントを破棄']],
+  segmentsFailed: [[['1', 1], 'Failed 1 time', '1 回失敗'], [['3', 3], 'Failed 3 times', '3 回失敗']],
+  durSeconds: [[[45], '45 s', '45 秒']],
+  durDays: [[[2], '2 d', '2 日']],
+  durDaysHours: [[[2, 3], '2 d 3 h', '2 日 3 時間']],
+  durHours: [[[3], '3 h', '3 時間']],
+  durHoursMinutes: [[[3, 5], '3 h 5 min', '3 時間 5 分']],
+  durMinutes: [[[5], '5 min', '5 分']],
+  historyLimited: [[[['7 d', '500 GiB']], 'Limit 7 d · 500 GiB', '上限 7 日 · 500 GiB', [['7 日', '500 GiB']]], [[['500 GiB']], 'Limit 500 GiB', '上限 500 GiB']],
+  historyTrimmed: [[['1', '1.0 GiB', 1], 'Deleted 1 old segment (1.0 GiB)', '古いセグメントを 1 個削除（1.0 GiB）'], [['3', '1.0 GiB', 3], 'Deleted 3 old segments (1.0 GiB)', '古いセグメントを 3 個削除（1.0 GiB）']],
+  tracksSummary: [[[2], 'Per-track details (2)', 'トラック別の詳細（2）']],
+  exportsSummary: [[[1], 'Exports (1)', 'エクスポートファイル（1）']],
+  keysSummary: [[[2], 'Decryption keys (2)', '復号キー（2）']],
+  technicalDetail: [[['boom'], 'Technical details: boom', '技術的な詳細：boom']],
+  decryptLine: [
+    [['1', 'video', 'The decryption keys for these KIDs are missing.', ['k1', 'k2']], 'Decryption warning (period 1, track group video): The decryption keys for these KIDs are missing. (KID: k1, k2)',
+      '復号の警告（ピリオド 1、トラックグループ video）：これらの KID の復号キーがありません。（KID：k1、k2）', ['1', 'video', 'これらの KID の復号キーがありません。', ['k1', 'k2']]],
+    [['', '', 'The content cannot be decrypted.', []], 'Decryption warning: The content cannot be decrypted.', '復号の警告：復号できません。', ['', '', '復号できません。', []]],
+  ],
+  segmentErrorLine: [
+    [['Downloading a segment failed', 'v1', 7], 'Latest segment error: Downloading a segment failed (v1 #7)', '直近のセグメントエラー：セグメントのダウンロードに失敗（v1 #7）', ['セグメントのダウンロードに失敗', 'v1', 7]],
+    [['Processing a segment failed', '', 0], 'Latest segment error: Processing a segment failed', '直近のセグメントエラー：セグメントの処理に失敗', ['セグメントの処理に失敗', '', 0]],
+  ],
+  vodWarningFailed: [[[1], 'VOD conversion failed, with 1 issue along the way.', 'VOD 変換に失敗しました。途中で 1 件の問題がありました。'], [[2], 'VOD conversion failed, with 2 issues along the way.', 'VOD 変換に失敗しました。途中で 2 件の問題がありました。']],
+  vodWarningDone: [
+    [[1], 'Converted to VOD, but with 1 issue along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 1 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
+    [[2], 'Converted to VOD, but with 2 issues along the way. Some content may not play, or may be lost after a restart.', 'VOD に変換しましたが、途中で 2 件の問題がありました。一部のコンテンツは再生できないか、再起動後に失われる可能性があります。'],
+  ],
+  askActionTitle: [[['Restart', 'Sports'], 'Restart "Sports"?', '「Sports」を再起動しますか？', ['再起動', 'Sports']]],
+  stopTitle: [[['Sports'], 'Stop "Sports"?', '「Sports」を停止しますか？']],
+  vodTitle: [[['Sports'], 'Convert "Sports" to VOD?', '「Sports」を VOD に変換しますか？']],
+  vodRetryTitle: [[['Sports'], 'Try converting "Sports" to VOD again?', '「Sports」の VOD 変換をもう一度試しますか？']],
+  restoreTitle: [[['Sports'], 'Restore "Sports" to live?', '「Sports」をライブに戻しますか？']],
+  restartNote: [[[['Source URL', 'Maximum age']], 'Saving restarts this channel (Source URL, Maximum age changed), and playback is briefly interrupted.',
+    '保存するとこのチャンネルを再起動します（ソース URL、最長保持期間 を変更）。再生は一時的に中断されます。', [['ソース URL', '最長保持期間']]]],
+  channelAdded: [[['Sports'], 'Channel "Sports" added', 'チャンネル「Sports」を追加しました']],
+  savedRestartedFields: [[[['Source URL']], 'Saved and restarted (Source URL changed)', '保存して再起動しました（ソース URL を変更）', [['ソース URL']]]],
+  fixField: [[['Could not save', 'Source URL'], 'Could not save: please fix "Source URL".', '保存できませんでした：「ソース URL」を修正してください。', ['保存できませんでした', 'ソース URL']]],
+  keysAdded: [[[1], 'Added 1 key', 'キーを 1 個追加しました'], [[2], 'Added 2 keys', 'キーを 2 個追加しました']],
+  saveDeleteTitle: [[['Sports'], 'Save "Sports" and delete old segments?', '「Sports」を保存し、古いセグメントを削除しますか？']],
+  historyToLimited: [
+    [[false], '"How much history to keep" changes to "Limited": after the channel restarts, segments over the limit are deleted within about a minute.',
+      '「履歴の保持量」を「上限あり」に変更します：チャンネルの再起動後、約 1 分以内に上限を超えた古いセグメントが削除されます。'],
+    [[true], '"How much history to keep" changes to "Limited": this takes effect once the channel is restored to live, and then segments over the limit are deleted within about a minute.',
+      '「履歴の保持量」を「上限あり」に変更します：この設定はチャンネルをライブに戻したあとに有効になり、その後約 1 分以内に上限を超えた古いセグメントが削除されます。'],
+  ],
+  historyLowered: [
+    [[false], 'Lowering the limit: after the channel restarts, segments over the new limit are deleted within about a minute.', '上限を下げます：チャンネルの再起動後、約 1 分以内に新しい上限を超えた古いセグメントが削除されます。'],
+    [[true], 'Lowering the limit: this takes effect once the channel is restored to live, and then segments over the new limit are deleted within about a minute.',
+      '上限を下げます：この設定はチャンネルをライブに戻したあとに有効になり、その後約 1 分以内に新しい上限を超えた古いセグメントが削除されます。'],
+  ],
+  historyToWindow: [
+    [[false], '"How much history to keep" changes to "Live window only": after the channel restarts, segments outside the live window are deleted as soon as a new segment is stored.',
+      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：チャンネルの再起動後、新しいセグメントを保存した時点でライブウィンドウ外の古いセグメントが削除されます。'],
+    [[true], '"How much history to keep" changes to "Live window only": this takes effect once the channel is restored to live, and then segments outside the live window are deleted as soon as a new segment is stored.',
+      '「履歴の保持量」を「ライブウィンドウのみ」に変更します：この設定はチャンネルをライブに戻したあとに有効になり、その後新しいセグメントを保存した時点でライブウィンドウ外の古いセグメントが削除されます。'],
+  ],
+  exportLimitsSummary: [[[3], 'Export limits (3)', 'エクスポートの制限（3）']],
+  holeLine: [
+    [['v1', 'p1', '1,000', '#3–5, #9', 1000], 'Track v1, period p1: 1,000 segments missing (#3–5, #9)', 'トラック v1、ピリオド p1：1,000 セグメントが欠落（#3–5、#9）', ['v1', 'p1', '1,000', '#3–5、#9', 1000]],
+    [['v1', '', '1', '#3', 1], 'Track v1: 1 segment missing (#3)', 'トラック v1：1 セグメントが欠落（#3）'],
+  ],
+  holeRanges: [[[['#3–5', '#9'], false], '#3–5, #9', '#3–5、#9'], [[['#1', '#2'], true], '#1, #2…', '#1、#2…']],
+  sizeLine: [[['2.0 GiB', '10 GiB'], 'Estimated up to 2.0 GiB · free space 10 GiB', '推定最大 2.0 GiB · 空き容量 10 GiB'], [['2.0 GiB', ''], 'Estimated up to 2.0 GiB · free space unknown', '推定最大 2.0 GiB · 空き容量は不明']],
+  estimatedMax: [[['2.0 GiB'], 'Estimated up to 2.0 GiB', '推定最大 2.0 GiB']],
+  segmentCount: [[['1', 1], '1 segment', '1 セグメント'], [['1,800', 1800], '1,800 segments', '1,800 セグメント']],
+  optionMuxed: [[['AAC'], 'Muxed (embedded audio AAC)', '映像・音声一体（埋め込み音声 AAC）'], [[''], 'Muxed (embedded audio)', '映像・音声一体（埋め込み音声）']],
+  includedLine: [
+    [['Video', '', '1080p · H.264 · v1080'], 'Video: 1080p · H.264 · v1080', '映像：1080p · H.264 · v1080', ['映像', '', '1080p · H.264 · v1080']],
+    [['Audio', 'v-mux', 'English · AAC'], 'Audio (embedded in v-mux): English · AAC', '音声（v-mux に埋め込み）：英語 · AAC', ['音声', 'v-mux', '英語 · AAC']],
+  ],
+  exportLineRunning: [[[42, '1.0 GiB', '2.0 GiB'], 'Exporting 42% · 1.0 GiB / 2.0 GiB', 'エクスポート中 42% · 1.0 GiB / 2.0 GiB']],
+  exportLineDone: [[['2.0 KiB'], 'Export completed · 2.0 KiB', 'エクスポート完了 · 2.0 KiB']],
+  exportLineFailed: [[['The disk is full; free up some space and export again'], 'Export failed: The disk is full; free up some space and export again',
+    'エクスポート失敗：ディスクがいっぱいです。容量を空けてからエクスポートし直してください', ['ディスクがいっぱいです。容量を空けてからエクスポートし直してください']]],
+  exportLineOther: [[['Queued'], 'Export queued', 'エクスポート待機中', ['待機中']]],
+  exportFailedUnknown: [[['x'], 'Unknown error (x)', '不明なエラー（x）']],
+  sentenceList: [[[['A', 'B']], 'A; B', 'A；B']],
+  reasonAt: [
+    [['Unsupported codec', 'v1', 'p1'], 'Unsupported codec (track v1, period p1)', '対応していないコーデックです（トラック v1、ピリオド p1）', ['対応していないコーデックです', 'v1', 'p1']],
+    [['x', 'v1', ''], 'x (track v1)', 'x（トラック v1）'], [['x', '', 'p1'], 'x (period p1)', 'x（ピリオド p1）'],
+  ],
+  exportCancelBody: [[['a.mp4'], 'The part of "a.mp4" written so far is deleted; exporting again starts from the beginning.', '「a.mp4」のこれまでに書き込んだ分は削除され、もう一度エクスポートするには最初からやり直しになります。']],
+  exportDeleteBody: [[['a.mp4'], '"a.mp4" is removed from disk and cannot be recovered.', '「a.mp4」はディスクから削除され、元に戻せません。']],
+  pollBadResponse: [[['HTTP 502'], 'Unexpected gateway response (HTTP 502)', 'gateway の応答が異常です（HTTP 502）']],
+  causeWithDetail: [[['Could not get the channel status', 'boom'], 'Could not get the channel status: boom', 'チャンネルの状態を取得できません：boom', ['チャンネルの状態を取得できません', 'boom']]],
+  willRetry: [[['Getting the channel status timed out'], 'Getting the channel status timed out; will keep retrying…', 'チャンネルの状態の取得がタイムアウトしました。再試行を続けます…', ['チャンネルの状態の取得がタイムアウトしました']]],
+  'error:content_keys/malformed_key': [[[1], 'Key 1 is not valid: one kid:key per line, each 32 hex digits.', '1 組目のキーの形式が正しくありません。1 行に 1 組の kid:key で、それぞれ 32 桁の 16 進数です。']],
+  'error:content_keys/duplicate_kid': [[[3], 'The KID of key 3 repeats an earlier one.', '3 組目のキーの KID が前のものと重複しています。']],
+  'error:content_keys/key_exists': [[[2], 'The KID of key 2 already has a key and cannot be changed.', '2 組目のキーの KID にはすでにキーがあり、変更できません。']],
+  withLead: [[['Restart failed', 'This channel was not found; it may have been deleted.'], 'Restart failed: This channel was not found; it may have been deleted.',
+    '再起動失敗：このチャンネルが見つかりません。すでに削除された可能性があります。', ['再起動失敗', 'このチャンネルが見つかりません。すでに削除された可能性があります。']]],
+  leadOnly: [[['Restart failed'], 'Restart failed.', '再起動失敗。', ['再起動失敗']]],
+};
+// Each call of SAY, per language: [key, args, expected].
+const sayCases = code => Object.entries(SAY).flatMap(([key, cases]) => cases.map(([args, en, ja, jaArgs]) =>
+  code === 'en' ? [key, args, en] : [key, jaArgs || args, ja]));
+const functionKeys = c => Object.keys(c['zh-Hant']).filter(k => typeof c['zh-Hant'][k] === 'function');
+// Every text of a catalogue: the strings, and each function called with its samples.
+const textsOfCatalogue = (c, code) => [
+  ...Object.entries(c[code]).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, v, []]),
+  ...sayCases(code).map(([key, args]) => [key, c[code][key](...args), args]),
+];
+
+test('the three catalogues have the same keys, a key is a function in all three or in none, with the same parameters, and each function has samples', async () => {
+  const c = await loadCatalogues();
+  const keys = Object.keys(c['zh-Hant']).sort();
+  assert.ok(keys.length > 350, 'the catalogue was read');
+  for (const code of ['en', 'ja']) assert.deepEqual(Object.keys(c[code]).sort(), keys, code);
+  for (const key of keys) {
+    const shapes = Object.values(c).map(cat => (typeof cat[key] === 'function' ? cat[key].length : null));
+    assert.equal(new Set(shapes).size, 1, `${key}: ${shapes}`);
+    assert.ok(['string', 'function'].includes(typeof c['zh-Hant'][key]), key);
+  }
+  assert.deepEqual(Object.keys(SAY).sort(), functionKeys(c).sort(), 'a function has no sample, or a sample has no function');
+  for (const key of Object.keys(SAY)) for (const [args] of SAY[key]) assert.equal(args.length, c['zh-Hant'][key].length, `${key}: a sample gives every parameter`);
+  // Every key the markup or the code names is in all three (the zh-Hant case is tested above).
+  for (const key of [...markupKeys(), ...codeKeys()]) for (const code of ['en', 'ja']) assert.ok(Object.hasOwn(c[code], key), `${code} lacks ${key}`);
+});
+
+// Texts that are the same in Traditional Chinese and in Japanese, for the samples above: the same
+// two characters (停止, 字幕, 失敗, 正常, 異常, 中止, 容量上限, a figure with 分 or 秒), Latin
+// words both pages keep (VOD, Export), and a sentence that only joins its values with the
+// full-width punctuation both use (、 ： （ ）, a slash), where the values are the same.
+const SAME_IN_JAPANESE = [
+  'abort', 'actionStop', 'causeWithDetail', 'durMinutes', 'durSeconds', 'exportFailedPlain', 'exportState:failed', 'field:history_max_bytes',
+  'group:healthy', 'historyLimited', 'holeRanges', 'leadOnly', 'leftoverExport', 'media:subtitle', 'media:text', 'mode:degraded', 'mode:vod',
+  'quantity', 'rateWithBytes', 'sentenceList', 'stopFailed', 'unitBytesPerSec', 'withLead',
+];
+
+test('en has no Chinese, Japanese or full-width character, and ja repeats no Traditional Chinese text but a short list of the same words', async () => {
+  const c = await loadCatalogues();
+  for (const [key, text] of textsOfCatalogue(c, 'en')) {
+    assert.ok(!CJK.test(text), `en ${key}: ${text}`);
+    assert.ok(text.trim(), `en ${key} is empty`);
+  }
+  const zh = new Map();
+  for (const [key, text, args] of textsOfCatalogue(c, 'ja')) {
+    assert.ok(text.trim(), `ja ${key} is empty`);
+    // Chinese, called with the values Japanese was: the same word or the same words in both?
+    zh.set(key, typeof c['zh-Hant'][key] === 'function' ? c['zh-Hant'][key](...args) : c['zh-Hant'][key]);
+  }
+  const same = [...new Set(textsOfCatalogue(c, 'ja').filter(([key, text]) => zh.get(key) === text).map(([key]) => key))];
+  assert.deepEqual(same.sort(), [...SAME_IN_JAPANESE].sort());
+  // ja leaves in Latin letters what the Chinese page does: its words are Japanese, not copied from the Chinese page.
+  assert.ok(textsOfCatalogue(c, 'ja').filter(([, text]) => /[\u3040-\u30ff]/.test(text)).length > 300, 'ja is mostly kana');
+});
+
+test('every sentence that takes values, whole, in English and in Japanese; the English plurals settle themselves', async () => {
+  const { t, setLanguage } = i18nNs;
+  for (const code of ['en', 'ja']) {
+    setLanguage(code);
+    for (const [key, args, expected] of sayCases(code)) assert.equal(t(key, ...args), expected, `${code} ${key}(${JSON.stringify(args)})`);
+  }
+  // The English cases name both numbers of a count; the plural never depends on the formatted text.
+  setLanguage('en');
+  assert.deepEqual([0, 1, 2].map(n => t('warnCount', n)), ['0 warnings', '1 warning', '2 warnings']);
+  assert.deepEqual([[0, '0'], [1, '1'], [1200, '1,200']].map(([n, shown]) => t('segmentCount', shown, n)), ['0 segments', '1 segment', '1,200 segments']);
+});
+
+test('the server\'s codes read as text in every language: its errors, Export reasons and failures, channel modes and Export states', async () => {
+  const { setLanguage } = i18nNs;
+  const c = await loadCatalogues();
+  const serverErrors = new Set(names.errors.map(errorKey));
+  const exportCodes = new Set([...names.export_reason_codes, ...names.export_failure_codes]);
+  for (const code of Object.keys(c)) {
+    setLanguage(code);
+    // An error: a text of its own (the server's words only as the detail), unless it is one the operator does not meet.
+    for (const err of names.errors) {
+      const key = errorKey(err);
+      const f = fmt.failureText('', { message: 'server words', code: err.code, field: err.field, item: 1 });
+      if (NO_TEXT[key]) { assert.equal(f.detail, 'server words', `${code} ${key} has text now`); continue; }
+      assert.equal(f.detail, '', `${code} ${key} has no text`);
+      assert.ok(f.text && !f.text.includes(err.code), `${code} ${key} reads as ${JSON.stringify(f.text)}`);
+    }
+    // An Export's reason or failure.
+    for (const exportCode of exportCodes) {
+      for (const err of [{ code: exportCode }, { code: exportCode, detail: 'd' }]) {
+        const { text } = fmt.exportErrorText(err);
+        assert.ok(text && !text.includes(exportCode), `${code} ${exportCode} renders as ${JSON.stringify(text)}`);
+      }
+    }
+    for (const mode of names.modes) assert.notEqual(fmt.modeLabel(mode), mode, `${code} ${mode} has no label`);
+    for (const state of names.export_states) assert.notEqual(fmt.exportStateLabel(state), state, `${code} ${state} has no label`);
+    // The tables hold only codes the server has, written as it writes them, and the same codes in each language.
+    const codes = table => Object.keys(c[code]).filter(k => k.startsWith(`${table}:`)).map(k => k.slice(table.length + 1));
+    for (const e of codes('error')) assert.ok(serverErrors.has(e) || e === 'unauthorized' || !e.includes('/'), `${code} error:${e} is not a code the Go side defines`);
+    for (const table of ['reason', 'failure']) for (const e of codes(table)) assert.ok(exportCodes.has(e), `${code} ${table}:${e} is not an Export code of the Go side`);
+    assert.deepEqual(codes('exportState').sort(), [...names.export_states].sort(), code);
+    for (const mode of names.modes) assert.ok(codes('mode').includes(mode), `${code} mode:${mode}`);
+  }
+});
+
+// What main.js does at start-up, on a document with one template, for the language the browser gives it.
+function bootMain(globals) {
+  const noop = () => {};
+  const node = () => Object.assign(fakeEl(), { querySelector: () => null });
+  const filled = [];
+  const content = { querySelectorAll: () => [{ getAttributeNames: () => ['data-t'], getAttribute: () => 'cancel', set textContent(v) { filled.push(v); } }] };
+  const documentElement = {};
+  const document = {
+    getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener: noop, documentElement,
+    querySelectorAll: sel => (sel === 'template' ? [{ content }] : []),
+  };
+  harness('admin/js/main.js', {
+    document, ...globals,
+    imports: {
+      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
+      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
+      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+    },
+  });
+  return { documentElement, document, filled };
+}
+
+test('the page picks its language at start-up: a valid ?lang=, else the browser\'s saved preference, else its languages; <html lang>, the title, a template and a row follow', async () => {
+  const c = await loadCatalogues();
+  const store = value => ({ getItem: key => (key === 'sluice.lang' ? value : 'other') });
+  const throwing = { getItem() { throw new Error('blocked'); } };
+  const status = { running: true, mode: 'live', progress: { segments_per_sec: 2 } };
+  const cases = [
+    // [what the browser gives, the language it comes out in]
+    [{ search: '?lang=en', storage: store('ja'), languages: ['zh-TW'] }, 'en'],
+    [{ search: '?lang=ja', storage: store('en'), languages: ['zh-TW'] }, 'ja'],
+    [{ search: '?lang=zh-Hant', storage: store('en'), languages: ['ja'] }, 'zh-Hant'],
+    [{ search: '?lang=fr', storage: store('ja'), languages: ['en'] }, 'ja'],
+    [{ search: '', storage: store('ja'), languages: ['zh-TW'] }, 'ja'],
+    [{ search: '', storage: store('en'), languages: ['ja'] }, 'en'],
+    [{ search: '', storage: store('xx'), languages: ['fr', 'ja'] }, 'ja'],
+    [{ search: '', storage: store(null), languages: ['en-GB', 'ja'] }, 'en'],
+    [{ search: '', storage: throwing, languages: ['zh-TW'] }, 'zh-Hant'],
+    [{ search: '', storage: undefined, languages: ['zh-CN'] }, 'zh-Hant'],
+    [{ search: '', storage: undefined, languages: ['fr'] }, 'en'],
+    [{ search: '', storage: undefined, languages: [] }, 'en'],
+  ];
+  const rate = { en: 'seg/s', ja: 'セグメント/秒', 'zh-Hant': '段/秒' };
+  const duration = { en: '2 h 5 min', ja: '2 時間 5 分', 'zh-Hant': '2 小時 5 分' };
+  for (const [given, code] of cases) {
+    i18nNs.setLanguage(code === 'en' ? 'ja' : 'en'); // a start-up does not depend on what the module held before
+    const { documentElement, document, filled } = bootMain(pageGlobals(given));
+    const label = JSON.stringify({ ...given, storage: given.storage && 'storage' });
+    assert.equal(i18nNs.language(), code, label);
+    assert.equal(documentElement.lang, code, label);
+    assert.equal(document.title, c[code].pageTitle, label);
+    assert.deepEqual(filled, [c[code].cancel], label);
+    // A row and a time written after it are in that language.
+    assert.equal(itemView('c', { title: 'T' }, status).refs.statRateU.text, rate[code], label);
+    assert.equal(fmt.duration(7500), duration[code], label);
+  }
+});
+
+test('the language of the page is chosen before anything is drawn: main.js sets it ahead of the first fill and the first request', () => {
+  const src = fs.readFileSync(`${ADMIN_DIR}/js/main.js`, 'utf8');
+  const at = text => { const i = src.indexOf(text); assert.ok(i >= 0, text); return i; };
+  assert.ok(at('setLanguage(languageForPage({ search: location.search, storage: browserStorage(), languages: navigator.languages }))') < at('fillTexts(document)'));
+  assert.ok(at('fillTexts(document)') < at('const poller = createPoller'));
+  assert.ok(at('document.documentElement.lang = language()') < at('document.title = t('));
+});
+
+// The rows the page draws, in English and in Japanese, from the same data as the Chinese rows above.
+test('a row, a state tag, the warnings and a failed start say what they hold in English and in Japanese', () => {
+  const ago = (3 * 3600 + 21 * 60 + 5) * 1000;
+  const p = { segments_stored: 1200, bytes_stored: 5 * 1024 ** 3, segments_per_sec: 2, bytes_per_sec: 1048576, started_at: new Date(Date.now() - ago).toISOString() };
+  const status = {
+    live: { running: true, mode: 'live', progress: p },
+    idle: { running: true, mode: 'live', progress: { ...p, segments_per_sec: 0, bytes_per_sec: 0 } },
+    total: { running: true, mode: 'static_ingesting', progress: { ...p, total_segments: 4000, total_known: true } },
+    floor: { running: true, mode: 'static_ingesting', progress: { ...p, total_segments: 4000, total_known: true, total_capped: true } },
+    none: { running: true, mode: 'static_ingesting', progress: { ...p, bytes_stored: 2048 } },
+    one: { running: true, mode: 'static_ingesting', progress: { ...p, segments_stored: 1, bytes_stored: 2048 } },
+    transitioning: { running: true, mode: 'transitioning', progress: p },
+    vod: { running: true, mode: 'vod', progress: { ...p, total_segments: 1200, total_known: true } },
+    fewer: { running: true, mode: 'vod', progress: { ...p, total_segments: 1500, total_known: true } },
+    stopped: { running: false, stopped: true, mode: 'live', progress: p },
+  };
+  const want = {
+    en: {
+      live: { rate: '2.0 seg/s', bw: '1.0 MiB/s', head: null, bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      idle: { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: ['rate', 'bw'] },
+      total: { rate: null, bw: null, head: '1,200 / 4,000 segments (30%)', bar: true, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      floor: { rate: null, bw: null, head: '1,200 / ≥4,000 segments (the source has too many, so the total is a lower bound)', bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      none: { rate: null, bw: null, head: 'Processed 1,200 segments · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 h 21 min', none: [] },
+      one: { rate: null, bw: null, head: 'Processed 1 segment · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 h 21 min', none: [] },
+      transitioning: { rate: null, bw: null, head: 'Converting to VOD…', bar: true, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      vod: { rate: null, bw: null, head: 'Done · 1,200 segments', bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      fewer: { rate: null, bw: null, head: 'Done · 1,200 / 1,500 segments', bar: false, stored: '5.0 GiB', up: '3 h 21 min', none: [] },
+      stopped: { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] },
+    },
+    ja: {
+      live: { rate: '2.0 セグメント/秒', bw: '1.0 MiB/秒', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      idle: { rate: '—', bw: '—', head: null, bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: ['rate', 'bw'] },
+      total: { rate: null, bw: null, head: '1,200 / 4,000 セグメント（30%）', bar: true, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      floor: { rate: null, bw: null, head: '1,200 / ≥4,000 セグメント（ソース側の数が多すぎるため、合計は下限値）', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      none: { rate: null, bw: null, head: '処理済み 1,200 セグメント · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 時間 21 分', none: [] },
+      one: { rate: null, bw: null, head: '処理済み 1 セグメント · 2.0 KiB', bar: false, stored: '2.0 KiB', up: '3 時間 21 分', none: [] },
+      transitioning: { rate: null, bw: null, head: 'VOD に変換中…', bar: true, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      vod: { rate: null, bw: null, head: '完了 · 1,200 セグメント', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      fewer: { rate: null, bw: null, head: '完了 · 1,200 / 1,500 セグメント', bar: false, stored: '5.0 GiB', up: '3 時間 21 分', none: [] },
+      stopped: { rate: '—', bw: '—', head: null, bar: false, stored: '—', up: '', none: ['rate', 'bw', 'stored'] },
+    },
+  };
+  const tags = {
+    en: { live: 'Live', degraded: 'Problem', stopped: 'Stopped', not_running: 'Not running', vod: 'VOD', static_ingesting: 'Downloading', transitioning: 'Converting to VOD', vod_failed: 'VOD conversion failed' },
+    ja: { live: 'ライブ', degraded: '異常', stopped: '停止済み', not_running: '未稼働', vod: 'VOD', static_ingesting: 'ダウンロード中', transitioning: 'VOD に変換中', vod_failed: 'VOD 変換失敗' },
+  };
+  const groups = { en: ['Needs attention', 'Healthy', 'Not running'], ja: ['要対応', '正常', '未稼働'] };
+  const decrypt = [
+    { period: '', adaptation_set: '1', kind: 'missing_key', kids: ['2020'], message: 'no content key held for these KIDs' },
+    { period: '', kind: 'key_unmatched', kids: ['3030'], message: 'no init segment of this channel uses these keys' },
+  ];
+  const at = new Date(new Date().getFullYear(), 5, 8, 10, 15).toISOString();
+  const failedStart = { running: false, stopped: false, actions: ['restart', 'delete'], start_failure: { message: 'recover: both exist', at } };
+  const warnings = {
+    en: { one: '1 warning', two: '2 warnings', decrypt: ['Decryption warning (period —, track group 1): The decryption keys for these KIDs are missing, so the content stays encrypted or is skipped. Add them under "Decryption keys" below. (KID: 2020)'],
+      start: `Last start failed (${fmt.shortTime(at)})`, label: 'Technical details: recover: both exist', button: 'Start' },
+    ja: { one: '警告 1 件', two: '警告 2 件', decrypt: ['復号の警告（ピリオド —、トラックグループ 1）：これらの KID の復号キーがないため、コンテンツは暗号化されたままか、スキップされます。下の「復号キー」から追加してください。（KID：2020）'],
+      start: `前回の起動に失敗（${fmt.shortTime(at)}）`, label: '技術的な詳細：recover: both exist', button: '起動' },
+  };
+  for (const code of ['en', 'ja']) {
+    i18nNs.setLanguage(code);
+    for (const [name, st] of Object.entries(status)) assert.deepEqual(rowOf(st), want[code][name], `${code} ${name}`);
+    // The tag of a state, the group headings, the figure cells' hidden names.
+    for (const [mode, text] of Object.entries(tags[code])) assert.equal(fmt.modeLabel(mode), text, `${code} ${mode}`);
+    assert.equal(view({ running: true, mode: 'live', progress: p }).modeBadge.text, tags[code].live);
+    assert.equal(view({ running: false, stopped: true }).modeBadge.text, tags[code].stopped);
+    assert.equal(view({ running: false, stopped: false }).modeBadge.text, tags[code].not_running);
+    assert.equal(view({ running: true, mode: 'live', progress: { ...p, source_error: { stage: 'manifest', message: 'm' } } }).modeBadge.text, tags[code].degraded);
+    assert.deepEqual(itemViewModule.groupChannels({ a: { config: {}, status: { running: true, progress: { source_error: { stage: 'manifest' } } } }, b: { config: {}, status: { running: true } }, c: { config: {}, status: { running: false } } }).map(g => g.label), groups[code]);
+    // A live channel counts its segments in the detail, one or many.
+    assert.deepEqual([1, 48213].map(n => view({ running: true, mode: 'live', progress: { ...p, segments_stored: n } }).factSegs.text),
+      code === 'en' ? ['Processed 1 segment', 'Processed 48,213 segments'] : ['処理済み 1 セグメント', '処理済み 48,213 セグメント'], code);
+    // One warning and two: the count in the row.
+    const one = view({ running: true, mode: 'live', decrypt_warnings: [decrypt[0]] });
+    const two = view({ running: true, mode: 'live', decrypt_warnings: decrypt });
+    assert.deepEqual([one.warnCount.text, two.warnCount.text], [warnings[code].one, warnings[code].two], code);
+    assert.deepEqual(entriesOf(one.decryptWarning), [[warnings[code].decrypt[0], 'no content key held for these KIDs']], code);
+    // A failed start: the sentence, the server's words, and the label that names them.
+    const failed = view(failedStart);
+    assert.deepEqual(entriesOf(failed.startFailure), [[warnings[code].start, 'recover: both exist']], code);
+    assert.equal(failed.primaryBtn.text, warnings[code].button, code);
+    assert.equal(i18nNs.t('technicalDetail', 'recover: both exist'), warnings[code].label, code);
+    const toast = toastDom();
+    toast.ctx.showMsg('x', 'err', { detail: 'channel is not in VOD mode' });
+    assert.equal(toast.el('msgDetail').textContent, `${code === 'en' ? 'Technical details' : '技術的な詳細'}${code === 'en' ? ': ' : '：'}channel is not in VOD mode`, code);
+  }
+});
+
+test('durations, rates and stored sizes read in English and in Japanese as the language writes them, and the figure and its unit come apart without splitting text', () => {
+  const cases = {
+    en: { sec: '45 s', dh: '2 d 3 h', d: '2 d', h: '3 h', hm: '3 h 5 min', m: '5 min', seg: '2.0 seg/s', segBig: '12 seg/s', bytes: '1.5 MiB/s', parts: ['seg/s', 'MiB/s'] },
+    ja: { sec: '45 秒', dh: '2 日 3 時間', d: '2 日', h: '3 時間', hm: '3 時間 5 分', m: '5 分', seg: '2.0 セグメント/秒', segBig: '12 セグメント/秒', bytes: '1.5 MiB/秒', parts: ['セグメント/秒', 'MiB/秒'] },
+    'zh-Hant': { sec: '45 秒', dh: '2 天 3 小時', d: '2 天', h: '3 小時', hm: '3 小時 5 分', m: '5 分', seg: '2.0 段/秒', segBig: '12 段/秒', bytes: '1.5 MiB/秒', parts: ['段/秒', 'MiB/秒'] },
+  };
+  for (const [code, want] of Object.entries(cases)) {
+    i18nNs.setLanguage(code);
+    assert.deepEqual([45, 2 * 86400 + 3 * 3600, 2 * 86400, 3 * 3600, 3 * 3600 + 5 * 60 + 40, 5 * 60 + 20].map(fmt.duration),
+      [want.sec, want.dh, want.d, want.h, want.hm, want.m], code);
+    assert.deepEqual([fmt.segRate(2), fmt.segRate(12), fmt.byteRate(1.5 * 1048576), fmt.segRate(0), fmt.byteRate(0)], [want.seg, want.segBig, want.bytes, '', ''], code);
+    // The figure and the unit are two values, whatever order the language puts them in.
+    assert.deepEqual(plain([fmt.segRateParts(2), fmt.byteRateParts(1.5 * 1048576), fmt.byteParts(34.2 * 1024 ** 3), fmt.segRateParts(0), fmt.byteRateParts(0)]),
+      [{ num: '2.0', unit: want.parts[0] }, { num: '1.5', unit: want.parts[1] }, { num: '34', unit: 'GiB' }, null, null], code);
+    const live = view({ running: true, mode: 'live', progress: { segments_per_sec: 2, bytes_per_sec: 1.5 * 1048576, bytes_stored: 3 * 1024 ** 2 } });
+    assert.deepEqual([live.statRate.text, live.statRateU.text, live.statBw.text, live.statBwU.text, live.statBytes.text, live.statBytesU.text],
+      ['2.0', want.parts[0], '1.5', want.parts[1], '3.0', 'MiB'], code);
+    const sum = dashboard.summaryView({ total: 1, running: 1, bytesPerSec: 1.5 * 1048576, degraded: 0, live: 1, ingesting: 0, vod: 0, stopped: 0 }).throughput;
+    assert.deepEqual(plain(sum), { text: want.bytes, num: '1.5', unit: want.parts[1], hot: false }, code);
+    assert.deepEqual(plain(dashboard.summaryView({ total: 0, running: 0, bytesPerSec: 0, degraded: 0, live: 0, ingesting: 0, vod: 0, stopped: 0 }).throughput), { text: '—', num: '—', unit: '', hot: false }, code);
+  }
+  // No code cuts a formatted text at a space to find the figure and the unit.
+  for (const file of ['item-view.mjs', 'dashboard.mjs', 'main.js', 'format.mjs']) {
+    assert.doesNotMatch(fs.readFileSync(`${ADMIN_DIR}/js/${file}`, 'utf8'), /lastIndexOf\(' '\)|\.split\(' '\)|indexOf\(' '\)/, `${file} splits a text at a space`);
+  }
+});
+
+test('the summary writes the figure and its unit as two pieces from the view, not from a text', async () => {
+  const p = rowsPage();
+  p.poll({ c: { config: { title: 'T' }, status: { running: true, mode: 'live', progress: { segments_per_sec: 2, bytes_per_sec: 1.5 * 1048576, bytes_stored: 1 } } } });
+  const sum = p.node('any');
+  assert.deepEqual(sum.children.map(c => c.textContent), ['1.5', ' MiB/秒']);
+  assert.equal(sum.dataset.v, '1.5 MiB/秒');
+  p.poll({ c: { config: { title: 'T' }, status: { running: false } } });
+  assert.equal(sum.children.at(-1).textContent, '—', 'with nothing to count, a dash and no unit');
+  assert.equal(sum.dataset.v, '—');
+});
+
+test('what belongs to a language is in its catalogue: the spacing of a cell\'s hidden name, a heading before its name, the count of the Export limits', async () => {
+  const c = await loadCatalogues();
+  const html = rawIndexHTML();
+  // A hidden name sits directly before the figure it names: each language ends it with its own space.
+  for (const key of [...html.matchAll(/class="vh" data-t="([^"]+)"/g)].map(m => m[1])) {
+    for (const code of Object.keys(c)) assert.match(c[code][key], / $/, `${code} ${key} ends in a space`);
+  }
+  // A heading sits directly before the element that holds the name.
+  const headings = [...html.matchAll(/<span data-t="(\w+Heading)"><\/span><span id="\w+Title">/g)].map(m => m[1]);
+  assert.deepEqual(headings.sort(), ['deleteHeading', 'editHeading', 'exportHeading']);
+  for (const key of headings) {
+    assert.match(c['zh-Hant'][key], /：$/, key);
+    assert.match(c.en[key], /: $/, `en ${key}`);
+    assert.match(c.ja[key], /：$/, `ja ${key}`);
+  }
+  // The Export limits' summary counts the list under it: three items now, however many there are.
+  const list = html.match(/<ul class="hint" id="exportLimitsList">([\s\S]*?)<\/ul>/)[1];
+  const items = [...list.matchAll(/<li data-t="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(items, ['exportLimit1', 'exportLimit2', 'exportLimit3']);
+  const h = exportsDom();
+  const listNode = h.node('exportLimitsList');
+  listNode.children = items.map(() => fakeEl('li'));
+  h.ctx.initExports();
+  assert.equal(h.node('exportLimitsSummary').textContent, '匯出限制（3）');
+  listNode.children = items.slice(0, 2).map(() => fakeEl('li'));
+  h.ctx.initExports();
+  assert.equal(h.node('exportLimitsSummary').textContent, '匯出限制（2）', 'it counts what the list holds');
+  i18nNs.setLanguage('en');
+  h.ctx.initExports();
+  assert.equal(h.node('exportLimitsSummary').textContent, 'Export limits (2)');
+  assert.doesNotMatch(c['zh-Hant'].exportLimitsSummary(0), /3/);
+});
+
+test('track names in English and in Japanese agree with the player\'s', async () => {
+  const names = await import('./static/admin/js/track-names.mjs');
+  const player = await import('./static/player/i18n.mjs');
+  const { audioNames } = await import('./static/player/tracks.mjs');
+  const tags = ['zh', 'zh-TW', 'zh-Hant', 'zh_HANT', 'en', 'en-US', 'ja', 'fr', 'eng', 'zho', 'jpn', 'und', 'UND', '', undefined, null, ' ', 'qaa', 'xx', 'x-nonsense', 'zz-ZZ', '123', 'xx-zz-nonsense'];
+  const expect = {
+    en: { zh: 'Chinese', en: 'English', ja: 'Japanese', und: 'Unknown language', '': 'Unknown language' },
+    ja: { zh: '中国語', en: '英語', ja: '日本語', und: '不明な言語', '': '不明な言語' },
+    'zh-Hant': { zh: '中文', en: '英文', ja: '日文', und: '未知語言', '': '未知語言' },
+  };
+  try {
+    for (const code of ['zh-Hant', 'en', 'ja']) {
+      i18nNs.setLanguage(code);
+      player.setLanguage(code);
+      for (const tag of tags) assert.equal(names.languageName(tag), audioNames([{ language: tag }])[0], `${code} language ${JSON.stringify(tag)}`);
+      for (const [tag, name] of Object.entries(expect[code])) assert.equal(names.languageName(tag), name, `${code} ${tag}`);
+    }
+  } finally { player.setLanguage('zh-Hant'); }
+});
+
+test('hasText and inEveryLanguage behave alike in the admin page\'s and the player\'s i18n.mjs', async () => {
+  const player = await import('./static/player/i18n.mjs');
+  const pages = [[i18nNs, 'cancel', { 'zh-Hant': '取消', en: 'Cancel', ja: 'キャンセル' }], [player, 'retry', { 'zh-Hant': '重試', en: 'Retry', ja: '再試行' }]];
+  try {
+    for (const [mod, key, words] of pages) {
+      assert.deepEqual([...mod.LANGUAGES], ['zh-Hant', 'en', 'ja']);
+      for (const code of mod.LANGUAGES) {
+        mod.setLanguage(code);
+        assert.equal(mod.hasText(key), true, `${code} ${key}`);
+        assert.equal(mod.hasText('noSuchKey'), false);
+        // A name every object has is no key.
+        assert.deepEqual(['toString', 'constructor', '__proto__', 'hasOwnProperty'].map(mod.hasText), [false, false, false, false]);
+        assert.equal(mod.t(key), words[code]);
+        // The one in use first, then the others in the table's order.
+        assert.deepEqual(mod.inEveryLanguage(key), [words[code], ...mod.LANGUAGES.filter(l => l !== code).map(l => words[l])], code);
+        assert.throws(() => mod.inEveryLanguage('noSuchKey'), /noSuchKey/);
+      }
+    }
+  } finally { player.setLanguage('zh-Hant'); }
+  i18nNs.setLanguage('zh-Hant');
+  assert.equal(fmt.codeText('mode', 'live'), '直播');
+  assert.equal(fmt.codeText('mode', 'brand_new'), null);
+  assert.equal(fmt.codeText('mode', ''), null);
+  i18nNs.setLanguage('en');
+  assert.equal(fmt.codeText('mode', 'live'), 'Live');
+  assert.equal(fmt.codeText('nosuchtable', 'x'), null);
+});
+
+test('Export rows and lines say each state in English and in Japanese', () => {
+  const { exportRowView } = exportDrawer;
+  const running = job('e3', 'running', { progress: { done_bytes: 1024, total_bytes: 4096 } });
+  const failed = job('e2', 'failed', { error: { code: 'disk_full', detail: 'd' } });
+  const want = {
+    en: {
+      queued: ['Queued', 'Estimated up to 4.9 KiB', 'Export queued'],
+      running: ['Exporting', '1.0 KiB / 4.0 KiB', 'Exporting 25% · 1.0 KiB / 4.0 KiB'],
+      completed: ['Completed', '4.0 KiB', 'Export completed · 4.0 KiB'],
+      failed: ['Failed', '', 'Export failed: The disk is full; free up some space and export again'],
+      canceled: ['Aborted', '', 'Export aborted'],
+    },
+    ja: {
+      queued: ['待機中', '推定最大 4.9 KiB', 'エクスポート待機中'],
+      running: ['エクスポート中', '1.0 KiB / 4.0 KiB', 'エクスポート中 25% · 1.0 KiB / 4.0 KiB'],
+      completed: ['完了', '4.0 KiB', 'エクスポート完了 · 4.0 KiB'],
+      failed: ['失敗', '', 'エクスポート失敗：ディスクがいっぱいです。容量を空けてからエクスポートし直してください'],
+      canceled: ['中止済み', '', 'エクスポートを中止しました'],
+    },
+  };
+  const jobs = { queued: job('e1', 'queued'), running, completed: job('e4', 'completed'), failed, canceled: job('e5', 'canceled') };
+  for (const code of ['en', 'ja']) {
+    i18nNs.setLanguage(code);
+    for (const [state, j] of Object.entries(jobs)) {
+      const row = exportRowView(j, false).refs;
+      assert.deepEqual([row.state.text, row.size.text, fmt.exportLine(j)], want[code][state], `${code} ${state}`);
+    }
+  }
+});
+
+test('channels sort by name in the order of the interface language', () => {
+  const { sortGroups, groupChannels } = itemViewModule;
+  const titles = ['新聞台', '兒童台', '音樂台', '體育台', '電影台', 'Cherry', 'apple'];
+  const order = () => {
+    const data = Object.fromEntries(titles.map((t, i) => [`id${i}`, { config: { title: t }, status: { running: true, mode: 'live' } }]));
+    return plain(sortGroups(groupChannels(data), data, { key: 'name', dir: 'asc' }))[0].ids.map(id => data[id].config.title);
+  };
+  // The three collations put these titles in three orders; none is code point order.
+  const want = {
+    'zh-Hant': ['兒童台', '音樂台', '新聞台', '電影台', '體育台', 'apple', 'Cherry'].sort((a, b) => a.localeCompare(b, 'zh-Hant')),
+    en: ['apple', 'Cherry', '兒童台', '新聞台', '電影台', '音樂台', '體育台'],
+    ja: ['apple', 'Cherry', '音樂台', '新聞台', '電影台', '兒童台', '體育台'],
+  };
+  for (const code of ['en', 'ja', 'zh-Hant']) {
+    i18nNs.setLanguage(code);
+    assert.deepEqual(order(), want[code], code);
+  }
+  assert.notDeepEqual(want.en, want.ja);
+  assert.notDeepEqual(want.en, [...titles].sort(), 'not code point order');
+});
+
+test('what an action is called and asks, says and refuses with, in English and in Japanese', () => {
+  const spec = (action, info, cleanup) => channelActions.actionSpec(action, 'ch1', info, cleanup);
+  const isVOD = { is_vod: true };
+  const cases = [
+    ['restart', infoOf(LIVE), 'Restart', 'Restarted', 'Restart failed', '再起動', '再起動しました', '再起動失敗', 'Playback is briefly interrupted. The channel reconnects to the source.', '再生は一時的に中断されます。チャンネルはソースに再接続します。'],
+    ['restart', infoOf(VOD, isVOD), 'Restart', 'Restarted', 'Restart failed', '再起動', '再起動しました', '再起動失敗', 'Playback is briefly interrupted. The channel reloads the recorded VOD.', '再生は一時的に中断されます。チャンネルは録画済みの VOD を読み込み直します。'],
+    ['restart', infoOf(NOT_RUNNING), 'Start', 'Started', 'Start failed', '起動', '起動しました', '起動失敗', 'The channel starts ingesting the source, and starts by itself whenever the gateway restarts.', 'チャンネルはソースの取得を始めます。gateway の再起動後も自動で起動します。'],
+    ['restart', infoOf(NOT_RUNNING, isVOD), 'Start', 'Started', 'Start failed', '起動', '起動しました', '起動失敗', 'The channel serves the recorded VOD again, and starts by itself whenever the gateway restarts.', 'チャンネルは録画済みの VOD を再び配信します。gateway の再起動後も自動で起動します。'],
+  ];
+  const sports = { en: 'Sports', ja: 'スポーツ' };
+  for (const code of ['en', 'ja']) {
+    i18nNs.setLanguage(code);
+    const at = code === 'en' ? 2 : 5;
+    for (const [action, info, ...rest] of cases) {
+      const [label, done, failed] = rest.slice(at - 2, at + 1), body = rest[code === 'en' ? 6 : 7];
+      const title = code === 'en' ? `${label} "${sports.en}"?` : `「${sports.ja}」を${label}しますか？`;
+      assert.deepEqual(plain(spec(action, { ...info, config: { ...info.config, title: sports[code] } })), { ask: { title, body: [body], confirmLabel: label }, done, failed }, `${code} ${label}`);
+    }
+  }
+  i18nNs.setLanguage('en');
+  assert.deepEqual(plain(spec('stop', infoOf(LIVE))), { ask: { title: 'Stop "體育台"?', body: ['Once stopped, viewers cannot play this channel. Its settings and recorded data are kept; press "Start" to run it again later.'], confirmLabel: 'Stop' }, done: 'Stopped', failed: 'Stop failed' });
+  assert.deepEqual(plain(spec('vod', infoOf({ running: true, mode: 'vod_failed' }))).ask.confirmLabel, 'Retry');
+  assert.equal(spec('vod', infoOf(LIVE)).ask.confirmLabel, 'Convert to VOD');
+  assert.equal(spec('restore-live', infoOf(VOD, isVOD), 'on_expire').ask.confirmLabel, 'Restore to live');
+  assert.deepEqual([spec('vod', infoOf(LIVE)).done, spec('vod', infoOf(LIVE)).failed], ['VOD conversion started', 'VOD conversion failed']);
+  i18nNs.setLanguage('ja');
+  assert.deepEqual(plain(spec('stop', infoOf(LIVE))), { ask: { title: '「體育台」を停止しますか？', body: ['停止すると、視聴者はこのチャンネルを再生できなくなります。チャンネルの設定と録画済みのデータは残り、あとで「起動」を押すと再開できます。'], confirmLabel: '停止' }, done: '停止しました', failed: '停止失敗' });
+  assert.equal(spec('vod', infoOf({ running: true, mode: 'vod_failed' })).ask.confirmLabel, '再試行');
+  assert.equal(spec('vod', infoOf(LIVE)).ask.confirmLabel, 'VOD に変換');
+  assert.equal(spec('restore-live', infoOf(VOD, isVOD), 'on_expire').ask.confirmLabel, 'ライブに戻す');
+  assert.deepEqual([spec('vod', infoOf(LIVE)).done, spec('vod', infoOf(LIVE)).failed], ['VOD への変換を開始しました', 'VOD 変換失敗']);
+});
+
+// ── The language switch in the top bar ──────────────────────────────────────
+
+test('choosing a language: the same one only closes the menu; another reloads the page from an address with no ?lang=, keeping the other parameters and the hash; a failed write puts the choice in the address', () => {
+  const { switchTo } = langNs;
+  const href = 'http://gw.test:8080/admin/';
+  // The language the page is in: nothing to do but close the menu.
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'en', href, stored: true })), { action: 'close' });
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'ja', href: `${href}?lang=ja`, stored: false })), { action: 'close' });
+  // Another one, written: a ?lang= in the address would win over the stored choice, so it goes; nothing else does.
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?lang=en`, stored: true })), { action: 'go', url: href });
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?x=1&lang=en&y=a%20b#top`, stored: true })), { action: 'go', url: `${href}?x=1&y=a%20b#top` });
+  assert.deepEqual(plain(switchTo({ chosen: 'zh-Hant', current: 'en', href: `${href}?lang=en&lang=ja#a`, stored: true })), { action: 'go', url: `${href}#a` });
+  // A parameter that only contains the name stays, and one named lang without a value goes.
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href: `${href}?xlang=1&lang`, stored: true })), { action: 'go', url: `${href}?xlang=1` });
+  // The address does not change: it is loaded again (a hash alone would not do it).
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href, stored: true })), { action: 'reload' });
+  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href: `${href}?x=1#top`, stored: true })), { action: 'reload' });
+  // The write failed: the choice rides in the address, replacing a ?lang= that was there.
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href, stored: false })), { action: 'go', url: `${href}?lang=ja` });
+  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?x=1&lang=en#h`, stored: false })), { action: 'go', url: `${href}?x=1&lang=ja#h` });
+  assert.deepEqual(plain(switchTo({ chosen: 'zh-Hant', current: 'ja', href: `${href}?lang=ja`, stored: false })), { action: 'go', url: `${href}?lang=zh-Hant` });
+  // What the address says is a language the page then picks (the same rules as at start-up).
+  const { languageForPage } = langNs;
+  for (const code of ['zh-Hant', 'en', 'ja']) {
+    const { url } = switchTo({ chosen: code, current: 'x', href: `${href}?x=1`, stored: false });
+    assert.equal(languageForPage({ search: url.slice(url.indexOf('?')), storage: null, languages: ['fr'] }), code);
+  }
+});
+
+// The switch on a page of its own: the markup of the top bar, filled by the real lang-switch.js.
+function switchPage({ language, storage, href = 'http://gw.test/admin/' }) {
+  const closest = function (sel) { return sel.includes('menuitemradio') && this.attrs.role === 'menuitemradio' ? this : null; };
+  const nodes = { langBtn: fakeEl('button'), langMenu: fakeEl('div'), langName: fakeEl('span') };
+  const document = { getElementById: id => nodes[id] || null, createElement: tag => Object.assign(fakeEl(tag), { closest }) };
+  const go = [];
+  const location = { href, assign: url => go.push(['assign', url]), reload: () => go.push(['reload']) };
+  i18nNs.setLanguage(language);
+  const ctx = harness('admin/js/lang-switch.js', { document, location, localStorage: storage, imports: { './i18n.mjs': i18nNs, './lang.mjs': langNs } });
+  ctx.initLanguageSwitch();
+  const items = nodes.langMenu.children;
+  const choose = item => nodes.langMenu.dispatch('click', { target: item });
+  return { ...nodes, items, go, choose };
+}
+const memoryStorage = () => { const kept = {}; return { kept, setItem: (k, v) => { kept[k] = v; } }; };
+
+test('the switch lists each language in its own spelling, in the order of LANGUAGES, with its lang, the current one checked, and a button that names the interface language and the current one', async () => {
+  const c = await loadCatalogues();
+  for (const language of ['zh-Hant', 'en', 'ja']) {
+    const page = switchPage({ language, storage: memoryStorage() });
+    assert.deepEqual(page.items.map(i => i.attrs.lang), [...i18nNs.LANGUAGES], language);
+    assert.deepEqual(page.items.map(i => i.textContent), ['繁體中文', 'English', '日本語'], `${language}: each language in its own spelling, whatever the page speaks`);
+    assert.deepEqual(page.items.map(i => i.attrs.role), ['menuitemradio', 'menuitemradio', 'menuitemradio']);
+    assert.deepEqual(page.items.map(i => i.className), ['menu-item', 'menu-item', 'menu-item'], 'it reuses the row menu\'s classes');
+    assert.deepEqual(page.items.map(i => i.attrs['aria-checked']), i18nNs.LANGUAGES.map(code => String(code === language)), `${language}: the current one is checked`);
+    assert.equal(page.langName.textContent, c[language].languageName);
+    assert.equal(page.langBtn.attrs['aria-label'], c[language].interfaceLanguageIs(c[language].languageName));
+  }
+  assert.equal(c['zh-Hant'].interfaceLanguageIs(c['zh-Hant'].languageName), '介面語言：繁體中文');
+  assert.equal(c.en.interfaceLanguageIs(c.en.languageName), 'Interface language: English');
+  assert.equal(c.ja.interfaceLanguageIs(c.ja.languageName), '表示言語：日本語');
+  assert.deepEqual([c['zh-Hant'].interfaceLanguage, c.en.interfaceLanguage, c.ja.interfaceLanguage], ['介面語言', 'Interface language', '表示言語']);
+  // The markup: a menu button with a name, in the top bar, just before the logout form, over a menu of the row menu's kind.
+  const html = rawIndexHTML();
+  const bar = html.match(/<header class="topbar">([\s\S]*?)<\/header>/)[1];
+  assert.ok(bar.indexOf('class="menu-wrap lang-switch"') > bar.indexOf('id="gwStatus"') && bar.indexOf('class="menu-wrap lang-switch"') < bar.indexOf('<form class="logout"'));
+  const button = bar.match(/<button type="button" class="lang-btn"[^>]*>/)[0];
+  for (const part of ['id="langBtn"', 'aria-haspopup="menu"', 'aria-expanded="false"', 'data-menu-toggle']) assert.ok(button.includes(part), part);
+  assert.match(bar, /<svg[^>]*aria-hidden="true"><circle cx="12" cy="12" r="9"\/>[\s\S]*?<\/svg>\s*<span class="lang-label" id="langName"><\/span>/, 'a globe, then the name');
+  assert.match(bar, /<div class="menu" role="menu" id="langMenu" data-t-aria-label="interfaceLanguage" data-menu hidden><\/div>/);
+  assert.doesNotMatch(bar, /English|繁體|日本語/, 'no language name is written in the markup');
+  const code = ['lang-switch.js', 'lang.mjs'].map(f => fs.readFileSync(`${ADMIN_DIR}/js/${f}`, 'utf8').replace(/\/\/[^\n]*/g, '')).join('\n');
+  assert.doesNotMatch(code, /English|繁體中文|日本語/, 'nor in the code');
+  assert.match(fs.readFileSync(`${ADMIN_DIR}/js/lang-switch.js`, 'utf8'), /inEveryLanguage\('languageName'\)/);
+});
+
+test('languageName is each language\'s own name, never a translation: the same three names whatever the page speaks', async () => {
+  const c = await loadCatalogues();
+  assert.deepEqual([c['zh-Hant'].languageName, c.en.languageName, c.ja.languageName], ['繁體中文', 'English', '日本語']);
+  for (const language of ['zh-Hant', 'en', 'ja']) {
+    i18nNs.setLanguage(language);
+    assert.equal(i18nNs.inEveryLanguage('languageName')[0], c[language].languageName, 'the language in use comes first');
+    assert.deepEqual([...i18nNs.inEveryLanguage('languageName')].sort(), ['English', '日本語', '繁體中文'].sort(), language);
+  }
+  i18nNs.setLanguage('zh-Hant');
+});
+
+test('choosing in the switch: the same language only closes; another is stored under sluice.lang and the page loads again without ?lang=; a refused write loads ?lang=<code>', () => {
+  // Another language, written.
+  let storage = memoryStorage();
+  let page = switchPage({ language: 'en', storage, href: 'http://gw.test/admin/?lang=en&x=1#a' });
+  page.choose(page.items[2]);
+  assert.deepEqual(storage.kept, { 'sluice.lang': 'ja' });
+  assert.deepEqual(page.go, [['assign', 'http://gw.test/admin/?x=1#a']]);
+  // The address has no ?lang= already: the same address is loaded again.
+  storage = memoryStorage();
+  page = switchPage({ language: 'ja', storage });
+  page.choose(page.items[0]);
+  assert.deepEqual(storage.kept, { 'sluice.lang': 'zh-Hant' });
+  assert.deepEqual(page.go, [['reload']]);
+  // The language in use: nothing is written and nothing is loaded.
+  storage = memoryStorage();
+  page = switchPage({ language: 'en', storage, href: 'http://gw.test/admin/?lang=en' });
+  page.choose(page.items[1]);
+  assert.deepEqual([storage.kept, page.go], [{}, []]);
+  // A write that throws (storage blocked or full): the choice rides in the address.
+  page = switchPage({ language: 'en', storage: { setItem() { throw new Error('blocked'); } }, href: 'http://gw.test/admin/?lang=en#a' });
+  page.choose(page.items[2]);
+  assert.deepEqual(page.go, [['assign', 'http://gw.test/admin/?lang=ja#a']]);
+  // Reading the property itself can throw.
+  const hostile = {};
+  Object.defineProperty(hostile, 'setItem', { get() { throw new Error('blocked'); } });
+  page = switchPage({ language: 'ja', storage: hostile, href: 'http://gw.test/admin/' });
+  page.choose(page.items[1]);
+  assert.deepEqual(page.go, [['assign', 'http://gw.test/admin/?lang=en']]);
+  // Something inside the menu that is not an item does nothing.
+  page = switchPage({ language: 'en', storage: memoryStorage() });
+  page.langMenu.dispatch('click', { target: Object.assign(fakeEl(), { closest: () => null }) });
+  assert.deepEqual(page.go, []);
+  i18nNs.setLanguage('zh-Hant');
+});
+
+test('the language menu is a row-style menu: menu.js moves between and closes on its radio items too, and main.js builds it after the words are written and the menus are wired', () => {
+  const menu = fs.readFileSync(`${ADMIN_DIR}/js/menu.js`, 'utf8');
+  assert.equal(menu.split(`'[role="menuitem"], [role="menuitemradio"]'`).length - 1, 2, 'the arrows and the click both know a radio item');
+  const main = fs.readFileSync(`${ADMIN_DIR}/js/main.js`, 'utf8');
+  const at = text => { const i = main.indexOf(text); assert.ok(i >= 0, text); return i; };
+  assert.match(main, /import \{ initLanguageSwitch \} from '\.\/lang-switch\.js';/);
+  assert.ok(at('fillTexts(document)') < at('initLanguageSwitch();') && at('initMenus();') < at('initLanguageSwitch();'));
+  const css = fs.readFileSync(`${ADMIN_DIR}/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // On a phone the button is the globe alone (its name stays for a screen reader) and a touch target.
+  const phone = css.match(/@media \(max-width: 760px\) \{(\n  :root \{ --row-pad: 14px; \}[\s\S]*?)\n\}\n/)[1];
+  assert.match(phone, /\.lang-btn \{ width: var\(--h-touch\); height: var\(--h-touch\); padding: 0; justify-content: center; \}/);
+  assert.match(phone, /\.lang-label \{ display: none; \}/);
+  assert.match(css, /\.lang-btn \{\n  display: flex; align-items: center; gap: 8px; height: var\(--h-lg\); padding: 0 12px; white-space: nowrap;/);
+  assert.match(css, /\.menu-item\[aria-checked="true"\]::before \{ content: "\\2713"; color: var\(--accent\); \}/);
+});
+
+test('each language sets its own font first in the stylesheet, keeping the Traditional Chinese faces as fallbacks; Japanese breaks lines strictly; the base stack is the Chinese one', () => {
+  const css = fs.readFileSync(`${ADMIN_DIR}/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /--font: "PingFang TC", "Noto Sans TC", system-ui, sans-serif;/, 'the Chinese page keeps its stack');
+  assert.match(css, /html\[lang="ja"\] \{ --font: "Hiragino Sans", "Noto Sans JP", system-ui, "PingFang TC", "Noto Sans TC", sans-serif; line-break: strict; \}/);
+  assert.match(css, /html\[lang="en"\] \{ --font: system-ui, "PingFang TC", "Noto Sans TC", sans-serif; \}/);
+  assert.equal((css.match(/line-break: strict/g) || []).length, 1, 'only Japanese');
+  // The page draws with the property, so a language's stack reaches the whole page.
+  assert.match(css, /body \{\n  font-family: var\(--font\);/);
+  // The player says the same for the same languages.
+  const player = fs.readFileSync(`${__dirname}/static/player.html`, 'utf8');
+  assert.ok(player.includes('font-family: "Hiragino Sans", "Noto Sans JP", system-ui, "PingFang TC", "Noto Sans TC", sans-serif;'));
+  assert.ok(player.includes('font-family: system-ui, "PingFang TC", "Noto Sans TC", sans-serif;'));
+});
+
+test('English and Japanese have their own column widths, restated for the narrow layout too, and every other size rule they have; the Chinese page keeps its rules', () => {
+  const css = fs.readFileSync(`${ADMIN_DIR}/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // What the Chinese page uses is as it was.
+  assert.ok(css.includes('--ch-cols: minmax(0, 1fr) 52px 124px 88px 96px 72px 100px 140px;\n  --row-pad: 16px;'), 'the Chinese columns');
+  assert.ok(css.includes('  :root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }'), 'the Chinese columns up to 1100px');
+  assert.doesNotMatch(css, /html\[lang="zh-Hant"\]/, 'no rule is for Chinese');
+  // One rule each. Status 156 (the tag "VOD conversion failed" and "Not running" + 1 warning), bandwidth 120 (the headline
+  // over rate and bandwidth), last column 160 (Restart, Play, the chevron).
+  assert.ok(css.includes('html[lang="en"] { --ch-cols: minmax(0, 1fr) 52px 156px 88px 120px 72px 100px 160px; }'), 'en columns');
+  // Rate 112 ("2.0 セグメント/秒" is 106px), last column 152.
+  assert.ok(css.includes('html[lang="ja"] { --ch-cols: minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152px; }'), 'ja columns');
+  // They are restated where the source and uptime columns are gone, after the rule that drops them.
+  const narrow = css.match(/@media \(max-width: 1100px\) \{\n  html\[lang="en"\][^\n]*\n  html\[lang="ja"\][^\n]*\n\}/)[0];
+  assert.ok(narrow.includes('html[lang="en"] { --ch-cols: minmax(0, 1fr) 156px 88px 120px 72px 160px; }'), 'en columns up to 1100px');
+  assert.ok(narrow.includes('html[lang="ja"] { --ch-cols: minmax(0, 1fr) 124px 112px 96px 72px 152px; }'), 'ja columns up to 1100px');
+  assert.ok(css.indexOf(narrow) > css.indexOf(':root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }'));
+  // The buttons of a dialog or drawer wrap, the track table keeps room for a track's id, a headline wraps on a phone, the bar loses its name below 380px.
+  assert.ok(css.includes('html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { flex-wrap: wrap; justify-content: flex-end; }'), 'foot buttons wrap');
+  assert.ok(css.includes('html[lang="en"] .foot-actions .btn, html[lang="ja"] .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }'), 'a long button label wraps');
+  assert.ok(css.includes('html[lang="en"] table.tracks tbody th, html[lang="ja"] table.tracks tbody th { min-width: 12ch; }'), 'track ids');
+  const phone = css.match(/@media \(max-width: 760px\) \{\n  html\[lang="en"\] \.r-headline[\s\S]*?\n\}/)[0];
+  assert.ok(phone.includes('  html[lang="en"] .r-headline, html[lang="ja"] .r-headline { white-space: normal; }\n'), 'headline wraps on a phone');
+  // A warning count goes under its tag, so a stopped channel's name keeps its room.
+  assert.ok(phone.includes('  html[lang="en"] .r-state:has(.r-warn:not([hidden])), html[lang="ja"] .r-state:has(.r-warn:not([hidden])) { flex-direction: column; align-items: flex-end; gap: 2px; }\n'), 'warning under the tag');
+  assert.ok(phone.includes('  html[lang="en"] .r-state:has(.r-warn:not([hidden])) .r-warn, html[lang="ja"] .r-state:has(.r-warn:not([hidden])) .r-warn { order: 0; }\n'), 'the tag stays first');
+  // A drawer's note takes a line above its buttons, which end the line below.
+  assert.ok(phone.includes('  html[lang="en"] .drawer-foot, html[lang="ja"] .drawer-foot { flex-wrap: wrap; row-gap: 10px; }\n'), 'the foot wraps');
+  assert.ok(phone.includes('  html[lang="en"] .drawer-foot > .hint, html[lang="ja"] .drawer-foot > .hint { flex: 1 1 100%; }\n'), 'the note has a line');
+  assert.ok(phone.includes('  html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { margin-left: auto; }\n'), 'the buttons end the line');
+  // A closed row that needs attention: the sentence and the figures get the column the tag also spans, the button's column is only as wide as the button.
+  assert.ok(phone.includes('  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .ch-row, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }\n'), 'the attention row has three columns');
+  assert.ok(phone.includes('  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .r-note, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }\n'), 'the sentence spans two');
+  assert.ok(css.includes('@media (max-width: 380px) {\n  html[lang="en"] .brand-name, html[lang="ja"] .brand-name { display: none; }\n}'), 'the bar below 380px');
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a

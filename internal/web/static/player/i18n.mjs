@@ -29,6 +29,12 @@ export function t(key, ...args) {
   return typeof text === 'function' ? text(...args) : text;
 }
 
+// Whether the catalogue in use has a text for key: for a key built from a code
+// that the catalogue may not know (t would throw).
+export function hasText(key) {
+  return Object.hasOwn(CATALOGUES[current], key);
+}
+
 // The texts for key in every language, the one in use first. What a stream
 // writes in its own labels does not follow the interface language.
 export function inEveryLanguage(key) {

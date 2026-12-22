@@ -8,9 +8,28 @@ import { channelActions } from './channel-actions.mjs';
 import * as forms from './forms.js';
 import * as exportsUI from './exports.js';
 import { initMenus } from './menu.js';
+import { initLanguageSwitch } from './lang-switch.js';
 import { confirmAction, initDialog } from './dialog.js';
 import { renderDisk } from './disk.js';
 import { announce, clearMsg, clearMsgIf, showMsg } from './toast.js';
+import { t, setLanguage, language, fillTexts } from './i18n.mjs';
+import { languageForPage } from './lang.mjs';
+
+// The language is chosen before anything is drawn: a valid ?lang=, else this
+// browser's saved preference, else the browser's languages. The markup carries
+// keys, not words: this writes the words of that language into the page, and
+// into each <template> once, so every clone comes out with its words.
+setLanguage(languageForPage({ search: location.search, storage: browserStorage(), languages: navigator.languages }));
+document.documentElement.lang = language();
+document.title = t('pageTitle');
+fillTexts(document);
+document.querySelectorAll('template').forEach(tpl => fillTexts(tpl.content));
+
+// Reading the property can itself throw (storage blocked), and then there is
+// simply no saved preference.
+function browserStorage() {
+  try { return localStorage; } catch (_) { return null; }
+}
 
 // ── poll loop ───────────────────────────────────────────────────────────────
 
@@ -60,7 +79,7 @@ const poller = createPoller({
   onRecover() {
     if (outageText) {
       clearMsgIf(outageText);
-      announce('gateway 已連線');
+      announce(t('gwAnnounce'));
     }
     outageText = null;
   },
@@ -69,7 +88,7 @@ const poller = createPoller({
 });
 
 /**
- * Replaces the 「載入中…」 placeholder when the very first poll fails: the page
+ * Replaces the "loading" placeholder when the very first poll fails: the page
  * has nothing to show, and saying it is loading would be untrue. The first
  * successful render removes it like any .empty placeholder.
  */
@@ -79,11 +98,11 @@ function showLoadFailed(reason) {
   const box = document.createElement('div');
   box.className = 'empty state failed';
   const p = document.createElement('p');
-  fillError(p, '還拿不到頻道資料。gateway 恢復後會自動載入。', reason);
+  fillError(p, t('loadFailed'), reason);
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className = 'btn';
-  retry.textContent = '立即重試';
+  retry.textContent = t('retryNow');
   retry.addEventListener('click', refreshNow);
   box.append(p, retry);
   list.append(box);
@@ -107,14 +126,13 @@ function setCount(key, text) {
 }
 
 /**
- * Writes "figure unit" text with the unit in its own element, so it can be set
- * small without markup in the data.
+ * Writes a figure and its unit, with the unit in its own element, so it can be
+ * set small without markup in the data. The summary view gives them apart.
  */
-function setFigure(key, text) {
+function setFigure(key, { text, num, unit }) {
   const el = document.querySelector(`[data-sum="${key}"]`);
   if (el.dataset.v === text) return;
   el.dataset.v = text;
-  const [num, unit] = text.split(' ');
   el.textContent = '';
   el.append(num);
   if (unit) {
@@ -132,7 +150,7 @@ function renderSummary(s) {
   setSum('running', v.running.text);
   document.querySelector('[data-sum="running"]').classList.toggle('ok', v.running.hot);
   document.querySelector('[data-filter="degraded"]').classList.toggle('none', !v['count.degraded'].hot);
-  setFigure('throughput', v.throughput.text);
+  setFigure('throughput', v.throughput);
 
   for (const chip of ['all', 'live', 'ingesting', 'vod', 'degraded', 'stopped']) {
     setCount(chip, v[`count.${chip}`].text);
@@ -192,7 +210,7 @@ function applyFilter() {
     if (!note) {
       note = document.createElement('p');
       note.className = 'empty filtered';
-      note.textContent = '沒有符合條件的頻道。';
+      note.textContent = t('noMatch');
       list.appendChild(note);
     }
   } else if (note) {
@@ -222,7 +240,7 @@ function setGateway(ok) {
   const state = ok ? 'ok' : 'err';
   if (box.dataset.state !== state) {
     box.dataset.state = state;
-    document.getElementById('gwText').textContent = ok ? '已連線' : '無回應';
+    document.getElementById('gwText').textContent = ok ? t('gwOk') : t('gwDown');
   }
 }
 
@@ -273,6 +291,7 @@ exportsUI.initExports();
 initItemActions();
 initColumns(document.getElementById('channelCols'));
 initMenus();
+initLanguageSwitch();
 initDialog();
 document.getElementById('msgClose').addEventListener('click', clearMsg);
 initFilters();

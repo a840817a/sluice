@@ -5,6 +5,7 @@
 // state this hands it.
 
 import * as fmt from './format.mjs';
+import { t } from './i18n.mjs';
 
 /**
  * A refused start as { text, detail }. 409 and 507 are explained here; the
@@ -12,9 +13,9 @@ import * as fmt from './format.mjs';
  * any other action's.
  */
 function startFailure(err) {
-  if (err.status === 507) return { text: '磁碟空間不足，無法開始匯出。', detail: '' };
-  if (err.status === 409) return { text: '無法開始匯出：可以匯出的內容已經改變，請看重新檢查的結果。', detail: '' };
-  return fmt.failureText('無法開始匯出', err);
+  if (err.status === 507) return { text: t('exportDiskShort'), detail: '' };
+  if (err.status === 409) return { text: t('exportChanged'), detail: '' };
+  return fmt.failureText(t('exportStartFailedLead'), err);
 }
 
 /**
@@ -94,7 +95,7 @@ export function createExportDrawer({ api, readSelection, render, notify, changed
       result = await api.preflight(id, sel);
     } catch (err) {
       if (mine === session) {
-        const failure = fmt.failureText('無法檢查可以匯出的內容', err);
+        const failure = fmt.failureText(t('exportCheckFailedLead'), err);
         error = { text: failure.text, source: 'preflight', detail: failure.detail };
       }
     } finally {
@@ -173,7 +174,7 @@ export function createExportDrawer({ api, readSelection, render, notify, changed
       emit();
       try {
         await api.start(id, sel);
-        notify('已開始匯出', 'ok');
+        notify(t('exportStarted'), 'ok');
         if (mine === session) close();
         changed();
       } catch (err) {
@@ -199,8 +200,8 @@ export function createExportDrawer({ api, readSelection, render, notify, changed
 /**
  * Stop and delete of one Export. `confirm(options)` resolves to whether the
  * operator agreed; `job` is the last-seen Job, for its state and file name.
- * Stopping is 中止 everywhere the operator reads it: 取消 closes a drawer or
- * a dialog.
+ * Stopping an Export has one word everywhere the operator reads it, and
+ * another word closes a drawer or a dialog.
  */
 export function exportActions({ api, confirm, notify, changed }) {
   return {
@@ -209,18 +210,18 @@ export function exportActions({ api, confirm, notify, changed }) {
       // a queued one has written nothing.
       if (job && job.state === 'running') {
         const ok = await confirm({
-          title: '中止匯出？',
-          body: [`「${job.filename || id}」已寫入的部分會刪除，要再匯出得從頭開始。`],
-          confirmLabel: '中止匯出',
+          title: t('exportCancelTitle'),
+          body: [t('exportCancelBody', job.filename || id)],
+          confirmLabel: t('exportCancelConfirm'),
           destructive: true,
         });
         if (!ok) return;
       }
       try {
         await api.cancel(id);
-        notify('已要求中止匯出', 'ok');
+        notify(t('exportCancelRequested'), 'ok');
       } catch (err) {
-        const failure = fmt.failureText('無法中止匯出', err);
+        const failure = fmt.failureText(t('exportCancelFailedLead'), err);
         notify(failure.text, 'err', { detail: failure.detail });
       }
       changed();
@@ -228,17 +229,17 @@ export function exportActions({ api, confirm, notify, changed }) {
 
     async remove(id, job) {
       const ok = await confirm({
-        title: '刪除匯出檔？',
-        body: [`「${(job && job.filename) || id}」會從磁碟移除，無法復原。`],
-        confirmLabel: '刪除',
+        title: t('exportDeleteTitle'),
+        body: [t('exportDeleteBody', (job && job.filename) || id)],
+        confirmLabel: t('delete'),
         destructive: true,
       });
       if (!ok) return;
       try {
         await api.remove(id);
-        notify('已刪除匯出檔', 'ok');
+        notify(t('exportDeleted'), 'ok');
       } catch (err) {
-        const failure = fmt.failureText('無法刪除匯出檔', err);
+        const failure = fmt.failureText(t('exportDeleteFailedLead'), err);
         notify(failure.text, 'err', { detail: failure.detail });
       }
       changed();
@@ -273,9 +274,8 @@ export function groupExports(list, channels) {
  */
 export function sizeView(p) {
   if (!p) return null;
-  const free = p.free_bytes > 0 ? `可用空間 ${fmt.bytes(p.free_bytes)}` : '可用空間未知';
   return {
-    text: `預估最多 ${fmt.bytes(p.estimated_bytes)} · ${free}`,
+    text: t('sizeLine', fmt.bytes(p.estimated_bytes), p.free_bytes > 0 ? fmt.bytes(p.free_bytes) : ''),
     over: (p.reasons || []).some(r => r.code === 'disk_insufficient'),
   };
 }
@@ -303,7 +303,7 @@ export function exportRowView(job, showChannel) {
   if (job.state === 'completed') size = fmt.bytes(job.size_bytes);
   else if (job.state === 'running' && job.progress && job.progress.total_bytes > 0) {
     size = `${fmt.bytes(job.progress.done_bytes)} / ${fmt.bytes(job.progress.total_bytes)}`;
-  } else if (job.state === 'queued' || job.state === 'running') size = `預估最多 ${fmt.bytes(job.estimated_bytes)}`;
+  } else if (job.state === 'queued' || job.state === 'running') size = t('estimatedMax', fmt.bytes(job.estimated_bytes));
 
   const active = fmt.exportActive(job);
   const error = job.state === 'failed' ? fmt.exportErrorText(job.error) : { text: '', detail: '' };

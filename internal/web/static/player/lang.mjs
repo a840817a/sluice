@@ -37,3 +37,25 @@ export function languageForPage({ search, storage, languages }) {
   try { stored = storage ? storage.getItem(STORAGE_KEY) : null; } catch (_) { /* no preference */ }
   return pickLanguage({ query, stored, browser: languages ? [...languages] : [] });
 }
+
+// What choosing a language in the switch does. current is the language the
+// page is in, href its address, stored whether the choice was written to the
+// browser's storage (the caller writes it only for another language). Another
+// language reloads the page from an address with no ?lang=, which would win
+// over what was just stored; when the write failed the choice rides in the
+// address instead. Other parameters and the hash stay. The result is
+// { action: 'close' } (nothing to do but close the menu), { action: 'reload' }
+// (the address stays the same; a hash alone would not reload it) or
+// { action: 'go', url }.
+export function switchTo({ chosen, current, href, stored }) {
+  if (chosen === current) return { action: 'close' };
+  const hashAt = href.indexOf('#');
+  const hash = hashAt < 0 ? '' : href.slice(hashAt);
+  const head = hashAt < 0 ? href : href.slice(0, hashAt);
+  const queryAt = head.indexOf('?');
+  const path = queryAt < 0 ? head : head.slice(0, queryAt);
+  const query = (queryAt < 0 ? '' : head.slice(queryAt + 1)).split('&').filter(part => part && !new URLSearchParams(part).has('lang'));
+  if (!stored) query.push(`lang=${encodeURIComponent(chosen)}`);
+  const url = path + (query.length ? `?${query.join('&')}` : '') + hash;
+  return url === href ? { action: 'reload' } : { action: 'go', url };
+}

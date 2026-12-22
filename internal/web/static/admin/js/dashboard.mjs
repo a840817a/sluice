@@ -4,6 +4,7 @@
 // return.
 
 import * as fmt from './format.mjs';
+import { t } from './i18n.mjs';
 
 /** How often the channel list is refreshed while the tab is visible. */
 const POLL_INTERVAL = 2000;
@@ -34,19 +35,19 @@ export function retryDelay(n) {
  * server's own message.
  */
 function pollCause(err, timedOut) {
-  if (timedOut) return { text: '取得頻道狀態逾時', detail: '' };
-  if (err instanceof TypeError) return { text: '無法連線到 gateway（可能正在重啟或已停止）', detail: '' };
-  if (err.status === 401) return { text: fmt.SESSION_ENDED_TEXT, detail: '' };
+  if (timedOut) return { text: t('pollTimeout'), detail: '' };
+  if (err instanceof TypeError) return { text: t('pollNoConnection'), detail: '' };
+  if (err.status === 401) return { text: t('error:unauthorized'), detail: '' };
   // A proxy in front of the gateway answers with a bare status and no JSON
   // body, which api.js reports as just "HTTP 502".
-  if (/^HTTP \d+$/.test(err.message)) return { text: `gateway 回應異常（${err.message}）`, detail: '' };
-  return { text: '無法取得頻道狀態', detail: err.message };
+  if (/^HTTP \d+$/.test(err.message)) return { text: t('pollBadResponse', err.message), detail: '' };
+  return { text: t('pollFailed'), detail: err.message };
 }
 
 /** A poll's cause on one line, for the empty list that has nowhere for a second. */
 function pollReason(err, timedOut) {
   const { text, detail } = pollCause(err, timedOut);
-  return detail ? `${text}：${detail}` : text;
+  return detail ? t('causeWithDetail', text, detail) : text;
 }
 
 /**
@@ -56,7 +57,7 @@ function pollReason(err, timedOut) {
  */
 export function pollErrorText(err, timedOut) {
   const { text, detail } = pollCause(err, timedOut);
-  return { text: err && err.status === 401 ? text : `${text}，將持續重試…`, detail };
+  return { text: err && err.status === 401 ? text : t('willRetry', text), detail };
 }
 
 /**
@@ -187,15 +188,16 @@ export function markFilter(pills, name) {
  * What the summary beside the page heading and the filter-chip counts say,
  * from one poll's summary. `hot` marks a value that deserves colour: it is
  * true only above zero, since a red 0 would say "act on this" about nothing.
- * Chip counts are keyed 'count.<chip>'. The throughput text is a figure, a
- * space and its unit (the rows' own words, 段/秒 and MiB/秒), or a dash when
- * there is nothing to count.
+ * Chip counts are keyed 'count.<chip>'. The throughput is its text, and its
+ * figure (num) and its unit apart (the rows' own units), or a dash with no
+ * unit when there is nothing to count.
  */
 export function summaryView(s) {
+  const throughput = fmt.byteRateParts(s.bytesPerSec);
   const view = {
     total: { text: fmt.int(s.total), hot: false },
     running: { text: fmt.int(s.running), hot: s.running > 0 },
-    throughput: { text: fmt.byteRate(s.bytesPerSec) || '—', hot: false },
+    throughput: { text: fmt.byteRate(s.bytesPerSec) || '—', ...(throughput || { num: '—', unit: '' }), hot: false },
   };
   const counts = { all: s.total, live: s.live, ingesting: s.ingesting, vod: s.vod, degraded: s.degraded, stopped: s.stopped };
   for (const [key, n] of Object.entries(counts)) view[`count.${key}`] = { text: fmt.int(n), hot: n > 0 };
@@ -207,7 +209,7 @@ export function summaryView(s) {
  * gateway has: null before its first answer (and after one that failed), which
  * shows everything as the page loads. With none at all the summary, the search
  * box and the filter pills have nothing to say or find, and the empty list's own
- * 新增頻道 button is the one way to add, so the header's goes too. A filter that
+ * add-channel button is the one way to add, so the header's goes too. A filter that
  * matches nothing is not this: there are channels, and the toolbar stays.
  */
 export function chromeView(channelCount) {
@@ -219,48 +221,46 @@ export function chromeView(channelCount) {
 function leftoverSize(l) {
   const data = Number(l.data_bytes) || 0;
   const exported = Number(l.export_bytes) || 0;
-  if (data && exported) return `資料 ${fmt.bytes(data)} · Export ${fmt.bytes(exported)}`;
-  if (exported) return `Export ${fmt.bytes(exported)}`;
+  if (data && exported) return t('leftoverBoth', fmt.bytes(data), fmt.bytes(exported));
+  if (exported) return t('leftoverExport', fmt.bytes(exported));
   return fmt.bytes(data);
 }
 
 /**
  * The notice under the page head about low free space: hidden until the free
- * space is below a level, then the warning, or the louder 暫停擷取 once ingest
+ * space is below a level, then the warning, or the louder "ingest paused" once ingest
  * is held. Free space is left out of the wording where the host cannot say.
  */
 function lowSpaceView(disk) {
   const low = disk && disk.low_space;
   if (!low || (low.state !== 'warn' && low.state !== 'held')) return { hidden: true };
-  const free = disk.free_bytes != null ? `剩餘 ${fmt.bytes(disk.free_bytes)}` : '';
+  const free = disk.free_bytes != null ? fmt.bytes(disk.free_bytes) : '';
   if (low.state === 'warn') {
-    return { hidden: false, cls: 'note warn', text: `磁碟空間偏低：${free ? `${free}，` : ''}低於警告門檻 ${fmt.bytes(low.warn_bytes)}` };
+    return { hidden: false, cls: 'note warn', text: t('lowSpaceWarn', free, fmt.bytes(low.warn_bytes)) };
   }
   return {
     hidden: false,
     cls: 'note err',
-    text: `磁碟空間不足${free ? `（${free}）` : ''}，所有頻道已暫停擷取。已存內容仍可播放，不會刪除任何資料。` +
-      `剩餘空間回到 ${fmt.bytes(low.resume_at_bytes)} 後自動恢復。`,
+    text: t('lowSpaceHeld', free, fmt.bytes(low.resume_at_bytes)),
   };
 }
 
 /**
  * What the page says about the disk, from the /admin/api/disk answer, or from
- * null when the call failed: 已用 then reads 未知 and 剩餘 a dash, no leftovers are
+ * null when the call failed: "used" then reads unknown and "free" a dash, no leftovers are
  * listed and no low-space notice is shown. Free space is unknown too where the
  * host cannot report it. Each leftover is { key, refs } over the leftover row
  * template.
  */
 export function diskView(disk) {
-  const unknown = '未知';
   // Free space is the figure and the total goes in its label; without either
   // the figure is a dash under the bare label.
-  const bare = { text: '—', label: '磁碟剩餘' };
-  if (!disk) return { used: { text: unknown }, free: bare, lowSpace: { hidden: true }, leftovers: [] };
+  const bare = { text: '—', label: t('diskFreeLabel') };
+  if (!disk) return { used: { text: t('unknown') }, free: bare, lowSpace: { hidden: true }, leftovers: [] };
   const known = disk.free_bytes != null && disk.total_bytes != null;
   return {
     used: { text: fmt.bytes(disk.used_bytes) },
-    free: known ? { text: fmt.bytes(disk.free_bytes), label: `磁碟剩餘（共 ${fmt.bytes(disk.total_bytes)}）` } : bare,
+    free: known ? { text: fmt.bytes(disk.free_bytes), label: t('diskFreeLabelOf', fmt.bytes(disk.total_bytes)) } : bare,
     lowSpace: lowSpaceView(disk),
     leftovers: (disk.leftovers || []).map(l => ({
       key: l.name,
