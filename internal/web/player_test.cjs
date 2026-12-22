@@ -1865,6 +1865,21 @@ test('a critical network error after the load asks the stream again, after a sec
   }
 });
 
+test('a segment that gets no answer before the first picture is asked for again, though the start still waits to play', async t => {
+  const h = await harness(t);
+  // A video with nothing to show yet: play() settles only when it plays.
+  h.video.playHandler = () => { h.video.paused = false; return new Promise(() => {}); };
+  h.playback.start(); await settle();
+  lose(h, 1002);
+  await h.clock.advance(1000); assert.equal(h.player.retries, 1);
+  for (let i = 0; i < 30; i++) { lose(h, i % 2 ? 1002 : 1003); await h.clock.advance(2000); }
+  assert.equal(h.player.retries, 31, 'for as long as it takes');
+  assert.deepEqual([h.player.unloads, toasts(h).length, h.events.filter(e => e.type === 'error').length], [0, 0, 0]);
+  // Any other error during the start is left to the start, as before.
+  h.player.emit('error', critical(1001));
+  await h.clock.advance(2000);
+  assert.deepEqual([h.player.retries, h.player.unloads], [31, 0]);
+});
 test('every other critical error is still reloaded for, and a network error that only warns is not asked for again', async t => {
   const cases = [critical(BAD_STATUS), critical(1004), critical(HTTP_ERROR, 4), { severity: 2 }, critical(TIMEOUT, 3)];
   for (const detail of cases) {

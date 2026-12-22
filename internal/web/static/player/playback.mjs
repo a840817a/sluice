@@ -662,15 +662,18 @@ export function createPlayback({ player, video, source, onEvent,
     }, delay);
   }
   function handleError(detail) {
-    if (starting) return;
+    // A segment that got no answer is asked for again whenever a stream is
+    // loaded, before its first picture too: the start still waits for play()
+    // then, and nothing else would ask.
     // Shaka Error.Severity.CRITICAL is 2; the media adapter forwards its error.
-    if (detail.severity !== 2) { console.warn('[shaka recoverable]', detail); return; }
-    if (loaded && !reconnecting && detail.category === SHAKA_NETWORK
+    if (loaded && !reconnecting && detail.severity === 2 && detail.category === SHAKA_NETWORK
       && (detail.code === SHAKA_HTTP_ERROR || detail.code === SHAKA_TIMEOUT)) {
       console.warn('[shaka no answer]', detail);
       retryStream();
       return;
     }
+    if (starting) return;
+    if (detail.severity !== 2) { console.warn('[shaka recoverable]', detail); return; }
     console.error('[shaka critical]', detail);
     scheduleRecovery(recoveryOptions(), '播放發生錯誤，正在重試…');
   }
