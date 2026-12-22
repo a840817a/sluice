@@ -89,12 +89,15 @@ func corsMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// useBaseMiddleware gives r the two middlewares every route has. Logging is
-// the outer one: recovery answers a panicking handler with 500 inside it, so
-// that request is logged and counted as a 500 like any other.
+// useBaseMiddleware gives r the middlewares every route has. Logging is the
+// outer one: recovery answers a panicking handler with 500 inside it, so
+// that request is logged and counted as a 500 like any other. Compression is
+// the inner one, so what recovery answers is not compressed into a body the
+// handler had begun.
 func useBaseMiddleware(r chi.Router) {
 	r.Use(loggingMiddleware)
 	r.Use(recoveryMiddleware)
+	r.Use(compressMiddleware)
 }
 
 // recoveryMiddleware catches a handler's panic, logs it with the request and
