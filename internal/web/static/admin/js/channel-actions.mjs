@@ -118,7 +118,6 @@ export function channelActions({ api, confirm, notify, changed, channel, cleanup
     if (inFlight.has(key)) return;
     const { ask, done, failed } = actionSpec(action, id, channel(id), cleanup());
     if (!(await confirm(ask))) return;
-    if (inFlight.has(key)) return;
     inFlight.add(key);
     setBusy(id, action, true);
     try {

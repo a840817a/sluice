@@ -965,7 +965,7 @@ table.tracks .r { text-align: right; }
  * themselves. Nothing is left invisible or half-way: a toast, an overlay and a
  * detail simply appear and go. A row that is leaving is hidden at once; items.js
  * removes it after its timer. The spinner and the sliding bar stand still, as a
- * ring with a gap and a block at the start of the track. */
+ * ring with a gap and a block in the middle of the track. */
 @media (prefers-reduced-motion: reduce) {
   .btn { transition: none; }
   .r-chev { transition: none; }
