@@ -338,7 +338,10 @@ with the one on `main` after a change that registers or passes a new type.
   on a link slower than the stream that drops for 5, 15 and 45 s (a TCP proxy
   that limits the total rate and holds everything during an outage): there
   the page must show the spinner for every second the picture stands, and
-  load the channel once.
+  load the channel once. Run it once more with the link dropping before the
+  first picture: the start still waits for `play()` then, and for Shaka's
+  stall and connection timeouts `downloadfailed` reports 7001 (aborted) and
+  1010, not the 1003 of the error that follows.
 - A manifest that lists as live (a live channel, and a live source that
   ended, until its VOD) lists nothing of a period while only its audio or
   only its video holds a segment, for the first 10 s stored, and then lists
