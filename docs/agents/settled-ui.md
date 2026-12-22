@@ -100,6 +100,8 @@ The interface is in Traditional Chinese. These terms are fixed:
   are fitted on open and on resize only.
 - `zh-Hans` and `zh-Hant` match by their base language when a subtitle preference
   is applied. The menu does not repeat a role that the label already names.
+- The Live button of a paused live channel also starts playback, from the edge.
+  While playing at the edge it does nothing.
 - An ended VOD turns the play button into 重播. The colours over the video stay
   apart from the admin page's.
 

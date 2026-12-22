@@ -518,15 +518,20 @@ function setStartOverlayVisible(visible) {
 btnBack.addEventListener('click', () => seek(-10));
 btnFwd.addEventListener('click',  () => seek(+10));
 
-btnLive.addEventListener('click', () => {
-  // At the live edge the button is only an indicator.
-  if (!playback || !btnLive.classList.contains('behind')) return;
+btnLive.addEventListener('click', async () => {
+  // While playing at the live edge the button is only an indicator. A paused
+  // viewer who asks for live gets it playing, from the edge.
+  const behind = btnLive.classList.contains('behind');
+  if (!playback || !(behind || video.paused)) return;
   const tl = playback.timeline();
   if (!tl || !tl.live) return;
   try {
-    playback.seek(tl.end);
+    if (behind) playback.seek(tl.end);
     showControls(false);
-  } catch (_) {}
+  } catch (_) { return; }
+  if (!video.paused) return;
+  const result = await playback.play(true);
+  if (result.ok) showCenterIcon('play');
 });
 
 // ── Progress ──────────────────────────────────────────────────────────────

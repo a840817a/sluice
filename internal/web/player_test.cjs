@@ -3236,7 +3236,7 @@ async function livePage(t, at, more) {
   return pg;
 }
 
-test('the Live button seeks to the end of the seek range and shows the controls when behind, and does nothing at the live edge', async t => {
+test('the Live button seeks to the end of the seek range and shows the controls when behind, and does nothing while playing at the live edge', async t => {
   const behind = await livePage(t, 60);
   assert.equal(behind.el('btn-live').style.display, '');
   behind.el('overlay').classList.add('hidden');
@@ -3244,9 +3244,10 @@ test('the Live button seeks to the end of the seek range and shows the controls 
   assert.deepEqual(behind.playback.seeks(), [400]);
   assert.equal(behind.el('overlay').classList.contains('hidden'), false);
   const edge = await livePage(t, 95);
+  edge.video.paused = false;
   edge.el('overlay').classList.add('hidden');
   edge.fire('btn-live', 'click');
-  assert.deepEqual(edge.playback.seeks(), []);
+  assert.deepEqual([edge.playback.seeks(), edge.playback.plays()], [[], []]);
   assert.equal(edge.el('overlay').classList.contains('hidden'), true);
   // A seek playback cannot make leaves the page as it was.
   const refused = await livePage(t, 60);
@@ -3263,6 +3264,43 @@ test('the Live button seeks to the end of the seek range and shows the controls 
   assert.equal(behind.el('btn-live').classList.contains('behind'), true);
   behind.fire('btn-live', 'click');
   assert.deepEqual(behind.playback.seeks(), [400]);
+});
+
+test('the Live button of a paused channel also plays: after the seek when behind, without one at the edge, and not when the seek is refused', async t => {
+  const order = pg => pg.playback.calls.filter(c => c[0] === 'seek' || c[0] === 'play');
+  const behind = await livePage(t, 60);
+  behind.video.paused = true;
+  behind.fire('btn-live', 'click');
+  await settle();
+  assert.deepEqual(order(behind), [['seek', 400], ['play', true]]);
+  assert.equal(behind.video.paused, false);
+  // Paused a moment ago, still at the edge: there is nowhere to seek, and it plays.
+  const edge = await livePage(t, 95);
+  edge.video.paused = true;
+  edge.el('overlay').classList.add('hidden');
+  edge.fire('btn-live', 'click');
+  await settle();
+  assert.deepEqual(order(edge), [['play', true]]);
+  assert.equal(edge.el('overlay').classList.contains('hidden'), false);
+  // Behind and playing, it only seeks.
+  const playing = await livePage(t, 60);
+  playing.video.paused = false;
+  playing.fire('btn-live', 'click');
+  await settle();
+  assert.deepEqual(order(playing), [['seek', 400]]);
+  // A seek playback cannot make leaves the channel paused.
+  const refused = await livePage(t, 60);
+  refused.video.paused = true;
+  Object.defineProperty(refused.video, 'currentTime', { get: () => 360, set() { throw new Error('refused'); } });
+  refused.fire('btn-live', 'click');
+  await settle();
+  assert.deepEqual([refused.playback.plays(), refused.video.paused], [[], true]);
+  // A channel that became VOD is not started by its hidden button.
+  behind.video.paused = true;
+  behind.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: false } });
+  behind.fire('btn-live', 'click');
+  await settle();
+  assert.deepEqual(order(behind), [['seek', 400], ['play', true]]);
 });
 
 test("a live channel's progress tooltip says LIVE near the edge and how far behind beyond it", async t => {
