@@ -921,7 +921,9 @@ html[lang="ja"] { --ch-cols: minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152
  * warning count goes under its tag instead of beside it (beside it, the stopped
  * channel "Not running, 1 warning" left its name 30px); the note in a drawer's
  * foot takes a line above its buttons (beside them it squeezed "Cancel" into two
- * lines). Below 380px the top bar drops the name SLUICE, which its mark stands
+ * lines); a closed row that needs attention gives its sentence the room under
+ * the tag, the button column being only as wide as its button ("VOD conversion
+ * failed; you can retry" was 90px wide, in five lines). Below 380px the top bar drops the name SLUICE, which its mark stands
  * for, so that the gateway's state, the switch and the way out keep their size. */
 html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { flex-wrap: wrap; justify-content: flex-end; }
 html[lang="en"] .foot-actions .btn, html[lang="ja"] .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }
@@ -933,6 +935,8 @@ html[lang="en"] table.tracks tbody th, html[lang="ja"] table.tracks tbody th { m
   html[lang="en"] .drawer-foot, html[lang="ja"] .drawer-foot { flex-wrap: wrap; row-gap: 10px; }
   html[lang="en"] .drawer-foot > .hint, html[lang="ja"] .drawer-foot > .hint { flex: 1 1 100%; }
   html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { margin-left: auto; }
+  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .ch-row, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }
+  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .r-note, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }
 }
 @media (max-width: 380px) {
   html[lang="en"] .brand-name, html[lang="ja"] .brand-name { display: none; }

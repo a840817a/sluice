@@ -5533,6 +5533,7 @@ const SENTENCES = {
   playlistsEnded: [[['1', '3'], '已結束 1/3 個播放清單']],
   ingestHeld: [[['磁碟空間不足', '12-22 15:25'], '擷取暫停：磁碟空間不足（自 12-22 15:25 起）'], [['', ''], '擷取暫停']],
   startFailed: [[['12-22 15:25'], '上次啟動失敗（12-22 15:25）'], [[''], '上次啟動失敗']],
+  interfaceLanguageIs: [[['繁體中文'], '介面語言：繁體中文']],
   warnCount: [[[3], '3 則警告']],
   quantity: [[['3.2', '段/秒'], '3.2 段/秒'], [['1.3', 'MiB/秒'], '1.3 MiB/秒']],
   unitBytesPerSec: [[['MiB'], 'MiB/秒']],
@@ -5660,6 +5661,7 @@ const SAY = {
     [['', ''], 'Ingest paused', '取得を一時停止'],
   ],
   startFailed: [[['12-22 15:25'], 'Last start failed (12-22 15:25)', '前回の起動に失敗（12-22 15:25）'], [[''], 'Last start failed', '前回の起動に失敗']],
+  interfaceLanguageIs: [[['English'], 'Interface language: English', '表示言語：English']],
   warnCount: [[[1], '1 warning', '警告 1 件'], [[2], '2 warnings', '警告 2 件']],
   quantity: [[['3.2', 'seg/s'], '3.2 seg/s', '3.2 セグメント/秒', ['3.2', 'セグメント/秒']]],
   unitBytesPerSec: [[['MiB'], 'MiB/s', 'MiB/秒']],
@@ -6282,11 +6284,11 @@ test('the switch lists each language in its own spelling, in the order of LANGUA
     assert.deepEqual(page.items.map(i => i.className), ['menu-item', 'menu-item', 'menu-item'], 'it reuses the row menu\'s classes');
     assert.deepEqual(page.items.map(i => i.attrs['aria-checked']), i18nNs.LANGUAGES.map(code => String(code === language)), `${language}: the current one is checked`);
     assert.equal(page.langName.textContent, c[language].languageName);
-    assert.equal(page.langBtn.attrs['aria-label'], c[language].interfaceLanguageIs + c[language].languageName);
+    assert.equal(page.langBtn.attrs['aria-label'], c[language].interfaceLanguageIs(c[language].languageName));
   }
-  assert.equal(c['zh-Hant'].interfaceLanguageIs + c['zh-Hant'].languageName, '介面語言：繁體中文');
-  assert.equal(c.en.interfaceLanguageIs + c.en.languageName, 'Interface language: English');
-  assert.equal(c.ja.interfaceLanguageIs + c.ja.languageName, '表示言語：日本語');
+  assert.equal(c['zh-Hant'].interfaceLanguageIs(c['zh-Hant'].languageName), '介面語言：繁體中文');
+  assert.equal(c.en.interfaceLanguageIs(c.en.languageName), 'Interface language: English');
+  assert.equal(c.ja.interfaceLanguageIs(c.ja.languageName), '表示言語：日本語');
   assert.deepEqual([c['zh-Hant'].interfaceLanguage, c.en.interfaceLanguage, c.ja.interfaceLanguage], ['介面語言', 'Interface language', '表示言語']);
   // The markup: a menu button with a name, in the top bar, just before the logout form, over a menu of the row menu's kind.
   const html = rawIndexHTML();
@@ -6407,6 +6409,9 @@ test('English and Japanese have their own column widths, restated for the narrow
   assert.ok(phone.includes('  html[lang="en"] .drawer-foot, html[lang="ja"] .drawer-foot { flex-wrap: wrap; row-gap: 10px; }\n'), 'the foot wraps');
   assert.ok(phone.includes('  html[lang="en"] .drawer-foot > .hint, html[lang="ja"] .drawer-foot > .hint { flex: 1 1 100%; }\n'), 'the note has a line');
   assert.ok(phone.includes('  html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { margin-left: auto; }\n'), 'the buttons end the line');
+  // A closed row that needs attention: the sentence and the figures get the column the tag also spans, the button's column is only as wide as the button.
+  assert.ok(phone.includes('  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .ch-row, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }\n'), 'the attention row has three columns');
+  assert.ok(phone.includes('  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .r-note, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }\n'), 'the sentence spans two');
   assert.ok(css.includes('@media (max-width: 380px) {\n  html[lang="en"] .brand-name, html[lang="ja"] .brand-name { display: none; }\n}'), 'the bar below 380px');
 });
 

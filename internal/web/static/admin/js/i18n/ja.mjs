@@ -21,7 +21,7 @@ export default {
   moreActions: 'その他の操作',
   logout: 'ログアウト',
   interfaceLanguage: '表示言語',
-  interfaceLanguageIs: '表示言語：',
+  interfaceLanguageIs: name => `表示言語：${name}`,
   languageName: '日本語',
   needsRestart: '要再起動',
   addChannel: 'チャンネルを追加',

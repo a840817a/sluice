@@ -20,7 +20,7 @@ export default {
   moreActions: 'More actions',
   logout: 'Log out',
   interfaceLanguage: 'Interface language',
-  interfaceLanguageIs: 'Interface language: ',
+  interfaceLanguageIs: name => `Interface language: ${name}`,
   languageName: 'English',
   needsRestart: 'Needs restart',
   addChannel: 'Add channel',

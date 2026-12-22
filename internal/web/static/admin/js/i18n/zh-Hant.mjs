@@ -32,7 +32,7 @@ export default {
   moreActions: '更多動作',
   logout: '登出',
   interfaceLanguage: '介面語言',
-  interfaceLanguageIs: '介面語言：',
+  interfaceLanguageIs: name => `介面語言：${name}`,
   languageName: '繁體中文',
   needsRestart: '需重啟',
   addChannel: '新增頻道',

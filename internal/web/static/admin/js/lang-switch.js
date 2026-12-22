@@ -20,7 +20,7 @@ export function initLanguageSwitch() {
   const own = [current, ...LANGUAGES.filter(code => code !== current)];
   const names = Object.fromEntries(inEveryLanguage('languageName').map((name, i) => [own[i], name]));
   label.textContent = names[current];
-  button.setAttribute('aria-label', t('interfaceLanguageIs') + names[current]);
+  button.setAttribute('aria-label', t('interfaceLanguageIs', names[current]));
   menu.replaceChildren();
   for (const code of LANGUAGES) {
     const item = document.createElement('button');
