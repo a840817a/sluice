@@ -52,6 +52,17 @@
   --radius-pill: 999px;
   --shadow-drawer: -24px 0 48px rgba(0, 0, 0, .5);
 
+  /* Motion: short, ease-out, and never more than a few pixels. A hover or a
+   * colour change is --dur-quick; something coming in or going out is
+   * --dur-base; a fade of a whole row or list is --dur-fade. Each rule that
+   * moves is switched off again at the end of this file. */
+  --dur-quick: .12s;
+  --dur-base: .16s;
+  --dur-fade: .2s;
+  --dur-progress: .4s;
+  --dur-spin: .8s;
+  --dur-blink: 1.4s;
+
   /* Control heights; use these rather than a literal height. Compact: a
    * filter pill, a button in a list row. Regular: a detail's buttons, the search
    * box, a header row. Form: a field, the main button of a drawer or the
@@ -129,9 +140,11 @@ input, select { font: inherit; }
   display: flex; align-items: center; gap: 8px; height: var(--h-md); padding: 0 12px; white-space: nowrap;
   border-radius: var(--radius-pill); border: 1px solid var(--border-subtle);
   font-size: var(--fs-md); font-weight: 500;
+  transition: color var(--dur-fade), border-color var(--dur-fade);
 }
-.gw-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
-.gw-status[data-state="err"] .gw-dot { background: var(--danger); }
+.gw-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex-shrink: 0; transition: background-color var(--dur-fade); }
+.gw-status[data-state="err"] .gw-dot { background: var(--danger); animation: dot-blink var(--dur-blink) ease-in-out infinite; }
+@keyframes dot-blink { 50% { opacity: .25; } }
 .gw-status[data-state="err"] { border-color: var(--danger-border); color: var(--danger-text); }
 .gw-sub { font-size: var(--fs-sm); font-weight: 400; color: var(--text-faint); }
 .logout-btn {
@@ -228,6 +241,30 @@ input, select { font: inherit; }
  * remedy. An export is a choice, so it stays an ordinary button. */
 .btn-main { background: var(--text); color: var(--bg); border-color: transparent; font-weight: 600; }
 
+/* ── Spinner ──
+ * A ring in the colour of the text around it, with a gap that turns. Beside
+ * the words 載入中… and 檢查中… it is a .spin. A button whose request is out is
+ * disabled and shows one over its label: a channel's action button is marked
+ * aria-busy by items.js, a form's submit button is the one of a form that is
+ * aria-busy. The label stays, transparent, so the button keeps its width. */
+.spin, :is(.btn[aria-busy="true"], form[aria-busy="true"] .btn[type="submit"])::after {
+  display: inline-block; flex: none; width: 12px; height: 12px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: spin var(--dur-spin) linear infinite;
+}
+.spin { vertical-align: -2px; margin-right: 8px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+:is(.btn[aria-busy="true"], form[aria-busy="true"] .btn[type="submit"]) {
+  position: relative; color: transparent; opacity: .75; --spin-color: var(--text-2);
+}
+:is(.btn-main[aria-busy="true"], form[aria-busy="true"] .btn-main[type="submit"]) { --spin-color: var(--bg); }
+:is(.btn-primary[aria-busy="true"], form[aria-busy="true"] .btn-primary[type="submit"]) { --spin-color: var(--on-accent); }
+:is(.btn[aria-busy="true"], form[aria-busy="true"] .btn[type="submit"])::after {
+  content: ""; position: absolute; left: 50%; top: 50%; margin: -6px 0 0 -6px;
+  border-color: var(--spin-color); border-right-color: transparent;
+}
+
 /* ── "More" menu ── */
 .menu-wrap { position: relative; }
 .menu-wrap [aria-expanded="true"] { background: var(--border); color: var(--text); }
@@ -237,7 +274,10 @@ input, select { font: inherit; }
   background: var(--surface-3); border: 1px solid var(--border); border-radius: var(--radius-md);
   box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
   display: flex; flex-direction: column; gap: 2px;
+  opacity: 1; transform: none; transition: opacity var(--dur-base) ease-out, transform var(--dur-base) ease-out;
 }
+/* It comes in when it is opened and goes at once when it is closed. */
+@starting-style { .menu { opacity: 0; transform: translateY(-4px); } }
 .menu-item {
   height: var(--h-md); padding: 0 10px; border: none; border-radius: var(--radius-sm);
   background: transparent; color: var(--text); font-size: var(--fs-md); text-align: left;
@@ -253,6 +293,7 @@ input, select { font: inherit; }
   display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
   border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 500;
   letter-spacing: .05em; border: 1px solid; white-space: nowrap;
+  transition: color var(--dur-fade), background-color var(--dur-fade), border-color var(--dur-fade);
 }
 .tag.live       { color: var(--ok); border-color: var(--ok-border); background: var(--ok-bg); }
 .tag.vod        { color: var(--vod);  border-color: var(--vod-border);  background: var(--vod-bg); }
@@ -298,6 +339,20 @@ input, select { font: inherit; }
 }
 .col-sort:hover, .col-sort:not([aria-sort="none"]) { color: var(--text); }
 .col-dir { color: var(--accent); }
+
+/* The list comes in once, with its first channels; a channel that joins later
+ * comes in by itself; one that goes fades out and then leaves (items.js). They
+ * hang on classes items.js puts on and takes off again, never on the row
+ * itself: an animation starts over whenever its element goes from hidden to
+ * shown, and the filter hides and shows rows. */
+#channelList.list-enter { animation: fade-in var(--dur-fade) ease-out; }
+.ch-item.entering { animation: row-in var(--dur-fade) ease-out; }
+.ch-item.leaving { animation: fade-out var(--dur-fade) ease-out forwards; pointer-events: none; }
+.ch-detail.opening { animation: detail-in var(--dur-base) ease-out; }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes row-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes detail-in { from { opacity: 0; transform: translateY(-4px); } }
 
 /* Rows are stacked with one border between them. */
 .ch-item {
@@ -400,10 +455,25 @@ input, select { font: inherit; }
 .prog-bar { width: 100%; height: 5px; border-radius: var(--radius-pill); overflow: hidden; }
 progress.prog-bar { appearance: none; border: none; background: var(--track); display: block; }
 progress.prog-bar::-webkit-progress-bar { background: var(--track); border-radius: var(--radius-pill); }
-progress.prog-bar::-webkit-progress-value { background: var(--track-fill); border-radius: var(--radius-pill); }
-progress.prog-bar::-moz-progress-bar { background: var(--track-fill); border-radius: var(--radius-pill); }
+progress.prog-bar::-webkit-progress-value {
+  background: var(--track-fill); border-radius: var(--radius-pill);
+  transition: width var(--dur-progress) ease-out, background-color var(--dur-fade);
+}
+progress.prog-bar::-moz-progress-bar {
+  background: var(--track-fill); border-radius: var(--radius-pill);
+  transition: width var(--dur-progress) ease-out, background-color var(--dur-fade);
+}
 progress.prog-bar.done::-webkit-progress-value { background: var(--track-fill-done); }
 progress.prog-bar.done::-moz-progress-bar { background: var(--track-fill-done); }
+/* No value yet (a VOD being made): a block slides along the track until there is one. */
+progress.prog-bar:indeterminate {
+  background: linear-gradient(90deg, transparent, var(--track-fill), transparent) -67% 0 / 40% 100% no-repeat, var(--track);
+  animation: prog-slide 1.2s ease-in-out infinite;
+}
+/* One rule for each: a browser that does not know one of two vendor pseudo-elements drops the whole list. */
+progress.prog-bar:indeterminate::-webkit-progress-bar { background: transparent; }
+progress.prog-bar:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes prog-slide { to { background-position: 167% 0, 0 0; } }
 
 .prog-meta {
   display: flex; flex-wrap: wrap; gap: 6px 16px;
@@ -613,18 +683,28 @@ table.tracks .r { text-align: right; }
 .btn-add-header:hover { border-color: var(--accent); }
 
 /* ── Drawer (add form and edit modal) ── */
+/* An overlay is open with .open, which overlay.js adds and takes off at once.
+ * Its fade and its drawer's slide are transitions, both ways: `display` is
+ * transitioned too, so the overlay stays drawn until the fade ends, and
+ * @starting-style gives the first frame of the way in. Meanwhile it takes no
+ * clicks. */
 .drawer-overlay {
   display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, .55);
   z-index: 100; justify-content: flex-end;
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--dur-base) ease-out, display var(--dur-base) allow-discrete;
 }
-.drawer-overlay.open { display: flex; }
+.drawer-overlay.open { display: flex; opacity: 1; pointer-events: auto; }
+@starting-style { .drawer-overlay.open { opacity: 0; } }
 .drawer {
   width: min(640px, 100vw); height: 100vh; display: flex; flex-direction: column;
   background: var(--surface); border-left: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-drawer);
-  animation: slide-in .18s ease-out;
+  transform: translateX(24px); opacity: 0;
+  transition: transform var(--dur-base) ease-out, opacity var(--dur-base) ease-out;
 }
-@keyframes slide-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.drawer-overlay.open .drawer { transform: none; opacity: 1; }
+@starting-style { .drawer-overlay.open .drawer { transform: translateX(24px); opacity: 0; } }
 .drawer-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
   padding: 22px 28px; border-bottom: 1px solid var(--border-subtle);
@@ -650,9 +730,10 @@ table.tracks .r { text-align: right; }
   width: min(480px, 100%); height: auto; max-height: calc(100vh - 32px);
   border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden;
   box-shadow: 0 24px 64px rgba(0, 0, 0, .55);
-  animation: pop-in .14s ease-out;
+  transform: scale(.97);
 }
-@keyframes pop-in { from { transform: scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }
+.drawer-overlay.dialog.open .drawer { transform: none; }
+@starting-style { .drawer-overlay.dialog.open .drawer { transform: scale(.97); opacity: 0; } }
 
 /* ── Export ── */
 .ch-export-prog { display: flex; flex-direction: column; gap: 6px; }
@@ -710,7 +791,12 @@ table.tracks .r { text-align: right; }
   display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px 12px 16px;
   border: 1px solid; border-radius: var(--radius-md); font-size: var(--fs-md);
   box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
+  opacity: 1; transform: none;
+  transition: opacity var(--dur-base) ease-out, transform var(--dur-base) ease-out, display var(--dur-base) allow-discrete;
 }
+/* Hidden, it fades down out of sight (display waits for the fade) and takes no clicks. */
+.toast[hidden] { opacity: 0; transform: translateY(8px); pointer-events: none; }
+@starting-style { .toast { opacity: 0; transform: translateY(8px); } }
 .toast.ok  { background: var(--ok-bg);     border-color: var(--ok-border);     color: var(--ok); }
 .toast.err { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
 .toast-text { flex: 1; min-width: 0; padding-top: 2px; overflow-wrap: anywhere; display: flex; flex-direction: column; }
@@ -727,11 +813,17 @@ table.tracks .r { text-align: right; }
 .form-error {
   padding: 12px 28px; font-size: var(--fs-md); overflow-wrap: anywhere;
   background: var(--danger-bg); border-top: 1px solid var(--danger-border); color: var(--danger-text);
+  opacity: 1; transform: none; transition: opacity var(--dur-base) ease-out, transform var(--dur-base) ease-out;
 }
 .field [aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--danger); }
 /* The message for one field, directly under it, so the red outline is not
  * the only thing tying the error to its field. */
-.field-error { font-size: var(--fs-md); color: var(--danger-text); overflow-wrap: anywhere; }
+.field-error {
+  font-size: var(--fs-md); color: var(--danger-text); overflow-wrap: anywhere;
+  opacity: 1; transform: none; transition: opacity var(--dur-base) ease-out, transform var(--dur-base) ease-out;
+}
+/* A message comes in when it is shown; it goes at once. */
+@starting-style { .form-error, .field-error { opacity: 0; transform: translateY(-4px); } }
 
 /* The server's own words when the page could not translate them: a second,
  * smaller line under the Chinese sentence, so the sentence stays readable and
@@ -869,11 +961,23 @@ table.tracks .r { text-align: right; }
 }
 
 /* ── Reduced motion ──
- * The chevron's turn is decoration; the row's expanded state is on its toggle. */
+ * Everything that moves above is decoration; what it shows is on the elements
+ * themselves. Nothing is left invisible or half-way: a toast, an overlay and a
+ * detail simply appear and go. A row that is leaving is hidden at once; items.js
+ * removes it after its timer. The spinner and the sliding bar stand still, as a
+ * ring with a gap and a block at the start of the track. */
 @media (prefers-reduced-motion: reduce) {
   .btn { transition: none; }
   .r-chev { transition: none; }
-  .drawer, .drawer-overlay.dialog .drawer { animation: none; }
+  .drawer-overlay, .drawer, .toast, .menu, .form-error, .field-error { transition: none; }
+  #channelList.list-enter, .ch-item.entering, .ch-detail.opening { animation: none; }
+  .ch-item.leaving { animation: none; display: none; }
+  .tag, .gw-status, .gw-dot { transition: none; }
+  .gw-status[data-state="err"] .gw-dot { animation: none; }
+  progress.prog-bar::-webkit-progress-value { transition: none; }
+  progress.prog-bar::-moz-progress-bar { transition: none; }
+  progress.prog-bar:indeterminate { animation: none; background-position: 50% 0, 0 0; }
+  .spin, :is(.btn[aria-busy="true"], form[aria-busy="true"] .btn[type="submit"])::after { animation: none; }
   .ch-keys summary::after, .ch-exports summary::after, .ch-tracks summary::after,
   .export-limits summary::after { transition: none; }
 }

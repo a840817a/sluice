@@ -2,7 +2,7 @@
 
 import * as api from './api.js';
 import { summarize } from './item-view.mjs';
-import { channelFor, fillError, initColumns, patchText, renderItems } from './items.js';
+import { channelFor, fillError, initColumns, patchText, renderItems, setBusy } from './items.js';
 import { chromeView, createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
 import { channelActions } from './channel-actions.mjs';
 import * as forms from './forms.js';
@@ -164,7 +164,8 @@ function applyFilter() {
   const list = document.getElementById('channelList');
   let shown = 0;
   const shownIn = {};
-  list.querySelectorAll('.ch-item').forEach(item => {
+  // A row that is fading out after its channel went is not one of the channels.
+  list.querySelectorAll('.ch-item:not(.leaving)').forEach(item => {
     const ok = matchesFilter({
       mode: item.dataset.mode,
       degraded: item.dataset.degraded === '1',
@@ -186,7 +187,7 @@ function applyFilter() {
   // "No match" is distinct from "no channels": the latter is rendered by
   // items.js and must not be duplicated here.
   let note = list.querySelector('.empty.filtered');
-  const hasItems = list.querySelector('.ch-item') !== null;
+  const hasItems = list.querySelector('.ch-item:not(.leaving)') !== null;
   if (hasItems && shown === 0) {
     if (!note) {
       note = document.createElement('p');
@@ -232,7 +233,7 @@ const ACTIONS = {
   delete: forms.deleteChannel,
   // restart, stop, vod and restore-live, which ask first.
   ...channelActions({
-    api, confirm: confirmAction, notify: showMsg, changed: refreshNow, channel: channelFor, cleanup: () => cleanup,
+    api, confirm: confirmAction, notify: showMsg, changed: refreshNow, channel: channelFor, cleanup: () => cleanup, setBusy,
   }),
   export: exportsUI.openExport,
   // These two sit on a row of an Exports list, which names its Export by id.

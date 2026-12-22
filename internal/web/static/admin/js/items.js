@@ -30,6 +30,17 @@ const groupHeads = new Map();
  *  gone leaves it. */
 const openIDs = new Set();
 
+/** id → the actions of that channel whose request is in flight (setBusy). */
+const busy = new Map();
+
+/** The rows that are fading out: gone from `items`, still in the list until the
+ *  fade ends. */
+const leaving = new Set();
+
+/** Whether renderItems has run: the first render fades the whole list in, and
+ *  each channel that comes later fades in by itself. */
+let rendered = false;
+
 /** Makes the id of each detail, which its toggle names. */
 let detailSeq = 0;
 
@@ -52,6 +63,57 @@ let shownMembers = '';
  */
 export function channelFor(id) {
   return drawn.data[id] || null;
+}
+
+// ── motion ──────────────────────────────────────────────────────────────────
+// Entrances and the fade of a leaving row are keyframe animations that hang on
+// a transient class, added when the thing is made or the operator opens it and
+// taken off when its animation ends. The class is not on the base selector: a
+// keyframe animation starts again whenever the element or an ancestor goes from
+// display: none to shown, and the filter does that to every row. Nothing here
+// waits for an animation: the DOM state is written first, the class only
+// dresses it.
+
+/** What ends a transient class or a leave when no animation event comes: a
+ *  longer time than any of the animations, and the only end under reduced
+ *  motion or in a tab that is not drawn. */
+const MOTION_FALLBACK_MS = 400;
+
+/**
+ * Calls done once, when el's own animation ends or is cancelled, or after
+ * MOTION_FALLBACK_MS if neither happens. An event from a descendant (a spinner
+ * turning in a button) is not el's.
+ */
+function afterMotion(el, done) {
+  let over = false;
+  let timer = null;
+  const end = e => {
+    if (over || (e && e.target && e.target !== el)) return;
+    over = true;
+    clearTimeout(timer);
+    done();
+  };
+  el.addEventListener('animationend', end);
+  el.addEventListener('animationcancel', end);
+  timer = setTimeout(end, MOTION_FALLBACK_MS);
+}
+
+/** Puts a class on el for as long as its entrance animation runs. */
+function transient(el, cls) {
+  el.classList.add(cls);
+  afterMotion(el, () => el.classList.remove(cls));
+}
+
+/** Fades a channel's element out and takes it out of the list. The element is
+ *  already out of `items`: a channel of the same id coming back gets its own. */
+function leave(item) {
+  const { root } = item;
+  leaving.add(root);
+  root.classList.add('leaving');
+  afterMotion(root, () => {
+    leaving.delete(root);
+    root.remove();
+  });
 }
 
 // ── patch helpers ───────────────────────────────────────────────────────────
@@ -254,9 +316,26 @@ function applyView(item, view) {
   Object.entries(view.root.classes).forEach(([cls, on]) => root.classList.toggle(cls, on));
 }
 
+/** The actions of the channel with a request in flight. */
+const busyOf = id => [...(busy.get(id) || [])];
+
+/**
+ * Says that an action of a channel is in flight, or no longer is: its buttons
+ * are disabled and marked while it is. The state is kept here, not on the
+ * buttons, so a poll that draws the row again does not undo it.
+ */
+export function setBusy(id, action, on) {
+  const actions = busy.get(id) || new Set();
+  if (on) actions.add(action); else actions.delete(action);
+  if (actions.size) busy.set(id, actions); else busy.delete(id);
+  const item = items.get(id);
+  const channel = drawn.data[id];
+  if (item && channel) applyView(item, itemView(id, channel.config || {}, channel.status || {}, undefined, busyOf(id)));
+}
+
 /** exports: this channel's Exports, newest first, or undefined for no news. */
 function renderItem(item, id, cfg, status, exports) {
-  applyView(item, itemView(id, cfg, status, exports));
+  applyView(item, itemView(id, cfg, status, exports, busyOf(id)));
   renderTracks(item, status.tracks);
   if (exports) renderExportRows(itemRef(item, 'exportsList'), exports, false);
 }
@@ -282,6 +361,8 @@ export function setOpen(id, open) {
   const focusInside = !open && !!active && detail.contains(active);
   if (open) openIDs.add(id); else openIDs.delete(id);
   paintOpen(item, open);
+  // Only the operator's own opening moves the detail in.
+  if (open) transient(detail, 'opening');
   if (focusInside) toggle.focus();
 }
 
@@ -345,7 +426,12 @@ export function initColumns(header) {
 
 /** Puts the headings and channels of the groups in the container, in order. */
 function place(container, groups) {
-  placeInOrder(container, groups.flatMap(g => [groupHead(g), ...g.ids.map(id => items.get(id).root)]));
+  const nodes = groups.flatMap(g => [groupHead(g), ...g.ids.map(id => items.get(id).root)]);
+  // A row that is fading out stays where it was, not at the end of the list.
+  const there = [...container.children];
+  [...leaving].map(root => [there.indexOf(root), root]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0])
+    .forEach(([at, root]) => nodes.splice(Math.min(at, nodes.length), 0, root));
+  placeInOrder(container, nodes);
 }
 
 /**
@@ -410,11 +496,14 @@ export function placeInOrder(container, nodes) {
  *   null when that fetch failed: each channel then keeps the list it shows
  */
 export function renderItems(container, data, exports) {
+  const first = !rendered;
+  rendered = true;
   const groups = groupChannels(data);
   const ids = groups.flatMap(g => g.ids);
 
   if (!ids.length) {
     items.forEach(item => item.root.remove());
+    leaving.clear();
     items.clear();
     openIDs.clear();
     groupHeads.clear();
@@ -439,6 +528,9 @@ export function renderItems(container, data, exports) {
 
   // Drop the placeholder/empty paragraph once there is something to show.
   container.querySelectorAll('.empty').forEach(el => el.remove());
+  // The list as a whole comes in once, with the first channels; a channel that
+  // comes later comes in by itself.
+  if (first) transient(container, 'list-enter');
 
   const tpl = document.getElementById('channelItemTpl');
   const byChannel = exports ? groupExports(exports, data).byChannel : null;
@@ -457,6 +549,7 @@ export function renderItems(container, data, exports) {
       wireToggle(item, id);
       paintOpen(item, false);
       items.set(id, item);
+      if (!first) transient(root, 'entering');
     }
     renderItem(item, id, data[id].config || {}, data[id].status || {}, byChannel ? byChannel.get(id) || [] : undefined);
   });
@@ -464,7 +557,7 @@ export function renderItems(container, data, exports) {
   // Remove channels that are gone, and forget that they were open.
   items.forEach((item, id) => {
     if (!(id in data)) {
-      item.root.remove();
+      leave(item);
       items.delete(id);
       openIDs.delete(id);
     }

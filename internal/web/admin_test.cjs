@@ -158,6 +158,11 @@ afterEach(() => {
 // What items.js imports: the real view modules (set below, once loaded), and a
 // fake api for the file URL.
 const itemsImports = { './api.js': { exportFileURL: id => `/admin/api/exports/${id}/file` } };
+// items.js waits for an animation to end before it takes a transient class off
+// or a leaving row out. These timers fire at once, so a test that is not about
+// motion sees the DOM as it was before there was any; the tests of the motion
+// give their own (`manualTimers`).
+const syncTimers = { setTimeout: fn => { fn(); return 0; }, clearTimeout() {} };
 let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer;
 before(async () => {
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
@@ -356,7 +361,7 @@ function formsDom({ FormData, config = {}, channel = {}, confirm = async () => t
   };
   add('headerRowTpl', { content: { cloneNode: () => ({ querySelector: () => row() }) } });
   const document = Object.assign(Object.create(page.document), { getElementById: id => nodes.get(id) || null, createElement: fakeEl });
-  const items = domHarness('items.js', { document, imports: itemsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
   // The api's answer is given by the type the names file gives the call, and
   // the body the UI sends is held to the call's request type.
   const request = (call, bodyAt) => (...args) => {
@@ -1293,7 +1298,7 @@ test('a note that has not changed is left alone, and one that has is redrawn', (
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
-  const items = domHarness('items.js', { document, imports: itemsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
   const list = fakeEl();
   const data = message => ({ c: { config: { title: 'T' }, status: { running: true, mode: 'live', progress: { source_error: { stage: 'manifest', message } } } } });
   const note = () => list.children.find(c => c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === 'sourceError');
@@ -1377,7 +1382,7 @@ function exportsDom({ page = overlayPage() } = {}) {
     cancelExport: request('cancel'), deleteExport: request('delete'),
     exportFileURL: id => `/admin/api/exports/${id}/file`,
   };
-  const items = domHarness('items.js', { document, imports: itemsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
   const list = fakeEl(); // #channelList
   const dialog = { confirmAction: o => dialog.answer(o), answer: async () => true };
   const ctx = domHarness('exports.js', {
@@ -1899,7 +1904,7 @@ test('renderItems draws an item on the real templates, Exports rows included', (
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const nodes = itemTemplates(html);
   const document = { getElementById: id => nodes[id] || null, createElement: fakeEl };
-  const items = domHarness('items.js', { document, imports: itemsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
   const list = fakeEl();
   const track = { period_id: '0', as_id: '1', rep_id: 'v1', media_type: 'video', published: 5, committed: 4, expired: 1, max_seg_no: 9 };
   const data = {
@@ -2316,7 +2321,7 @@ test("a detail's track table holds one tbody per track, and drops a track that i
     return { querySelector: sel => (sel === 'tbody' ? body : null) };
   };
   const document = { getElementById: id => (id === 'trackRowTpl' ? { content: { cloneNode: clone } } : null) };
-  const items = domHarness('items.js', { document, imports: itemsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
   const table = fakeEl('table');
   const item = { refs: { tracksTable: table }, trackRows: new Map() };
   const track = (rep_id, published) => ({ period_id: '0', as_id: '1', rep_id, media_type: 'video', published, committed: 0, expired: 0, max_seg_no: published });
@@ -2400,7 +2405,7 @@ test('channels are grouped: needing attention first, then healthy, then stopped,
 
 test('placing the list moves only what is out of place, and leaves other children after it', () => {
   const list = fakeEl();
-  const items = domHarness('items.js', { document: {}, imports: itemsImports });
+  const items = domHarness('items.js', { document: {}, imports: itemsImports, ...syncTimers });
   const [head, a, b, c, note] = ['head', 'a', 'b', 'c', 'note'].map(name => Object.assign(fakeEl(), { name }));
   const names = () => list.children.map(e => e.name);
   let moves = [];
@@ -3935,7 +3940,7 @@ test('the entry points the tests use hold what they are given to the names file'
   assert.equal(refused(() => itemViewModule.summarize({ c: { config: {}, status: bogus } })), 'ChannelStatus has no field segments_stored_total');
   assert.equal(refused(() => fmt.reasonText({ code: 'holes', rep: 'v' })), 'Reason has no field rep');
   assert.equal(refused(() => channelForm.loadedValues({ sourceUrl: 'x' }, null)), 'PublicConfig has no field sourceUrl');
-  const items = domHarness('items.js', { document: {}, imports: itemsImports });
+  const items = domHarness('items.js', { document: {}, imports: itemsImports, ...syncTimers });
   assert.equal(refused(() => items.renderItems(fakeEl(), { c: { config: { title: 'T' }, status: { running: true, bogus_field: 1 } } }, null)), 'ChannelStatus has no field bogus_field');
   assert.equal(refused(() => items.renderExportRows(fakeEl(), [{ id: 'e', bogus_field: 1 }], false)), 'Job has no field bogus_field');
 });
@@ -4058,7 +4063,7 @@ test('a detail shows what its directory holds, 計算中 until it is measured, a
 
   // On the page's own templates: measuring becomes the figures, and back.
   const nodes = itemTemplates(html);
-  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports });
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports, ...syncTimers });
   const list = fakeEl();
   const draw = status => items.renderItems(list, plain({ c: { config: { title: 'T' }, status } }), null);
   const ref = name => list.children.find(c => c.dataset && c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === name);
@@ -4099,7 +4104,7 @@ function diskDom() {
     return nodes.get(id);
   };
   const document = { getElementById: node, createElement: fakeEl };
-  const items = domHarness('items.js', { document, imports: itemsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports, ...syncTimers });
   const disk = domHarness('disk.js', { document, imports: { './items.js': items, './dashboard.mjs': dashboard } });
   const rowsOf = () => node('leftoverList').children.map(li => Object.fromEntries(li.querySelectorAll().map(r => [r.dataset.f, r.textContent])));
   return { disk, node, rowsOf, rowEls: () => node('leftoverList').children };
@@ -4285,7 +4290,7 @@ test('an item says its ingest is held for low disk space and since when, and kee
 
   // On the page's own templates: the box shows while the hold lasts and goes after.
   const nodes = itemTemplates(html);
-  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports });
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports, ...syncTimers });
   const list = fakeEl();
   const draw = s => items.renderItems(list, plain({ c: { config: { title: 'T' }, status: s } }), null);
   const ref = name => list.children.find(c => c.dataset && c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === name);
@@ -4345,7 +4350,7 @@ test('a channel that failed to start says so in its detail, with the server word
   // On the page's own templates: the note draws, is left alone while nothing changes,
   // and the note and the count go with the failure, in the same node.
   const nodes = itemTemplates(html);
-  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports });
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports, ...syncTimers });
   const list = fakeEl();
   const draw = s => items.renderItems(list, plain({ c: { config: { title: 'T' }, status: s } }), null);
   const item = () => list.children.find(c => c.dataset && c.dataset.channelId === 'c');
@@ -4378,7 +4383,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
         getDisk: signal => { seen.disk = signal; return diskCall(); },
       },
       './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a) },
+      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a), setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop },
       './exports.js': { configure: noop, initExports: noop, renderExports: noop },
@@ -4709,25 +4714,25 @@ test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
 // items.js and main.js on one fake document, with the real templates of
 // index.html. A target for a click has a closest() that answers for the
 // selectors it is asked: a button or a link, or nothing.
-function rowsPage({ api = {}, confirm = async () => true } = {}) {
+function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } = {}) {
   const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
   const tpls = itemTemplates(html);
   const els = {};
   const list = fakeEl();
   // What main.js asks the list for: its channels, headings and placeholder.
   const isEmpty = c => String(c.className).startsWith('empty');
-  list.querySelectorAll = sel => list.children.filter(c => (sel === '.ch-item' ? c.dataset.channelId !== undefined
+  list.querySelectorAll = sel => list.children.filter(c => (sel === '.ch-item:not(.leaving)' ? c.dataset.channelId !== undefined && !c.classList.contains('leaving')
     : sel === '.ch-group' ? c.dataset.channelId === undefined && c.dataset.group : sel === '.empty' ? isEmpty(c) : false));
   // Setting the text of a real element drops its children.
   Object.defineProperty(list, 'textContent', { get: () => '', set: () => { list.children = []; } });
-  list.querySelector = sel => (sel === '.ch-item' ? list.children.find(c => c.dataset.channelId !== undefined) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
+  list.querySelector = sel => (sel === '.ch-item:not(.leaving)' ? list.children.find(c => c.dataset.channelId !== undefined && !c.classList.contains('leaving')) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
   const node = id => (els[id] ||= Object.assign(fakeEl(), { querySelector: () => null, value: '' }));
   const document = {
     hidden: false, activeElement: null, addEventListener() {},
     getElementById: id => (tpls[id] || (id === 'channelList' ? list : node(id))),
     querySelector: () => node('any'), createElement: tag => Object.assign(fakeEl(tag), { querySelector: () => null }),
   };
-  const items = domHarness('items.js', { document, imports: itemsImports });
+  const items = domHarness('items.js', { document, imports: itemsImports, ...timers });
   // The column header: four sort buttons.
   const header = node('channelCols');
   header.hidden = true;
@@ -5000,6 +5005,292 @@ test('the page gives the row its words: a toggle, a column header of buttons, an
   assert.match(css, /\.ch-item\.open \.r-note \{ display: none; \}/);
   assert.match(css, /\.ch-item\.open \.r-chev \{ transform: rotate\(180deg\); \}/);
   assert.match(css.slice(css.indexOf('prefers-reduced-motion')), /\.r-chev \{ transition: none; \}/);
+});
+
+// ── Motion: busy buttons, entrances and the fade of a leaving row ───────────
+
+// Timers a test fires by hand: what items.js waits on after an animation.
+function manualTimers() {
+  const pending = new Map();
+  let next = 0;
+  return {
+    setTimeout(fn, ms) { pending.set(++next, { fn, ms }); return next; },
+    clearTimeout(id) { pending.delete(id); },
+    pending,
+    fire() { [...pending.values()].forEach(t => t.fn()); pending.clear(); },
+  };
+}
+
+// A running channel, with what the buttons under test need.
+const busyData = (rates = {}) => ({
+  a: liveCh('Alpha', rates.a ?? 1, { actions: ['restart', 'stop', 'transition_to_vod', 'restore_to_live'] }),
+  b: liveCh('Bravo', rates.b ?? 3, { actions: ['restart', 'stop', 'transition_to_vod', 'restore_to_live'] }),
+});
+
+test('a button of an action in flight is disabled and marked from the answer to the dialog until the request settles, through polls, and no other channel is touched', async () => {
+  const replies = [];
+  const send = async () => { const d = deferred(); replies.push(d); await d.promise; };
+  const answer = deferred();
+  const h = rowsPage({
+    api: { restartChannel: send, stopChannel: send, transitionToVOD: send, restoreToLive: send },
+    confirm: () => answer.promise,
+  });
+  h.poll(busyData());
+  const press = (id, action) => {
+    const btn = { dataset: { action }, closest: () => ({ dataset: { channelId: id } }) };
+    h.list.dispatch('click', { target: { closest: () => btn } });
+  };
+  const state = (id, name) => { const b = h.ref(id, name); return [b.attrs.disabled ?? null, b.attrs['aria-busy'] ?? null]; };
+  const idle = [null, null], busy = ['', 'true'];
+  const settle = () => new Promise(r => setImmediate(r));
+
+  press('a', 'stop');
+  await settle();
+  assert.deepEqual(state('a', 'stopBtn'), idle, 'while the dialog is open nothing is busy');
+  answer.resolve(true);
+  await settle();
+  assert.deepEqual(state('a', 'stopBtn'), busy, 'once agreed it is');
+  assert.deepEqual(state('b', 'stopBtn'), idle, 'another channel keeps its button');
+  assert.deepEqual(state('a', 'menuRestart'), idle, 'and so does another action of the same channel');
+  press('a', 'stop');
+  await settle();
+  assert.equal(replies.length, 1, 'a second press sends nothing');
+
+  h.poll(busyData({ a: 7 }));
+  assert.deepEqual(state('a', 'stopBtn'), busy, 'a poll that draws the row again leaves it busy');
+  assert.deepEqual(state('b', 'stopBtn'), idle, 'and draws the other row as it was');
+  h.poll(busyData({ a: 8 }));
+  assert.deepEqual(state('a', 'stopBtn'), busy);
+
+  replies[0].resolve();
+  await settle();
+  assert.deepEqual(state('a', 'stopBtn'), idle, 'restored after success');
+  assert.equal(h.refreshes(), 1);
+
+  // The menu's restart, and a failure.
+  press('a', 'restart');
+  await settle();
+  assert.deepEqual(state('a', 'menuRestart'), busy);
+  assert.deepEqual(state('a', 'stopBtn'), idle);
+  replies[1].reject(new Error('boom'));
+  await settle();
+  assert.deepEqual(state('a', 'menuRestart'), idle, 'restored after a failure too');
+  assert.equal(h.said.at(-1)[1], 'err');
+  assert.equal(h.refreshes(), 1, 'a failure does not refresh the list');
+});
+
+test('the remedy on a row is the button that turns busy, and the view model says so for exactly the actions in flight', () => {
+  const stopped = { running: false, stopped: true, actions: ['restart'] };
+  const refs = busy => itemView('c', {}, stopped, undefined, busy);
+  assert.deepEqual(plain(refs([]).refs.primaryBtn.attrs), { 'data-action': 'restart', disabled: null, 'aria-busy': null });
+  assert.deepEqual(plain(refs(['restart']).refs.primaryBtn.attrs), { 'data-action': 'restart', disabled: '', 'aria-busy': 'true' });
+  assert.deepEqual(plain(refs(['stop']).refs.primaryBtn.attrs), { 'data-action': 'restart', disabled: null, 'aria-busy': null }, 'another action in flight');
+  const live = { running: true, mode: 'live', actions: ['restart', 'stop', 'transition_to_vod', 'restore_to_live'] };
+  const v = busy => itemView('c', {}, live, undefined, busy).refs;
+  assert.deepEqual(['stopBtn', 'menuRestart', 'menuVod', 'menuRestore'].map(n => v(['vod', 'restore-live'])[n].attrs.disabled),
+    [null, null, '', ''], 'each button of an action, no other');
+  const failed = itemView('c', {}, { running: true, mode: 'vod_failed', actions: ['restart', 'transition_to_vod'] }, undefined, ['vod']).refs;
+  assert.deepEqual([failed.primaryBtn.text, failed.primaryBtn.attrs.disabled], ['重試', ''], 'a retry is a vod action');
+});
+
+test('an action on a channel is sent once while it is in flight, and says when it starts and ends', async () => {
+  const log = [];
+  const d = deferred();
+  const actions = channelActions.channelActions({
+    api: { stopChannel: async id => { log.push(['send', id]); await d.promise; } },
+    confirm: async () => { log.push(['ask']); return true; },
+    notify: (...a) => log.push(['notify', a[0]]), changed: () => log.push(['changed']),
+    channel: () => infoOf(LIVE), cleanup: () => 'on_expire',
+    setBusy: (id, action, on) => log.push(['busy', id, action, on]),
+  });
+  const first = actions.stop('c1');
+  await new Promise(r => setImmediate(r));
+  await actions.stop('c1');
+  assert.deepEqual(log, [['ask'], ['busy', 'c1', 'stop', true], ['send', 'c1']], 'the second press is ignored, and asks nothing');
+  d.resolve();
+  await first;
+  assert.deepEqual(log.slice(3), [['notify', '已停止'], ['changed'], ['busy', 'c1', 'stop', false]]);
+  log.length = 0;
+  const declined = channelActions.channelActions({
+    api: {}, confirm: async () => false, notify: () => {}, changed: () => {}, channel: () => infoOf(LIVE), cleanup: () => '',
+    setBusy: (...a) => log.push(a),
+  });
+  await declined.stop('c1');
+  assert.deepEqual(log, [], 'a declined dialog is never busy');
+});
+
+test('a row of a removed channel fades out where it stood and leaves after its animation, or its timer; the same id coming back gets a working row', () => {
+  const timers = manualTimers();
+  const page = rowsPage({ timers });
+  page.poll(busyData());
+  const [rowA, rowB] = ['a', 'b'].map(id => page.root(id));
+  const withId = id => page.list.children.filter(c => c.dataset.channelId === id);
+
+  page.poll({ b: busyData().b });
+  assert.equal(page.items.channelFor('a'), null, 'the page forgets it at once');
+  assert.deepEqual(withId('a'), [rowA], 'its row is still in the list');
+  assert.equal(rowA.classList.contains('leaving'), true);
+  assert.deepEqual(page.order().filter(x => x === 'a' || x === 'b'), ['a', 'b'], 'where it stood, not at the end');
+  const before = page.list.children.length;
+  rowA.dispatch('animationend', { target: fakeEl() });
+  assert.equal(page.list.children.length, before, 'an animation of something inside it does not end the fade');
+  rowA.dispatch('animationend', { target: rowA });
+  assert.deepEqual(withId('a'), [], 'it leaves when the fade ends');
+  assert.equal(page.root('b'), rowB, 'the others are kept');
+
+  // The timer is the end when no animation event comes: reduced motion, a tab nobody draws.
+  page.poll({});
+  page.poll(busyData());
+  page.poll({ b: busyData().b });
+  assert.equal(withId('a')[0].classList.contains('leaving'), true);
+  timers.fire();
+  assert.deepEqual(withId('a'), [], 'it leaves when its timer fires');
+
+  // Back with the same id while the old row fades.
+  page.poll(busyData());
+  page.poll({ b: busyData().b });
+  const old = withId('a')[0];
+  page.poll(busyData());
+  assert.equal(withId('a').length, 2);
+  const fresh = withId('a').find(r => r !== old);
+  assert.equal(fresh.classList.contains('leaving'), false, 'the new row is not leaving');
+  const toggle = fresh.querySelectorAll().find(r => r.dataset.f === 'toggle');
+  toggle.dispatch('click', { target: page.target('button') });
+  assert.equal(page.items.isOpen('a'), true, 'it opens');
+  assert.equal(fresh.classList.contains('open'), true);
+  assert.equal(old.classList.contains('open'), false, 'and the old row is not the one that answers');
+  old.dispatch('animationend', { target: old });
+  assert.deepEqual(withId('a'), [fresh], 'the old row goes, the new one stays');
+  assert.notEqual(page.items.channelFor('a'), null);
+});
+
+test('a leaving row is not a channel to the filter, its count or the empty notice', () => {
+  const timers = manualTimers();
+  const page = rowsPage({ timers });
+  page.poll(busyData());
+  page.poll({ a: busyData().a });
+  const leaver = page.list.children.find(c => c.dataset.channelId === 'b');
+  assert.equal(leaver.classList.contains('leaving'), true);
+  page.search('zzz');
+  assert.equal(leaver.hidden, false, 'the filter does not hide a row that is going anyway');
+  assert.equal(page.root('a').hidden, true);
+  assert.ok(page.list.children.find(c => c.className === 'empty filtered'), 'and it does not stop the no-match notice');
+});
+
+test('a row made after the first render, and a detail the operator opens, get a transient class that goes with their animation, and a poll, a filter or a sort never gives it again', () => {
+  const timers = manualTimers();
+  const page = rowsPage({ timers });
+  const classes = () => page.list.children.filter(c => c.dataset.channelId).map(c => [c.dataset.channelId, ['entering', 'leaving'].filter(k => c.classList.contains(k)).join('')]);
+  page.poll(busyData());
+  assert.equal(page.list.classList.contains('list-enter'), true, 'the first render fades the list in once');
+  assert.deepEqual(classes(), [['a', ''], ['b', '']], 'and the rows, being part of it, have no entrance of their own');
+  timers.fire();
+  assert.equal(page.list.classList.contains('list-enter'), false, 'taken off when it is over');
+  page.poll(busyData({ a: 4 }));
+  assert.equal(page.list.classList.contains('list-enter'), false, 'a poll does not bring it back');
+
+  page.poll({ ...busyData(), n: liveCh('New', 1) });
+  assert.deepEqual(classes().filter(([, k]) => k), [['n', 'entering']], 'a channel that joins comes in by itself');
+  const added = page.root('n');
+  added.dispatch('animationend', { target: added });
+  assert.equal(added.classList.contains('entering'), false, 'its animation ends it');
+  page.poll({ ...busyData(), n: liveCh('New', 2) });
+  assert.deepEqual(classes().filter(([, k]) => k), [], 'a poll does not give it again');
+
+  // The detail: only the operator's opening, never a poll, a filter or a re-sort.
+  const detail = id => page.ref(id, 'detail');
+  assert.equal(detail('a').classList.contains('opening'), false);
+  page.click('a', 'toggle', page.target('button'));
+  assert.equal(detail('a').classList.contains('opening'), true, 'opening dresses the detail');
+  assert.equal(detail('b').classList.contains('opening'), false);
+  detail('a').dispatch('animationend', { target: detail('a') });
+  assert.equal(detail('a').classList.contains('opening'), false);
+  page.poll({ ...busyData({ a: 5 }), n: liveCh('New', 2) });
+  page.chip('stopped');
+  page.chip('all');
+  page.search('zzz');
+  page.search('');
+  page.header.dispatch('click', { target: { closest: () => ({ dataset: { sort: 'rate' } }) } });
+  assert.equal(page.isOpen('a').state, true, 'still open');
+  assert.equal(detail('a').classList.contains('opening'), false, 'a filter, a poll and a sort do not open it again');
+  assert.deepEqual(classes().filter(([, k]) => k), []);
+  page.click('a', 'toggle', page.target('button'));
+  assert.equal(detail('a').classList.contains('opening'), false, 'closing is not dressed');
+  page.click('a', 'toggle', page.target('button'));
+  assert.equal(detail('a').classList.contains('opening'), true);
+  timers.fire();
+  assert.equal(detail('a').classList.contains('opening'), false, 'and its timer takes the class off when no animation event comes');
+});
+
+test('the toast keeps its words while it fades out and loses them after, and a new message in between keeps its own', () => {
+  const h = toastDom();
+  h.ctx.showMsg('已重啟', 'ok');
+  h.ctx.clearMsg();
+  assert.equal(h.el('msg').hidden, true, 'hidden at once');
+  assert.equal(h.el('msgText').textContent, '已重啟', 'but not empty while it fades');
+  const wipe = [...h.timers.values()].find(t => t.delay === 400);
+  assert.ok(wipe, 'a timer takes the words off');
+  wipe.fn();
+  assert.equal(h.el('msgText').textContent, '');
+  h.ctx.showMsg('一', 'err');
+  h.ctx.clearMsg();
+  h.ctx.showMsg('二', 'err');
+  [...h.timers.values()].forEach(t => t.fn());
+  assert.equal(h.el('msgText').textContent, '二', 'a message that came in meanwhile is not wiped');
+  assert.equal(h.el('msg').hidden, false);
+  h.ctx.clearMsgIf('二');
+  h.ctx.clearMsgIf('二');
+  assert.equal(h.el('msg').hidden, true);
+});
+
+test('a form that is submitting says so on itself, and the stylesheet draws the spinner on the submit button of a busy form', () => {
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /form\[aria-busy="true"\] \.btn\[type="submit"\]/);
+  const html = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  assert.match(html, /<p class="empty"><span class="spin" aria-hidden="true"><\/span>載入中…<\/p>/);
+  assert.match(html, /id="exportLoading"><span class="spin" aria-hidden="true"><\/span>檢查中…<\/p>/);
+});
+
+test('the stylesheet fades overlays and the toast both ways with transitions, takes no clicks while they leave, and switches every motion off for reduced motion', () => {
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const at = css.indexOf('@media (prefers-reduced-motion: reduce)');
+  assert.ok(at > 0);
+  const rulesOf = text => [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.replace(/\s+/g, ' ').trim(), body]);
+  const topLevel = sel => { // split at commas outside brackets
+    const out = []; let depth = 0, cur = '';
+    for (const ch of sel) {
+      if ('([' .includes(ch)) depth++;
+      if (')]'.includes(ch)) depth--;
+      if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    return [...out, cur.trim()].filter(Boolean);
+  };
+  const reduced = rulesOf(css.slice(at));
+  const stilled = new Set(reduced.filter(([, body]) => /(animation|transition): none|display: none/.test(body)).flatMap(([sel]) => topLevel(sel)));
+  const moving = rulesOf(css.slice(0, at)).filter(([, body]) => /(^|[;\s])(animation|transition):/.test(body)).flatMap(([sel]) => topLevel(sel));
+  assert.ok(moving.length >= 20, 'there is motion to switch off');
+  for (const sel of moving) assert.ok(stilled.has(sel), `${sel} moves and reduced motion does not stop it`);
+  // Nothing is left invisible by it: the reduced rules set no opacity, visibility or transform.
+  for (const [sel, body] of reduced) assert.doesNotMatch(body, /opacity|visibility|transform/, sel);
+
+  const rules = rulesOf(css.slice(0, at));
+  const body = sel => rules.filter(([s]) => topLevel(s).includes(sel)).map(([, b]) => b).join(';');
+  for (const sel of ['.drawer-overlay', '.toast', '.drawer']) assert.match(body(sel), /transition:[^;]*opacity/, sel);
+  for (const sel of ['.drawer-overlay', '.toast']) assert.match(body(sel), /display var\(--dur-base\) allow-discrete/, `${sel} waits for the fade before it goes`);
+  assert.match(body('.drawer-overlay'), /pointer-events: none/, 'a closed overlay takes no clicks while it fades');
+  assert.match(body('.drawer-overlay.open'), /pointer-events: auto/);
+  assert.match(body('.toast[hidden]'), /pointer-events: none/);
+  assert.doesNotMatch(css, /@keyframes (slide-in|pop-in)/, 'one mechanism, in and out');
+  // The entrances that hang on a class are never on a base selector.
+  for (const sel of ['.ch-item', '.ch-detail', '#channelList', '.ch-row', '.note']) assert.doesNotMatch(body(sel), /animation:/, sel);
+  // Only what is going on moves for ever: the spinner, the bar without a value, the dot of a lost gateway.
+  const forever = rules.filter(([, b]) => /animation:[^;]*infinite/.test(b)).flatMap(([s]) => topLevel(s)).sort();
+  assert.deepEqual(forever, [
+    '.gw-status[data-state="err"] .gw-dot',
+    '.spin',
+    ':is(.btn[aria-busy="true"], form[aria-busy="true"] .btn[type="submit"])::after',
+    'progress.prog-bar:indeterminate',
+  ].sort());
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a

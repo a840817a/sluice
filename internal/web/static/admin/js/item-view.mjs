@@ -190,6 +190,12 @@ export function sortGroups(groups, data, sort) {
   });
 }
 
+/** What a button of `action` carries while that action is in flight, and what clears it. */
+function busyAttrs(busy, action) {
+  const on = !!action && busy.includes(action);
+  return { disabled: on ? '' : null, 'aria-busy': on ? 'true' : null };
+}
+
 /**
  * The one action a channel's state calls for, or null when it is fine as it is.
  * Restart doubles as "start" on a stopped channel; a failed rebuild retries
@@ -219,8 +225,12 @@ function primaryAction(status, degraded) {
  * exports is the channel's Exports, newest first, or undefined when the poll
  * brought no news of them (the fetch failed); the Exports box and its count are
  * then left as they are. The rows are filled in by items.js.
+ *
+ * busy lists the actions (their data-action names) whose request for this
+ * channel is in flight: each button of such an action is disabled and marked
+ * aria-busy, which the stylesheet draws as a spinner.
  */
-export function itemView(id, cfg, status, exports) {
+export function itemView(id, cfg, status, exports, busy = []) {
   const refs = {};
   const set = (name, props) => {
     const prev = refs[name] || {};
@@ -274,8 +284,8 @@ export function itemView(id, cfg, status, exports) {
   const remedy = !!primary && primary.remedy;
   // Stop is a button of its own, not the headline: a running channel is
   // usually fine, and stopping it is an act, not a remedy.
-  set('stopBtn', { hidden: !canDo(status, 'stop') });
-  set('primaryBtn', { hidden: !remedy, variant: { fixed: 'btn', cls: 'btn-main' } });
+  set('stopBtn', { hidden: !canDo(status, 'stop'), attrs: busyAttrs(busy, 'stop') });
+  set('primaryBtn', { hidden: !remedy, variant: { fixed: 'btn', cls: 'btn-main' }, attrs: busyAttrs(busy, remedy ? primary.action : null) });
   set('detailPrimaryBtn', { hidden: !primary || remedy });
   if (primary) {
     const to = remedy ? 'primaryBtn' : 'detailPrimaryBtn';
@@ -288,9 +298,9 @@ export function itemView(id, cfg, status, exports) {
   // Export is a VOD channel's headline, unless a source error makes restart
   // the headline instead; then it must still be reachable here.
   const showExport = canDo(status, 'export') && inMenu('export');
-  set('menuRestart', { hidden: !showRestart });
-  set('menuVod', { hidden: !showVod });
-  set('menuRestore', { hidden: !showRestore });
+  set('menuRestart', { hidden: !showRestart, attrs: busyAttrs(busy, 'restart') });
+  set('menuVod', { hidden: !showVod, attrs: busyAttrs(busy, 'vod') });
+  set('menuRestore', { hidden: !showRestore, attrs: busyAttrs(busy, 'restore-live') });
   set('menuExport', { hidden: !showExport });
   set('menuSep', { hidden: !(showRestart || showVod || showRestore || showExport) });
 
