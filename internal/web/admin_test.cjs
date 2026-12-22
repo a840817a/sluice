@@ -4501,6 +4501,24 @@ test('a row holds, for each state, the figures that state has, and a dash for wh
   assert.equal(capped.cellHead.attrs.title, '1,200 / ≥4,000 段（來源數量過大，總數為下限）');
 });
 
+test("the per-track table's box hides its edge glow with the colour of the open row it sits in", () => {
+  // The glow at an edge says there is more that way. Where there is none, a
+  // cover that scrolls with the table lies over it, and a cover of any colour
+  // but the row's own shows as a band down the edge of the table.
+  const css = fs.readFileSync(`${__dirname}/static/admin/admin.css`, 'utf8');
+  const [, rowBg] = css.match(/\.ch-item\.open \{ background: (var\(--[\w-]+\)); \}/);
+  const box = css.match(/\.tracks-scroll \{[^}]*\}/)[0];
+  const layers = [...box.matchAll(/linear-gradient\(to (right|left), ([^,]+?)(?: \d+%)?, transparent\) (left|right) \/ \d+px 100% no-repeat (local|scroll)/g)].map(m => [m[3], m[2], m[4]]);
+  assert.deepEqual(layers, [
+    ['left', rowBg, 'local'], ['right', rowBg, 'local'],
+    ['left', 'var(--scroll-glow)', 'scroll'], ['right', 'var(--scroll-glow)', 'scroll'],
+  ]);
+  // A detail, and so the table, is only ever shown in an open row.
+  const tpl = fs.readFileSync(`${__dirname}/static/admin/index.html`, 'utf8');
+  assert.equal(tpl.split('tracks-scroll').length - 1, 1);
+  assert.ok(tpl.indexOf('tracks-scroll') > tpl.indexOf('<div class="ch-detail" data-f="detail" hidden>') && tpl.indexOf('tracks-scroll') < tpl.indexOf('</article>'));
+});
+
 test('a row shows the title, and the id only beside a title; a channel without one is its id', () => {
   const v = cfg => itemView('abc', cfg, { running: true, mode: 'live' }).refs;
   assert.deepEqual([v({ title: 'News' }).title.text, v({ title: 'News' }).id.text, v({ title: 'News' }).id.hidden], ['News', 'abc', false]);

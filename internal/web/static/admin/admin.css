@@ -547,12 +547,13 @@ progress.prog-bar:indeterminate::-moz-progress-bar { background: transparent; }
 /* The table fits its detail unless its counts are very long; then it scrolls
  * sideways. The two "local" layers cover the edge glows while the table sits
  * at that edge; once it can scroll that way, the glow shows, so columns
- * hidden off-screen are visibly there. */
+ * hidden off-screen are visibly there. The covers are the colour of the open
+ * row the table sits in: any other shows as a band down each edge. */
 .tracks-scroll {
   overflow-x: auto; margin-top: 8px;
   background:
-    linear-gradient(to right, var(--surface) 40%, transparent) left / 24px 100% no-repeat local,
-    linear-gradient(to left, var(--surface) 40%, transparent) right / 24px 100% no-repeat local,
+    linear-gradient(to right, var(--surface-3) 40%, transparent) left / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--surface-3) 40%, transparent) right / 24px 100% no-repeat local,
     linear-gradient(to right, var(--scroll-glow), transparent) left / 16px 100% no-repeat scroll,
     linear-gradient(to left, var(--scroll-glow), transparent) right / 16px 100% no-repeat scroll;
 }
