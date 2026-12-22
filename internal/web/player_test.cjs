@@ -5792,13 +5792,19 @@ test('the language is a valid ?lang=, else the stored preference, else the first
   assert.equal(languageForPage({ search: undefined, storage: undefined, languages: undefined }), 'en');
 });
 
+test('in Chinese a label that says the role in Japanese is followed by the role, except in characters a Chinese reader reads', async () => {
+  const said = label => nameOf(textTrack(3, 'fr', { label, roles: ['subtitle', 'commentary'] }));
+  assert.deepEqual([await said('コメンタリー'), await said('解説'), await said('解说'), await said('Commentary')],
+    ['法文（コメンタリー、解說）', '法文（解説）', '法文（解说）', '法文（Commentary）']);
+});
+
 for (const [code, words] of Object.entries({
   en: { play: ['Play', 'Play (Space / K)'], pause: ['Pause', 'Pause (Space / K)'], error: 'Cannot reach the server. Check your network and try again.',
     detail: 'offline', retry: 'Retry', rows: ['Off', 'English (Commentary)', 'Unknown language'], group: 'Subtitles', tracks: 'Subtitles and audio', hint: 'Click the screen to turn on sound',
-    said: ['French (評論)', 'French (コメンタリー)', 'French (Commentary track)', 'French (Kids, Commentary)'] },
+    said: ['French (評論, Commentary)', 'French (コメンタリー, Commentary)', 'French (Commentary track)', 'French (Kids, Commentary)', 'French (解説, Commentary)'] },
   ja: { play: ['再生', '再生（Space / K）'], pause: ['一時停止', '一時停止（Space / K）'], error: 'サーバーに接続できません。ネットワークを確認して、もう一度お試しください。',
     detail: 'offline', retry: '再試行', rows: ['オフ', '英語（コメンタリー）', '不明な言語'], group: '字幕', tracks: '字幕と音声', hint: '画面をクリックして音を出す',
-    said: ['フランス語（評論）', 'フランス語（コメンタリー）', 'フランス語（Commentary track）', 'フランス語（Kids、コメンタリー）'] },
+    said: ['フランス語（評論、コメンタリー）', 'フランス語（コメンタリー）', 'フランス語（Commentary track）', 'フランス語（Kids、コメンタリー）', 'フランス語（解説）'] },
 })) {
   test(`with ?lang=${code} the page, from its markup to its error and its track menu, speaks ${code}`, async t => {
     const pg = await pageHarness(t, { search: `?lang=${code}`, languages: ['zh-Hant'] });
@@ -5816,10 +5822,14 @@ for (const [code, words] of Object.entries({
       textTrack(1, 'en', { roles: ['subtitle', 'commentary'] }), textTrack(2, 'und')] }) });
     assert.deepEqual(rowsOf(pg).map(r => r.firstElementChild.textContent), words.rows);
     assert.equal(pg.el('trk-menu').children[0].getAttribute('aria-label'), words.group);
-    // A stream's own label does not follow the interface: one that says the
-    // role in Chinese, Japanese or English is not followed by the role again.
+    // A stream's own label does not follow the interface. The role follows it
+    // in the viewer's language unless the label says it in words the viewer
+    // reads: the interface's own, or English.
     const said = label => nameOf(textTrack(3, 'fr', { label, roles: ['subtitle', 'commentary'] }));
-    assert.deepEqual([await said('評論'), await said('コメンタリー'), await said('Commentary track'), await said('Kids')], words.said);
+    assert.deepEqual([await said('評論'), await said('コメンタリー'), await said('Commentary track'), await said('Kids'), await said('解説')], words.said);
+    // The same word in the other script's form is read too: no 解說 after 解説.
+    assert.equal(await said(code === 'ja' ? '解說' : 'Commentary'), code === 'ja' ? 'フランス語（解說）' : 'French (Commentary)');
+    if (code === 'ja') assert.equal(await said('解说'), 'フランス語（解说）');
     // The error of a health request that failed, through the real playback.
     const down = await pageHarness(t, { healthFails: true, real: true, search: `?lang=${code}` });
     assert.deepEqual([down.el('error-msg').textContent, down.el('error-detail').textContent, down.el('btn-retry').textContent],

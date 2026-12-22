@@ -88,7 +88,7 @@ export default {
   // Words a track's own label may use to say a role already, "|" between them;
   // the English stems are always recognised as well.
   termsCaption: '隱藏式字幕',
-  termsCommentary: '解說|解说|評論',
+  termsCommentary: '解說|解说|解説|評論',
   termsDescription: '口述影像',
   termsDub: '配音',
   termsForced: '強制',
