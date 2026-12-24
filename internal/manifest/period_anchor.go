@@ -9,10 +9,11 @@ import "math"
 // lies and how long what is listed lasts from it, for the manifests the
 // gateway serves and for local.mpd.
 //
-// Audio and video set it. Text does not move it, as it does not move a cut,
-// unless the Period lists nothing else: what it says before the anchor is not
-// presented. An offset cannot be negative, so the anchor is never earlier
-// than the origin's offsets allow (servedList.floor).
+// Audio and video set it. A Following Representation (text, or a track made
+// for trick mode) does not move it, as it does not move a cut, unless the
+// Period lists nothing else: what it says before the anchor is not presented.
+// An offset cannot be negative, so the anchor is never earlier than the
+// origin's offsets allow (servedList.floor).
 
 // firstStart is where the Period that lists describe starts by its first
 // segments: where the earliest first segment of its audio and video lies, so
@@ -48,14 +49,14 @@ func earliestStart(lists []servedList) (float64, bool) {
 	})
 }
 
-// periodStart is the earliest of what from says of lists: of the audio and
-// video, or of the text where they say nothing. Each counts from its floor,
-// for media before it is not presented.
+// periodStart is the earliest of what from says of lists: of those that do not
+// follow, or of the Following Representations where they say nothing. Each
+// counts from its floor, for media before it is not presented.
 func periodStart(lists []servedList, from func(servedList) (float64, bool)) (float64, bool) {
-	for _, text := range []bool{false, true} {
+	for _, follows := range []bool{false, true} {
 		start, found := 0.0, false
 		for _, list := range lists {
-			if list.text != text {
+			if list.follows != follows {
 				continue
 			}
 			if at, ok := from(list); ok {

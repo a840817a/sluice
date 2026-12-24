@@ -47,3 +47,27 @@ func TestTrickMode(t *testing.T) {
 		}
 	}
 }
+
+// Text and a track made for trick mode are Following Representations: a player
+// does not need them to play a Period through.
+func TestFollows(t *testing.T) {
+	const trick = `<EssentialProperty schemeIdUri="http://dashif.org/guidelines/trickmode" value="1"/>`
+	for _, tc := range []struct {
+		name, mime, set, rep string
+		want                 []bool // of v0, which rep is in, and v1
+	}{
+		{"text", "text/vtt", "", "", []bool{true, true}},
+		{"video", "video/mp4", "", "", []bool{false, false}},
+		{"audio", "audio/mp4", "", "", []bool{false, false}},
+		{"a trick-mode video set", "video/mp4", trick, "", []bool{true, true}},
+		{"one trick-mode Representation of a video set", "video/mp4", "", trick, []bool{true, false}},
+		{"a trick-mode audio set", "audio/mp4", trick, "", []bool{true, true}},
+	} {
+		sets := parseSets(t, `<AdaptationSet mimeType="`+tc.mime+`">`+tc.set+`<Representation id="v0" bandwidth="1">`+tc.rep+labelRepTail+
+			`</Representation><Representation id="v1" bandwidth="2">`+labelRepTail+`</Representation></AdaptationSet>`)
+		as := sets[0]
+		if got := []bool{as.Follows(as.Representations[0]), as.Follows(as.Representations[1])}; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: Follows = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

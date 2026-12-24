@@ -1,0 +1,154 @@
+package manifest
+
+import (
+	"testing"
+
+	"github.com/a840817a/sluice/internal/index"
+	imdp "github.com/a840817a/sluice/internal/mpd"
+)
+
+const trickProperty = `<EssentialProperty schemeIdUri="http://dashif.org/guidelines/trickmode" value="1"/>`
+
+// followingOrigin is one Period with a video AdaptationSet of v0 and v1, an
+// audio a0, a text t0 and a trick-mode video AdaptationSet of k0. v1Property
+// is put inside v1.
+func followingOrigin(typ, v1Property string) string {
+	const tmpl = `<SegmentTemplate timescale="90000" duration="180000" startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"/>`
+	return goldenOrigin(typ, `  <Period id="p0" start="PT0S">
+    <AdaptationSet id="1" mimeType="video/mp4" contentType="video">`+tmpl+`
+      <Representation id="v0" bandwidth="800000" codecs="avc1.64001f" width="640" height="360"/>
+      <Representation id="v1" bandwidth="400000" codecs="avc1.64001f" width="320" height="180">`+v1Property+`</Representation>
+    </AdaptationSet>
+    <AdaptationSet id="2" mimeType="audio/mp4" contentType="audio">
+      <SegmentTemplate timescale="48000" duration="96000" startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"/>
+      <Representation id="a0" bandwidth="128000" codecs="mp4a.40.2"/>
+    </AdaptationSet>
+    <AdaptationSet id="3" mimeType="application/mp4" contentType="text" lang="en">
+      <SegmentTemplate timescale="1000" duration="2000" startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"/>
+      <Representation id="t0" bandwidth="1000" codecs="wvtt"/>
+    </AdaptationSet>
+    <AdaptationSet id="4" mimeType="video/mp4" contentType="video">`+trickProperty+tmpl+`
+      <Representation id="k0" bandwidth="100000" codecs="avc1.64001f" width="320" height="180"/>
+    </AdaptationSet>
+  </Period>`)
+}
+
+// trickTrack is k0 of followingOrigin.
+func trickTrack(spans []span) track {
+	tr := video("p0", "k0", spans)
+	tr.asID = "3"
+	return tr
+}
+
+// A track made for trick mode is video that no player plays through, so it
+// holds nothing up, as text does (ADR-0020): it does not decide where the
+// audio and video of a Period start, where a list is cut or what a cut waits
+// for, and what is listed of it follows text's rules.
+func TestServedTrickModeTrackHoldsNothingUp(t *testing.T) {
+	trickSet := followingOrigin("dynamic", "")
+	trickRep := followingOrigin("dynamic", trickProperty)
+	// Trick-mode segments of 6 s: the one over 10 s ends 2 s after it.
+	longTrick := trickTrack(nos(1, 3))
+	longTrick.dur = 540000
+
+	live, vod := holeConfig(ModeLive), holeConfig(ModeVOD)
+
+	// listing is what the manifest says of one Representation: the numbers it
+	// lists, none that it names it with nothing listed, or left out.
+	type listing map[string][]uint64
+	leftOut := []uint64{0}
+
+	for _, tc := range []struct {
+		name   string
+		origin string
+		cfg    GeneratorConfig
+		tracks []track
+		want   listing
+	}{
+		{"live start: the picture starts later than audio and the trick-mode track", trickSet, live,
+			[]track{video("p0", "v0", nos(6, 9)), audio("p0", "a0", nos(1, 9)), longTrick},
+			listing{"p0/v0": nums(6, 9), "p0/a0": nums(6, 9), "p0/k0": nums(2, 3)}},
+		{"live start: the same with a trick-mode Representation beside the picture's", trickRep, live,
+			[]track{video("p0", "v0", nos(6, 9)), video("p0", "v1", nos(1, 9)), audio("p0", "a0", nos(1, 9))},
+			listing{"p0/v0": nums(6, 9), "p0/v1": nums(6, 9), "p0/a0": nums(6, 9)}},
+		{"live start: the trick-mode track is not the video, 6 s of audio", trickSet, live,
+			[]track{audio("p0", "a0", nos(1, 3)), trickTrack(nos(1, 3))},
+			listing{"p0/v0": nil, "p0/a0": nil, "p0/k0": nil}},
+		{"live start: the trick-mode track is not the video, 12 s of audio", trickSet, live,
+			[]track{audio("p0", "a0", nos(1, 6)), trickTrack(nos(1, 6))},
+			listing{"p0/v0": nil, "p0/a0": nums(1, 6), "p0/k0": nums(1, 6)}},
+		{"live: a hole in the trick-mode track alone", trickSet, live,
+			[]track{video("p0", "v0", nos(1, 9)), video("p0", "v1", nos(1, 9)), audio("p0", "a0", nos(1, 9)), trickTrack(nos(1, 3, 7, 9))},
+			listing{"p0/v0": nums(1, 9), "p0/v1": nums(1, 9), "p0/a0": nums(1, 9), "p0/k0": nums(7, 9)}},
+		{"live: the trick-mode track's own later hole does not move the cut", trickSet, live,
+			[]track{video("p0", "v0", nos(1, 3, 7, 9)), audio("p0", "a0", nos(1, 3, 7, 9)), trickTrack(nos(1, 4, 9, 9))},
+			listing{"p0/v0": nums(7, 9), "p0/a0": nums(7, 9), "p0/k0": nums(9, 9)}},
+		{"live: the cut does not wait for a trick-mode AdaptationSet", trickSet, live,
+			[]track{video("p0", "v0", nos(1, 3, 7, 9)), audio("p0", "a0", nos(1, 3, 7, 9)), trickTrack(nos(1, 3))},
+			listing{"p0/v0": nums(7, 9), "p0/a0": nums(7, 9), "p0/k0": leftOut}},
+		{"live: a trick-mode Representation past the hole does not end the wait for its set", trickRep, live,
+			[]track{video("p0", "v0", nos(1, 3)), video("p0", "v1", nos(1, 9)), audio("p0", "a0", nos(1, 3, 7, 9)), trickTrack(nos(1, 9))},
+			listing{"p0/v0": nums(1, 3), "p0/v1": nums(1, 6), "p0/a0": nums(1, 3)}},
+		{"vod: a hole in the trick-mode track alone", followingOrigin("static", ""), vod,
+			[]track{video("p0", "v0", nos(1, 9)), video("p0", "v1", nos(1, 9)), audio("p0", "a0", nos(1, 9)), trickTrack(nos(1, 3, 7, 9))},
+			listing{"p0/v0": nums(1, 9), "p0/v1": nums(1, 9), "p0/a0": nums(1, 9), "p0/k0": nums(1, 3)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := publish(t, index.PublishImmediately, at(t0, tc.tracks...)...)
+			got := serve(t, tc.origin, snap, tc.cfg)
+			for key, want := range tc.want {
+				switch {
+				case len(want) == 1 && want[0] == 0:
+					got.lists(t, key)
+				case len(want) > 0:
+					got.lists(t, key, want...)
+				default:
+					if rep, ok := got.reps[key]; !ok || !rep.empty {
+						t.Errorf("%s = %+v, named %v; want it named with nothing listed:\n%s", key, rep, ok, got.raw)
+					}
+				}
+			}
+			if tc.cfg.Mode != ModeVOD {
+				return
+			}
+			if got.duration != "PT18S" {
+				t.Errorf("mediaPresentationDuration = %q, want PT18S", got.duration)
+			}
+			p, err := imdp.Parse([]byte(tc.origin))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cut, ok := ServedVODCut(p, snap, tc.cfg); ok {
+				t.Errorf("ServedVODCut = %+v, want no cut", cut)
+			}
+		})
+	}
+}
+
+// A trick-mode track that starts before the audio and video does not move the
+// Period anchor, in the served manifest or in local.mpd.
+func TestTrickModeTrackDoesNotMoveThePeriodAnchor(t *testing.T) {
+	origin := followingOrigin("static", "")
+	snap := publish(t, index.PublishImmediately,
+		at(t0, video("p0", "v0", nos(2, 9)), audio("p0", "a0", nos(2, 9)), trickTrack(nos(1, 9)))...)
+	want := map[string]uint64{"v0": (t0 + 2) * 90000, "a0": (t0 + 2) * 48000, "k0": (t0 + 2) * 90000}
+
+	served := serve(t, origin, snap, holeConfig(ModeVOD))
+	p, err := imdp.Parse([]byte(origin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := GenerateLocalMPD(p, snap, "/data/ch1", LocalDRM{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := readLocalPeriod(t, data)
+	for id, pto := range want {
+		if got := served.reps["p0/"+id].pto; got != pto {
+			t.Errorf("%s: served presentationTimeOffset = %d, want %d", id, got, pto)
+		}
+		if got := local.offsets[id]; got != pto {
+			t.Errorf("%s: local.mpd presentationTimeOffset = %d, want %d", id, got, pto)
+		}
+	}
+}

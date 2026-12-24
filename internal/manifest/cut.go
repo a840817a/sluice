@@ -21,14 +21,16 @@ import (
 //
 // The audio and video of a presentation are one stream, so the run is cut at
 // one media time for all of them (and across periods, for one run in all).
+// Following Representations (mpd's Follows: text, and tracks made for trick
+// mode) are not among them: they decide nothing here, and follow.
 // In the period the presentation is cut in, a Representation's run also ends
 // where its time goes back (risingRun): a cut at one time leaves a run only
 // if time rises with the number. Every timed audio or video Representation
 // there that its own run shortens, by a hole or by a rewind, sets that time;
-// one it does not shorten, and text, never move it. Text is cut to its own
-// run and clipped to that time. Which period is cut in is decided by holes in
-// the numbers alone, so a period without one lists what the index holds, even
-// where its time goes back.
+// one it does not shorten, and a Following Representation, never move it. A
+// Following Representation is cut to its own run and clipped to that time.
+// Which period is cut in is decided by holes in the numbers alone, so a period
+// without one lists what the index holds, even where its time goes back.
 //
 // A manifest that lists as live first starts the audio and the video of
 // each period together (startTogether), before any of the above.
@@ -42,8 +44,8 @@ import (
 // yet. The wait ends when every such AdaptationSet has a segment after the
 // cut, when more than liveCutWait is listed after it (the track that is
 // behind is then taken to have stopped), or when a later period lists a
-// segment. One Representation is enough for its AdaptationSet. Text is not
-// waited for, nor is a Representation whose segments carry no timing.
+// segment. One Representation is enough for its AdaptationSet. A Following
+// Representation is not waited for, nor is one whose segments carry no timing.
 
 // liveCutWait is how much a live manifest may list after a cut that an audio
 // or video AdaptationSet has not reached before the cut is made without it.
@@ -62,10 +64,10 @@ type servedList struct {
 	// presentationTimeOffset. It names one moment for every Representation
 	// of the Period (anchorPeriod), and is taken before any cut.
 	anchorPTS int64
-	// text and offset are the member's: what puts the Representation on
-	// the Period's timeline (see member).
-	text   bool
-	offset float64
+	// follows and offset are the member's: whether it decides anything, and
+	// what puts it on the Period's timeline (see member).
+	follows bool
+	offset  float64
 	// floor is the earliest moment of the Period's timeline its anchor can
 	// lie at (setFloor), one for all the Representations of the Period. It is
 	// never above zero, so zero suits a Representation with no offset known.
@@ -75,7 +77,7 @@ type servedList struct {
 // servedRun is the segments a manifest lists, for every Representation its
 // origin description names. A Representation whose numbers skip none lists
 // what the index holds, as projected on to the live window, unless a hole in
-// timed audio or video cuts its period or drops it.
+// timed audio or video that does not follow cuts its period or drops it.
 type servedRun struct {
 	snap  index.Snapshot
 	lists map[repKey]servedList
@@ -83,9 +85,9 @@ type servedRun struct {
 	// them (a VOD) or starts after them (live).
 	dropped map[string]bool
 	// cut are the periods the run cuts at a time: the one in which timed
-	// audio or video has a hole in its numbers. A Representation of such a
-	// period that the cut empties is left out, and is not named with nothing
-	// listed either.
+	// audio or video that does not follow has a hole in its numbers. A
+	// Representation of such a period that the cut empties is left out, and
+	// is not named with nothing listed either.
 	cut map[string]bool
 	// dynamic is whether the manifest is written as type="dynamic"
 	// (Mode.dynamic). Only such a manifest names a Representation that has
@@ -115,11 +117,11 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 				key := repKey{period.ID, as.ID, rep.ID}
 				segs := snap.Published(period.ID, as.ID, rep.ID)
 				m := member{
-					key:    key,
-					text:   as.MediaType == imdp.MediaText,
-					offset: orig.Addressing("", period, as, rep).Timing().OffsetSeconds(),
+					key:     key,
+					follows: as.Follows(rep),
+					offset:  orig.Addressing("", period, as, rep).Timing().OffsetSeconds(),
 				}
-				run.lists[key] = servedList{segs: segs, text: m.text, offset: m.offset}
+				run.lists[key] = servedList{segs: segs, follows: m.follows, offset: m.offset}
 				members[i] = append(members[i], m)
 				stored[i] = stored[i] || len(segs) > 0
 			}
@@ -170,16 +172,18 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 // locateCut finds where lists, what each member holds, are cut: holed is the
 // index of the period, or -1 when no timed audio or video has a hole in its
 // numbers, cutAt the time in that period, and runs the rising run of each of
-// its timed audio and video Representations.
+// its timed audio and video Representations. Following Representations are
+// not looked at.
 func locateCut(members [][]member, lists map[repKey]servedList, fromOldest bool) (holed int, cutAt float64, runs map[repKey][]index.SegmentState) {
 	// The period the presentation is cut in, decided by holes in the numbers
-	// of timed audio and video alone: one run for the whole presentation, so
-	// a VOD ends at its first hole and live starts at its newest.
+	// of timed audio and video that do not follow: one run for the whole
+	// presentation, so a VOD ends at its first hole and live starts at its
+	// newest.
 	holed = -1
 	for i := range members {
 		for _, m := range members[i] {
 			segs := lists[m.key].segs
-			if !m.text && hasHole(segs) && timed(segs) {
+			if !m.follows && hasHole(segs) && timed(segs) {
 				if holed < 0 || !fromOldest {
 					holed = i
 				}
@@ -198,7 +202,7 @@ func locateCut(members [][]member, lists map[repKey]servedList, fromOldest bool)
 		found := false
 		for _, m := range members[holed] {
 			segs := lists[m.key].segs
-			if m.text || len(segs) == 0 || !timed(segs) {
+			if m.follows || len(segs) == 0 || !timed(segs) {
 				continue
 			}
 			whole := index.ContiguousRun(segs, fromOldest)
@@ -221,8 +225,8 @@ func locateCut(members [][]member, lists map[repKey]servedList, fromOldest bool)
 
 // cutKeeps is what a cut at cutAt leaves of segs, the list of Representation
 // key in the cut period. Timed audio and video keep their rising run;
-// anything else with a hole (text, an untimed Representation) keeps its own
-// run of numbers. Either is then clipped to the cut.
+// anything else with a hole (a Following or an untimed Representation) keeps
+// its own run of numbers. Either is then clipped to the cut.
 func cutKeeps(segs []index.SegmentState, runs map[repKey][]index.SegmentState, key repKey, cutAt float64, fromOldest bool) []index.SegmentState {
 	if r, ok := runs[key]; ok {
 		segs = r
@@ -254,11 +258,15 @@ func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists ma
 	behind := false
 	var listedTo float64
 	for _, as := range period.AdaptationSets {
-		if as.MediaType != imdp.MediaVideo && as.MediaType != imdp.MediaAudio || len(as.Representations) == 0 {
+		if as.MediaType != imdp.MediaVideo && as.MediaType != imdp.MediaAudio {
 			continue
 		}
-		reached := false
+		waited, reached := false, false
 		for _, rep := range as.Representations {
+			if as.Follows(rep) {
+				continue
+			}
+			waited = true
 			key := repKey{period.ID, as.ID, rep.ID}
 			if k := kept[key]; len(k) > 0 {
 				reached = true
@@ -268,7 +276,7 @@ func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists ma
 				reached = true
 			}
 		}
-		if !reached {
+		if waited && !reached {
 			behind = true
 		}
 	}
@@ -300,7 +308,8 @@ func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists ma
 //
 // So the period lists audio and video from where the later of the two
 // starts: of each Representation the leading segments that lie before that
-// time by more than half are left out, and text is clipped to it.
+// time by more than half are left out, and a Following Representation is
+// clipped to it.
 //
 // Until both hold a segment from there on, the period does not list the two
 // as stored. While only one of them holds a segment at all, it lists
@@ -311,13 +320,13 @@ func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists ma
 // the period lists what is stored. It ends at once when laterStored says a
 // later period holds a segment.
 //
-// "Audio" and "video" are each every AdaptationSet of that type together: a
-// second audio AdaptationSet that starts later, or never, moves nothing,
-// since the period can be played without it. A period that names only audio
-// or only video has nothing to wait for, and a Representation whose
-// segments carry no timing cannot say where it starts, so its period is
-// left as stored. Only leading segments are left out, so a period whose
-// time goes back keeps what follows.
+// "Audio" and "video" are each every AdaptationSet of that type together,
+// without its Following Representations: a second audio AdaptationSet that
+// starts later, or never, moves nothing, since the period can be played
+// without it. A period that names only audio or only video has nothing to
+// wait for, and a Representation of theirs whose segments carry no timing
+// cannot say where it starts, so its period is left as stored. Only leading
+// segments are left out, so a period whose time goes back keeps what follows.
 func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey]servedList, laterStored bool) {
 	// What is stored of the video, and of the audio.
 	type extent struct {
@@ -339,6 +348,9 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 			continue
 		}
 		for _, rep := range as.Representations {
+			if as.Follows(rep) {
+				continue
+			}
 			key := repKey{period.ID, as.ID, rep.ID}
 			e.named, of[key] = true, e
 			segs := lists[key].segs
@@ -372,7 +384,7 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 	for _, m := range members {
 		segs := lists[m.key].segs
 		n := 0
-		for n < len(segs) && segs[n].Timescale > 0 && startsBefore(segs[n], start, m.text) {
+		for n < len(segs) && segs[n].Timescale > 0 && startsBefore(segs[n], start, m.follows) {
 			n++
 		}
 		leading[m.key] = n
@@ -400,8 +412,8 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 	}
 	for _, m := range members {
 		// The one behind is listed as stored, when it holds anything, with
-		// the text; the one waited on, and with nothing behind the text too,
-		// is not listed.
+		// what follows; the one waited on, and with nothing behind what
+		// follows too, is not listed.
 		if behind.stored && of[m.key] != on {
 			continue
 		}
@@ -414,9 +426,10 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 // startsBefore reports whether seg lies before start, where the audio and
 // video of its period start together: more than half of it does, the measure
 // by which the A/V barrier takes a segment of one to belong with a segment
-// of the other, or all of it for text, which is clipped as a cut clips it.
-func startsBefore(seg index.SegmentState, start float64, text bool) bool {
-	if text {
+// of the other, or all of it for a Following Representation, which is clipped
+// as a cut clips it.
+func startsBefore(seg index.SegmentState, start float64, follows bool) bool {
+	if follows {
 		return seg.EndSec() <= start
 	}
 	return 2*(seg.EndSec()-start) < seg.EndSec()-seg.StartSec()
@@ -424,8 +437,10 @@ func startsBefore(seg index.SegmentState, start float64, text bool) bool {
 
 // member is one Representation of a Period, as serveRun sees it.
 type member struct {
-	key  repKey
-	text bool
+	key repKey
+	// follows is mpd's Follows: the Representation decides nothing of where
+	// the Period starts, is cut or waits.
+	follows bool
 	// offset is the presentationTimeOffset the origin gave it, in seconds:
 	// its media time offset is at the start of the origin's Period.
 	offset float64
@@ -532,7 +547,7 @@ func (r servedRun) forEachRep(fn func(index.RepRef, servedList)) {
 			if r.cut[ref.PeriodID] {
 				return
 			}
-			list = servedList{segs: published, text: ref.MediaType == index.MediaText}
+			list = servedList{segs: published, follows: ref.MediaType == index.MediaText}
 		}
 		fn(ref, list)
 	})
