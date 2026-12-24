@@ -45,7 +45,7 @@ A continuous stretch of a channel's timeline. A new one starts when the origin r
 _Avoid_: Epoch, discontinuity
 
 **Period anchor**:
-The moment at which a Period starts to be presented, one for all its Representations. Its earliest audio or video sets it; subtitles set it only where the Period has nothing else, and what they say before it is not shown.
+The moment at which a Period starts to be presented, one for all its Representations. Its earliest audio or video sets it; a Following Representation sets it only where the Period has nothing else, and what it holds before the anchor is not shown.
 _Avoid_: Timeline, offset, start time
 
 **Coverage**:
@@ -55,6 +55,10 @@ _Avoid_: Extent, span, length
 **Representation**:
 One encoded track of a stream at one quality: a DASH Representation, an HLS variant, or an HLS audio or subtitle rendition.
 _Avoid_: Rep (outside code), variant, rendition, track
+
+**Following Representation**:
+A Representation players do not need to play a Period through: subtitles, and one made for fast forward and rewind (trick mode). It is stored and listed beside the audio and video and, where a Period has either, never decides where it starts, where it ends, or where a manifest is cut or waits.
+_Avoid_: Secondary track
 
 **AdaptationSet**:
 The group of Representations of one Period that share a media type and, in a decrypt channel, the unit that content keys and decryption decide on: it is stored clear only when every Representation's key is present. Code calls its key `ASKey`.
@@ -69,7 +73,7 @@ A segment is committed once it is stored, and published once players are offered
 _Avoid_: Ready, available
 
 **Hole**:
-A gap in the segment numbers a Representation holds. A live DASH manifest waits briefly at one before it goes on without what is missing, and a VOD ends playback at the first one in its audio or video.
+A gap in the segment numbers a Representation holds. A live DASH manifest waits briefly at one before it goes on without what is missing, and a VOD ends playback at the first one in its audio or video. One in a Following Representation does neither.
 _Avoid_: Discontinuity (the origin's own mark), drop
 
 **Live window**:

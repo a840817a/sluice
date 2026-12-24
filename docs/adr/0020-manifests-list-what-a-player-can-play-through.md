@@ -6,7 +6,7 @@ As of 2026-12-15 the gateway leaves out what would stop a player, although it is
 
 - **A live start.** A live DASH manifest lists the audio and the video of a Period from where the later of the two starts, and nothing of the Period while only one of them holds a segment.
 - **A live cut.** A live DASH manifest that would start after a hole waits until every audio and video AdaptationSet has a segment after the hole.
-- **The wait is bounded.** Either wait ends once more than 10 s is listed or held without the other track (`liveCutWait`). That track is then taken to have stopped, and the rest goes on without it.
+- **The wait is bounded.** Either wait ends once more than 10 s is listed or held without the other track (`liveCutWait`). That track is then taken to have stopped, and the rest goes on without it. A later Period ends an earlier Period's wait only by a Representation that does not follow.
 - **A VOD's range.** A VOD plays each Period from where its audio and its video have both started to where the first of the two ends, each taken as its longest track.
 - **Short alternatives.** A player picks a video quality, and an audio Representation within one AdaptationSet, by itself. A VOD leaves out one that misses more than 10 s of a Period while another covers it.
 - **Tracks with nothing stored.** A VOD does not name them. A live DASH manifest leaves one out beside a stored sibling of its AdaptationSet.
@@ -16,8 +16,9 @@ We chose this over listing everything and leaving the choice to the player, beca
 ## Consequences
 
 - Stored media that no manifest lists is not a defect by itself. A VOD says what it leaves out in `vod_warnings` (ADR-0004), and the files stay for the local playlists and an Export.
-- The rules live in three places: `internal/manifest` for the live manifest, `index.PublishFinished` for a VOD's range, and `internal/presentation` for the Representations a VOD leaves out. A change to one needs a run in a real player with tracks of unequal length (`docs/agents/testing.md`).
-- Text holds nothing up. A live manifest clips it to where the audio and the video start together; a VOD plays it from its own start and cuts it where the Period ends.
+- The rules live in three places: `internal/manifest` for the live manifest, `index.PublishFinished` for a VOD's range, and `internal/presentation` for the Representations a VOD leaves out. A change to one needs a run in a real player with tracks of unequal length (`docs/agents/testing.md`). The index is told which Representations follow: by ingest at each commit, and by the channel before it publishes a VOD index rebuilt from disk.
+- A Following Representation (`CONTEXT.md`) holds nothing up: subtitles, and a track made for trick mode. A trick-mode track is one because it has the media type of video and no player plays through it. A live manifest clips it to where the audio and the video start together. A VOD publishes it from its own start and cuts it, by whole segments, where the Period ends. A Period's length is that of its audio and video, so a last segment listed past the end adds nothing to it.
+- The disk does not say which tracks are made for trick mode, so after a restart of a live channel one counts as video until its first commit. One that the last origin MPD no longer names, in a Period it still names, counts as video when the VOD index is rebuilt. What a live channel keeps is decided apart from this: its window is measured back from the newest published segment of any Representation, a following one included.
 - An MPEG-TS source is served whole, because its tracks do not say where they are beside one another.
 - A short audio track in an AdaptationSet of its own stays listed, with a warning: a viewer has to choose it.
 - The live HLS playlists do not wait.

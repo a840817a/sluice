@@ -53,6 +53,8 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   change. The media checkpoint of a VOD transition ignores cancellation; the
   source checkpoint, which may fetch keys, is capped at 60 s. Persisting a live
   key is best effort.
+- After a restart of a live channel a trick-mode track is taken for video until
+  its first commit: nothing on disk says which tracks follow (ADR-0020).
 - A static origin that turns live again is promoted by `superviseSource` only,
   when a run returns. A restored channel that waited once shows live until the
   re-read has listed the source.
@@ -71,8 +73,8 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   by another kind inherited from above, which differs from Shaka in mixed
   cases. SegmentList and SegmentBase inherit only the timescale and the
   presentation time offset.
-- A Period has one `presentationTimeOffset` anchor. Audio and video set it and
-  text follows it.
+- A Period has one `presentationTimeOffset` anchor. Audio and video set it, and
+  subtitles and trick-mode tracks follow it.
 - What a manifest leaves out so that a player can play through is ADR-0020. A
   hole that fills after a player has passed it stays as it is: Shaka skips that
   one segment.
