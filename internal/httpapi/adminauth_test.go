@@ -412,6 +412,33 @@ func TestCrossOriginWritesRejected(t *testing.T) {
 	}
 }
 
+// A write from another origin is refused before its credentials are looked
+// at: a wrong password there is answered 403, not logged and not delayed.
+func TestCrossOriginWriteIsRefusedBeforeTheCredentials(t *testing.T) {
+	f := newFixture(t)
+	var logs lockedBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	basic := httptest.NewRequest(http.MethodPost, "/admin/api/channels", nil)
+	basic.SetBasicAuth(testAdminUser, "wrong")
+	for _, req := range []*http.Request{basic, loginReq(testAdminUser, "wrong")} {
+		req.Header.Set("Origin", "http://evil.test")
+		start := time.Now()
+		w := f.do(req)
+		if elapsed := time.Since(start); elapsed >= loginFailDelay/2 {
+			t.Errorf("%s: answered after %v, want no delay", req.URL.Path, elapsed)
+		}
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: got %d, want 403", req.URL.Path, w.Code)
+		}
+	}
+	if logged := logs.String(); strings.Contains(logged, "admin login failed") {
+		t.Errorf("a refused cross-origin write logged a failed login: %q", logged)
+	}
+}
+
 // The login page is sent in Traditional Chinese, so it works without script.
 // Each text is in an element that carries its key; the other languages' words
 // are handed to the script at the end of the page, once each.

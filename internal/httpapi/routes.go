@@ -118,45 +118,53 @@ func NewRouter(
 		r.Options("/v1/channels/{channelID}/license/widevine", func(w http.ResponseWriter, r *http.Request) {})
 	})
 
-	// --- Admin login: reachable without a session ---
+	// --- Admin login, UI and API ---
+	// The routes below /admin are registered in this group, whose middleware
+	// refuses a write from another origin ahead of auth.middleware and of the
+	// handlers.
 	auth := newAdminAuth(cfg.Admin.Username, cfg.Admin.Password)
 	auth.loginScript = ui.LoginScript
-	r.Get("/admin/login", auth.handleLoginPage)
-	r.Post("/admin/login", auth.handleLogin)
-	r.Post("/admin/logout", auth.handleLogout)
-	// The login page's stylesheet.
-	r.Get("/admin/admin.css", serveAdminUI)
-
-	// --- Admin UI + API (session cookie or Basic Auth) ---
 	r.Group(func(r chi.Router) {
-		r.Use(auth.middleware)
+		r.Use(refuseCrossOriginWrites)
 
-		// Admin SPA
-		r.Get("/admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently).ServeHTTP)
-		r.Get("/admin/*", serveAdminUI)
+		// Reachable without a session.
+		r.Get("/admin/login", auth.handleLoginPage)
+		r.Post("/admin/login", auth.handleLogin)
+		r.Post("/admin/logout", auth.handleLogout)
+		// The login page's stylesheet.
+		r.Get("/admin/admin.css", serveAdminUI)
 
-		// Admin REST API
-		r.Get("/admin/api/channels", admin.handleListChannels)
-		r.Post("/admin/api/channels", admin.handleCreateChannel)
-		r.Put("/admin/api/channels/{channelID}", admin.handleUpdateChannel)
-		r.Delete("/admin/api/channels/{channelID}", admin.handleDeleteChannel)
-		r.Get("/admin/api/channels/{channelID}/status", admin.handleChannelStatus)
-		r.Post("/admin/api/channels/{channelID}/restart", admin.handleRestartChannel)
-		r.Post("/admin/api/channels/{channelID}/stop", admin.handleStopChannel)
-		r.Post("/admin/api/channels/{channelID}/keys", admin.handleAddKeys)
-		r.Post("/admin/api/channels/{channelID}/transition-to-vod", admin.handleTransitionToVOD)
-		r.Post("/admin/api/channels/{channelID}/restore-to-live", admin.handleRestoreToLive)
+		// --- Admin UI + API (session cookie or Basic Auth) ---
+		r.Group(func(r chi.Router) {
+			r.Use(auth.middleware)
 
-		r.Get("/admin/api/disk", admin.handleDisk)
+			// Admin SPA
+			r.Get("/admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently).ServeHTTP)
+			r.Get("/admin/*", serveAdminUI)
 
-		// Export: package a VOD channel into one MP4.
-		r.Post("/admin/api/channels/{channelID}/exports/preflight", admin.handleExportPreflight)
-		r.Post("/admin/api/channels/{channelID}/exports", admin.handleStartExport)
-		r.Get("/admin/api/exports", admin.handleListExports)
-		r.Get("/admin/api/exports/{exportID}", admin.handleGetExport)
-		r.Post("/admin/api/exports/{exportID}/cancel", admin.handleCancelExport)
-		r.Delete("/admin/api/exports/{exportID}", admin.handleDeleteExport)
-		r.Get("/admin/api/exports/{exportID}/file", admin.handleExportFile)
+			// Admin REST API
+			r.Get("/admin/api/channels", admin.handleListChannels)
+			r.Post("/admin/api/channels", admin.handleCreateChannel)
+			r.Put("/admin/api/channels/{channelID}", admin.handleUpdateChannel)
+			r.Delete("/admin/api/channels/{channelID}", admin.handleDeleteChannel)
+			r.Get("/admin/api/channels/{channelID}/status", admin.handleChannelStatus)
+			r.Post("/admin/api/channels/{channelID}/restart", admin.handleRestartChannel)
+			r.Post("/admin/api/channels/{channelID}/stop", admin.handleStopChannel)
+			r.Post("/admin/api/channels/{channelID}/keys", admin.handleAddKeys)
+			r.Post("/admin/api/channels/{channelID}/transition-to-vod", admin.handleTransitionToVOD)
+			r.Post("/admin/api/channels/{channelID}/restore-to-live", admin.handleRestoreToLive)
+
+			r.Get("/admin/api/disk", admin.handleDisk)
+
+			// Export: package a VOD channel into one MP4.
+			r.Post("/admin/api/channels/{channelID}/exports/preflight", admin.handleExportPreflight)
+			r.Post("/admin/api/channels/{channelID}/exports", admin.handleStartExport)
+			r.Get("/admin/api/exports", admin.handleListExports)
+			r.Get("/admin/api/exports/{exportID}", admin.handleGetExport)
+			r.Post("/admin/api/exports/{exportID}/cancel", admin.handleCancelExport)
+			r.Delete("/admin/api/exports/{exportID}", admin.handleDeleteExport)
+			r.Get("/admin/api/exports/{exportID}/file", admin.handleExportFile)
+		})
 	})
 
 	return r
