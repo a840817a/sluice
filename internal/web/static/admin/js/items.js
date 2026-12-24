@@ -213,12 +213,13 @@ const trackRowTpl = () => document.getElementById('trackRowTpl');
 
 /**
  * Reconciles the per-track table for one channel, keyed on the track's identity.
- * A track is a <tbody> of two rows. The server sorts tracks stably, so they
- * keep their positions across polls.
+ * A track is a <tbody> of two rows. placeInOrder puts the rows in the order of
+ * the list, after the table's other children (its head).
  */
 function renderTracks(item, tracks) {
   const list = tracks || [];
   const seen = new Set();
+  const bodies = new Set();
   list.forEach(track => {
     const key = `${track.period_id}/${track.as_id}/${track.rep_id}`;
     seen.add(key);
@@ -229,8 +230,8 @@ function renderTracks(item, tracks) {
       const root = frag.querySelector('tbody');
       row = { root, refs: collectRefs(root) };
       item.trackRows.set(key, row);
-      itemRef(item, 'tracksTable').appendChild(root);
     }
+    bodies.add(row.root);
 
     applyRefs(row.refs, trackRowView(track).refs, 'track row');
   });
@@ -241,6 +242,10 @@ function renderTracks(item, tracks) {
       item.trackRows.delete(key);
     }
   });
+
+  const table = itemRef(item, 'tracksTable');
+  const head = [...table.children].filter(child => !bodies.has(child));
+  placeInOrder(table, [...head, ...bodies]);
 }
 
 // ── export rows ─────────────────────────────────────────────────────────────

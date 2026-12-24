@@ -2368,6 +2368,37 @@ test("a detail's track table holds one tbody per track, and drops a track that i
   assert.deepEqual(shown(), ['tbody v2|8|0|0|8|影像']);
 });
 
+test("a detail's track rows stand in the order of the tracks given, after the table's head, and a row in place is not moved", () => {
+  const nodes = itemTemplates(pageHTML());
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports, ...syncTimers });
+  const table = fakeEl('table');
+  const head = table.appendChild(fakeEl('thead'));
+  const item = { refs: { tracksTable: table }, trackRows: new Map() };
+  const moved = [];
+  const insert = table.insertBefore;
+  table.insertBefore = (node, ref) => { moved.push(node); insert(node, ref); };
+  const idOf = body => body.querySelectorAll().find(r => r.dataset.f === 'repId').textContent;
+  const draw = (...ids) => {
+    moved.length = 0;
+    items.renderTracks(item, ids.map(rep_id => ({ period_id: '0', as_id: '1', rep_id, media_type: 'video', published: 1, committed: 0, expired: 0, max_seg_no: 1 })));
+    assert.equal(table.children[0], head, 'the head stays first');
+    return table.children.slice(1).map(idOf);
+  };
+  const bodyOfTrack = id => table.children.slice(1).find(body => idOf(body) === id);
+
+  assert.deepEqual(draw('a', 'c'), ['a', 'c']);
+  const [a, c] = [bodyOfTrack('a'), bodyOfTrack('c')];
+  assert.deepEqual(draw('a', 'b', 'c'), ['a', 'b', 'c'], 'a track that was not there goes in its place');
+  assert.deepEqual([bodyOfTrack('a'), bodyOfTrack('c')], [a, c], 'the rows that stay are the same elements');
+  assert.deepEqual(moved, [bodyOfTrack('b')], 'and only the new one is put in');
+  assert.deepEqual(draw('a', 'b', 'c'), ['a', 'b', 'c']);
+  assert.deepEqual(moved, [], 'the same tracks again: nothing moves');
+  assert.deepEqual(draw('c', 'a', 'b'), ['c', 'a', 'b'], 'a new order is followed');
+  assert.equal(bodyOfTrack('c'), c);
+  assert.deepEqual(draw('c', 'b'), ['c', 'b'], 'a track that is gone goes');
+  assert.deepEqual(draw(), []);
+});
+
 test('a channel is degraded only while running, in a failed VOD build or with a source error', () => {
   const { isDegraded, summarize } = itemViewModule;
   const err = { source_error: { stage: 's', message: 'm' } };
