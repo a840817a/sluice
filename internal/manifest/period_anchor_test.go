@@ -40,7 +40,7 @@ func TestVODAndLocalMPDShareThePeriodAnchor(t *testing.T) {
 			map[string]uint64{"v0": (t0 + 2) * 90000, "a0": (t0 + 2) * 48000, "t0": (t0 + 2) * 1000}, 16},
 		{"text starts earlier and ends later", plain,
 			at(t0, video("p0", "v0", nos(3, 9)), audio("p0", "a0", nos(3, 9)), text("p0", "t0", nos(1, 12))),
-			map[string]uint64{"v0": (t0 + 4) * 90000, "a0": (t0 + 4) * 48000, "t0": (t0 + 4) * 1000}, 20},
+			map[string]uint64{"v0": (t0 + 4) * 90000, "a0": (t0 + 4) * 48000, "t0": (t0 + 4) * 1000}, 14},
 		{"text alone", plain, at(t0, text("p0", "t0", nos(3, 9))),
 			map[string]uint64{"t0": (t0 + 4) * 1000}, 14},
 		{"audio starts later than the video", plain,

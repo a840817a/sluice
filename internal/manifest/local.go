@@ -153,9 +153,9 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 					}
 				}
 				lists = append(lists, servedList{
-					segs:   segs,
-					text:   as.MediaType == imdp.MediaText,
-					offset: orig.Addressing("", origPeriod, as, rep).Timing().OffsetSeconds(),
+					segs:    segs,
+					follows: as.Follows(rep),
+					offset:  orig.Addressing("", origPeriod, as, rep).Timing().OffsetSeconds(),
 				})
 			}
 		}

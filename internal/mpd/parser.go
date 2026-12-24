@@ -163,6 +163,14 @@ func (as *ParsedAdaptationSet) TrickMode(rep *ParsedRepresentation) bool {
 	return slices.ContainsFunc(as.EssentialProperties, trick) || slices.ContainsFunc(rep.EssentialProperties, trick)
 }
 
+// Follows reports whether rep, a Representation of as, is a Following
+// Representation: one players do not need to play a Period through, so it
+// never decides where a Period starts, ends, is cut or waits. Text is one, and
+// so is a track made for trick mode.
+func (as *ParsedAdaptationSet) Follows(rep *ParsedRepresentation) bool {
+	return as.MediaType == MediaText || as.TrickMode(rep)
+}
+
 // ParsedRepresentation is one Representation inside an AdaptationSet.
 type ParsedRepresentation struct {
 	ID          string

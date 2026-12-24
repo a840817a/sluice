@@ -924,7 +924,7 @@ func vodPeriodLayout(orig *imdp.ParsedMPD, run servedRun) (map[string]time.Durat
 }
 
 // periodSpan is how long the segments the run lists of period periodID last,
-// measured as vodDuration measures a whole channel.
+// measured as vodDuration measures a whole channel (lengthOf).
 func periodSpan(run servedRun, periodID string) time.Duration {
 	return run.length(func(ref index.RepRef) bool { return ref.PeriodID == periodID })
 }
@@ -955,9 +955,9 @@ type VODCut struct {
 // ServedVODCut reports whether the VOD manifest Generate would build from
 // orig, snap and cfg is shortened by a hole in the segment numbers of timed
 // audio or video (see serveRun), and where it ends. cfg.Mode must be ModeVOD.
-// A hole in text, or in a Representation that says nothing of time, does not
-// cut the manifest and is not reported. It is the same decision and the same
-// end Generate uses.
+// A hole in a Following Representation, or in one that says nothing of time,
+// does not cut the manifest and is not reported. It is the same decision and
+// the same end Generate uses.
 func ServedVODCut(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) (VODCut, bool) {
 	if cfg.Mode != ModeVOD {
 		return VODCut{}, false
@@ -971,8 +971,9 @@ func ServedVODCut(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig
 	return VODCut{}, false
 }
 
-// vodDuration is how long the segments the run lists last, or the origin's own
-// duration when none has timing.
+// vodDuration is how long the segments the run lists last, those of Following
+// Representations counting only where there are no others (lengthOf), or the
+// origin's own duration when none has timing.
 func vodDuration(orig *imdp.ParsedMPD, run servedRun) time.Duration {
 	if d := run.length(func(index.RepRef) bool { return true }); d > 0 {
 		return d

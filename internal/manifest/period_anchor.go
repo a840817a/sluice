@@ -1,6 +1,9 @@
 package manifest
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // The Representations of a Period are one stream, so they share one Period
 // anchor (CONTEXT.md): a moment on the Period's own timeline, where the
@@ -9,10 +12,12 @@ import "math"
 // lies and how long what is listed lasts from it, for the manifests the
 // gateway serves and for local.mpd.
 //
-// Audio and video set it. Text does not move it, as it does not move a cut,
-// unless the Period lists nothing else: what it says before the anchor is not
-// presented. An offset cannot be negative, so the anchor is never earlier
-// than the origin's offsets allow (servedList.floor).
+// Audio and video set it, and the length. A Following Representation (text,
+// or a track made for trick mode) does not move the anchor or lengthen the
+// Period, as it does not move a cut, unless the Period lists nothing else:
+// what it says before the anchor is not presented. An offset cannot be
+// negative, so the anchor is never earlier than the origin's offsets allow
+// (servedList.floor).
 
 // firstStart is where the Period that lists describe starts by its first
 // segments: where the earliest first segment of its audio and video lies, so
@@ -48,14 +53,14 @@ func earliestStart(lists []servedList) (float64, bool) {
 	})
 }
 
-// periodStart is the earliest of what from says of lists: of the audio and
-// video, or of the text where they say nothing. Each counts from its floor,
-// for media before it is not presented.
+// periodStart is the earliest of what from says of lists: of those that do not
+// follow, or of the Following Representations where they say nothing. Each
+// counts from its floor, for media before it is not presented.
 func periodStart(lists []servedList, from func(servedList) (float64, bool)) (float64, bool) {
-	for _, text := range []bool{false, true} {
+	for _, follows := range []bool{false, true} {
 		start, found := 0.0, false
 		for _, list := range lists {
-			if list.text != text {
+			if list.follows != follows {
 				continue
 			}
 			if at, ok := from(list); ok {
@@ -108,9 +113,21 @@ func (l servedList) ptsAt(at float64) int64 {
 	return seg.StartPTS - int64(math.Round((first-at)*float64(seg.Timescale)))
 }
 
+// measured is the lists a length is measured over, as the anchor is taken
+// (periodStart): those that do not follow, or all of lists where they say
+// nothing. A following track is published up to the last segment that starts
+// before the Period ends, and that one can run past the end.
+func measured(lists []servedList) []servedList {
+	leading := slices.DeleteFunc(slices.Clone(lists), func(l servedList) bool { return l.follows })
+	if _, ok := earliestStart(leading); ok {
+		return leading
+	}
+	return lists
+}
+
 // lengthOf is how long, in seconds, what lists hold lasts, or 0 if none has
 // timing: from where their media starts (earliestStart) to the latest end of
-// any of it, text included.
+// the media of those measured.
 //
 // It is a span and not the latest end alone, because the timestamps of a live
 // stream are large: its latest end alone would be decades. It is measured on
@@ -120,6 +137,7 @@ func (l servedList) ptsAt(at float64) int64 {
 // The span is counted in the ticks of the Representation that ends it, so
 // that tracks that start together give what that track's own segments span.
 func lengthOf(lists []servedList) float64 {
+	lists = measured(lists)
 	begin, ok := earliestStart(lists)
 	if !ok {
 		return 0
@@ -137,13 +155,13 @@ func lengthOf(lists []servedList) float64 {
 	return longest
 }
 
-// latestEnd is where the last of the media of lists ends on the Period's
-// timeline. From earliestStart to it is how long local.mpd says a Period
-// lasts: what lengthOf says, less its rounding to ticks, which with text of
-// 1000 ticks a second is up to half a millisecond.
+// latestEnd is where the last of the media of the lists measured ends on the
+// Period's timeline. From earliestStart to it is how long local.mpd says a
+// Period lasts: what lengthOf says, less its rounding to ticks, which with
+// text of 1000 ticks a second is up to half a millisecond.
 func latestEnd(lists []servedList) float64 {
 	end := math.Inf(-1)
-	for _, list := range lists {
+	for _, list := range measured(lists) {
 		for _, seg := range list.segs {
 			end = max(end, seg.EndSec()-list.offset)
 		}
