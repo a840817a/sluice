@@ -18,44 +18,6 @@ const (
 	testAdminPass = "ap"
 )
 
-// TestAdminRoutesRequireAuth pins that every admin route sits behind the admin auth.
-// Without this, deleting r.Use(auth.middleware) from the admin group leaves the whole
-// admin API — including channel creation and deletion — open, and no other test
-// in the repo notices.
-func TestAdminRoutesRequireAuth(t *testing.T) {
-	f := newFixture(t)
-
-	adminPaths := []struct {
-		method, path string
-	}{
-		{http.MethodGet, "/admin/api/channels"},
-		{http.MethodPost, "/admin/api/channels"},
-		{http.MethodPut, "/admin/api/channels/ch1"},
-		{http.MethodDelete, "/admin/api/channels/ch1"},
-		{http.MethodGet, "/admin/api/channels/ch1/status"},
-		{http.MethodGet, "/admin/api/disk"},
-		{http.MethodPost, "/admin/api/channels/ch1/transition-to-vod"},
-		{http.MethodGet, "/admin/api/exports/x/file"},
-	}
-	for _, p := range adminPaths {
-		w := f.do(httptest.NewRequest(p.method, p.path, nil))
-		if w.Code != http.StatusUnauthorized {
-			t.Errorf("%s %s without credentials: got %d, want 401", p.method, p.path, w.Code)
-		}
-		// No challenge: it would make the browser pop its own login dialog
-		// over the login page.
-		if got := w.Header().Get("WWW-Authenticate"); got != "" {
-			t.Errorf("%s %s: WWW-Authenticate = %q, want none", p.method, p.path, got)
-		}
-	}
-	// The admin pages send a browser to the login page instead.
-	w := f.do(httptest.NewRequest(http.MethodGet, "/admin/", nil))
-	if w.Code != http.StatusFound || w.Header().Get("Location") != "/admin/login" {
-		t.Errorf("GET /admin/ without credentials: got %d Location %q, want 302 to /admin/login",
-			w.Code, w.Header().Get("Location"))
-	}
-}
-
 func TestAdminAuthRejectsWrongCredentials(t *testing.T) {
 	f := newFixture(t)
 

@@ -280,7 +280,10 @@ func TestExportRequestsAreValidated(t *testing.T) {
 	}
 }
 
-func TestExportRoutesRequireAuth(t *testing.T) {
+// Each export route is registered: with credentials it answers JSON. With a
+// GET route's line removed, the request reaches the admin UI's wildcard, which
+// answers text/plain; with another method's line removed, it is answered 405.
+func TestExportRoutesExist(t *testing.T) {
 	f := newFixture(t)
 	const id = "00000000-0000-4000-8000-000000000001"
 	for _, p := range []struct{ method, path string }{
@@ -292,13 +295,6 @@ func TestExportRoutesRequireAuth(t *testing.T) {
 		{http.MethodDelete, "/admin/api/exports/" + id},
 		{http.MethodGet, "/admin/api/exports/" + id + "/file"},
 	} {
-		w := f.do(httptest.NewRequest(p.method, p.path, nil))
-		if w.Code != http.StatusUnauthorized {
-			t.Errorf("%s %s without credentials = %d, want 401", p.method, p.path, w.Code)
-		}
-		// A route that is missing falls through to the admin UI's wildcard,
-		// which answers 401 without credentials too, and text/plain with
-		// them. The export handlers answer JSON.
 		if w := f.admin(p.method, p.path, nil); w.Code == http.StatusUnauthorized ||
 			w.Code == http.StatusMethodNotAllowed || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
 			t.Errorf("%s %s with credentials = %d %q: the route does not exist", p.method, p.path, w.Code, w.Header().Get("Content-Type"))

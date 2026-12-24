@@ -177,18 +177,6 @@ func mapsEqual(a, b map[string]string) bool {
 	return true
 }
 
-// The stop route is behind the admin login like its siblings.
-func TestStopRouteNeedsTheAdminLogin(t *testing.T) {
-	f := stopFixture(t)
-	w := f.do(httptest.NewRequest(http.MethodPost, "/admin/api/channels/c/stop", nil))
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("stop without credentials = %d, want 401", w.Code)
-	}
-	if st := f.status("c"); !st.Running {
-		t.Error("an unauthenticated stop stopped the channel")
-	}
-}
-
 // A live channel stopped and started ingests again, from the origin's
 // current edge, on top of what it stored before.
 func TestAStoppedLiveChannelResumesIngest(t *testing.T) {

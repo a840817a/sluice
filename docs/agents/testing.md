@@ -303,6 +303,9 @@ with the one on `main` after a change that registers or passes a new type.
 
 ## Fixtures and flakes
 
+- `TestEveryAdminRouteIsGuarded` walks the router, so a new admin route is
+  checked without being listed; one that is meant to answer without the login
+  goes into `openAdminRoutes` in `internal/httpapi/admin_routes_test.go`.
 - A channel test gets its runtime from `completeRuntime`
   (`internal/channel/manager_test_helpers_test.go`; options replace the one
   piece the test is about) or, for the real thing, from `startForTest`. Do not
