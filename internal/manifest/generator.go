@@ -924,7 +924,7 @@ func vodPeriodLayout(orig *imdp.ParsedMPD, run servedRun) (map[string]time.Durat
 }
 
 // periodSpan is how long the segments the run lists of period periodID last,
-// measured as vodDuration measures a whole channel.
+// measured as vodDuration measures a whole channel (lengthOf).
 func periodSpan(run servedRun, periodID string) time.Duration {
 	return run.length(func(ref index.RepRef) bool { return ref.PeriodID == periodID })
 }
@@ -971,8 +971,9 @@ func ServedVODCut(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig
 	return VODCut{}, false
 }
 
-// vodDuration is how long the segments the run lists last, or the origin's own
-// duration when none has timing.
+// vodDuration is how long the segments the run lists last, those of Following
+// Representations counting only where there are no others (lengthOf), or the
+// origin's own duration when none has timing.
 func vodDuration(orig *imdp.ParsedMPD, run servedRun) time.Duration {
 	if d := run.length(func(index.RepRef) bool { return true }); d > 0 {
 		return d

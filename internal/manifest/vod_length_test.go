@@ -8,7 +8,7 @@ import (
 
 // The Representations of a Period are on one timeline (period_anchor.go), so how
 // long the Period lasts is measured on it: from its earliest audio or video
-// to the latest end of anything it lists. Measured per timescale instead, a
+// to the latest end of its audio and video. Measured per timescale instead, a
 // track that both started and ended later than the others was cut short: the
 // VOD ended before that track's last segment.
 
@@ -43,15 +43,15 @@ func TestServedVODLengthRunsToTheLatestEnd(t *testing.T) {
 		// v1's segments from 2 to 120 s lie from 1.9 to 119.9 s beside v0's.
 		{"two Representations of one AdaptationSet, one later at both ends",
 			[]track{video("p0", "v0", nos(1, 59)), video("p0", "v1", nos(2, 60))}, "PT119.9S"},
-		// Text is on the Period's timeline too and can end it, but the
-		// Period does not start with text that comes before the audio and
-		// video: the anchor is theirs.
+		// Text is on the Period's timeline too, but the Period neither
+		// starts with text that comes before the audio and video nor ends
+		// with text that runs past them: both are theirs.
 		{"text ends later",
-			[]track{video("p0", "v0", nos(1, 9)), audio("p0", "a0", nos(1, 9)), text("p0", "t0", nos(1, 12))}, "PT24S"},
+			[]track{video("p0", "v0", nos(1, 9)), audio("p0", "a0", nos(1, 9)), text("p0", "t0", nos(1, 12))}, "PT18S"},
 		{"text starts earlier",
 			[]track{video("p0", "v0", nos(3, 9)), audio("p0", "a0", nos(3, 9)), text("p0", "t0", nos(1, 9))}, "PT14S"},
 		{"text starts later and ends later",
-			[]track{video("p0", "v0", nos(1, 9)), audio("p0", "a0", nos(1, 9)), text("p0", "t0", nos(4, 12))}, "PT24S"},
+			[]track{video("p0", "v0", nos(1, 9)), audio("p0", "a0", nos(1, 9)), text("p0", "t0", nos(4, 12))}, "PT18S"},
 		{"text alone",
 			[]track{text("p0", "t0", nos(3, 9))}, "PT14S"},
 	} {

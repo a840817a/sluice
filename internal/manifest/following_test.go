@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/a840817a/sluice/internal/index"
@@ -235,5 +236,94 @@ func TestFollowingRepresentationOfALaterPeriodDoesNotEndTheWait(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A Period's length is measured as its start is: over what does not follow,
+// and over the Following Representations only where there is nothing else.
+// The index publishes a following track up to the last segment that starts
+// before the Period ends, so one out of step with the audio and video lists a
+// segment that runs past them. It stays listed and lengthens nothing.
+func TestFollowingRepresentationDoesNotLengthenThePeriod(t *testing.T) {
+	av := func(period string) []track {
+		return []track{video(period, "v0", nos(1, 14)), video(period, "v1", nos(1, 14)), audio(period, "a0", nos(1, 14))}
+	}
+	// late is tr with its segments 1 s after those of the audio and video.
+	late := func(tr track) track {
+		tr.spans[0].skew = int64(tr.timescale)
+		return tr
+	}
+	lateTrick := func(last uint64) track { return late(trickTrack(nos(1, last))) }
+	lateText := func(last uint64) track { return late(text("p0", "t0", nos(1, last))) }
+
+	one := followingOrigin("static", "")
+	// The second Period carries the first one's start, as after an origin
+	// restart, so it starts where the first ends.
+	two := goldenOrigin("static", followingPeriod("p0", "PT0S", ""), followingPeriod("p1", "PT0S", ""))
+	// A static source that names its Period's duration.
+	named := strings.Replace(one, `start="PT0S">`, `start="PT0S" duration="PT28S">`, 1)
+
+	for _, tc := range []struct {
+		name      string
+		origin    string
+		mode      Mode
+		tracks    []track
+		duration  string  // mediaPresentationDuration
+		periods   string  // the start and duration of each Period
+		local     float64 // the duration of local.mpd's first Period
+		key       string  // a Representation that lists its straddling segment
+		lastTicks int64   // where that segment ends, after t0
+	}{
+		{"a trick-mode track out of step", one, ModeVOD, append(av("p0"), lateTrick(14)),
+			"PT28S", "PT0S+", 28, "p0/k0", 29 * 90000},
+		{"a text track out of step", one, ModeVOD, append(av("p0"), lateText(14)),
+			"PT28S", "PT0S+", 28, "p0/t0", 29 * 1000},
+		{"one that ends before the audio and video", one, ModeVOD, append(av("p0"), lateText(13)),
+			"PT28S", "PT0S+", 28, "p0/t0", 27 * 1000},
+		{"text alone", one, ModeVOD, []track{lateText(14)},
+			"PT28S", "PT0S+", 28, "p0/t0", 29 * 1000},
+		{"the first of two Periods", two, ModeVOD, append(append(av("p0"), av("p1")...), lateTrick(14), lateText(14)),
+			"PT56S", "PT0S+ PT28S+", 28, "p0/k0", 29 * 90000},
+		// The cut at the audio's hole ends at 18 s, and the text segment that
+		// starts 1 s before it is listed.
+		{"a static source cut at a hole", named, ModeStatic,
+			[]track{video("p0", "v0", nos(1, 14)), audio("p0", "a0", nos(1, 9, 11, 14)), lateText(14)},
+			"PT18S", "PT0S+PT18S", 0, "p0/t0", 19 * 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := publish(t, index.PublishImmediately, at(t0, tc.tracks...)...)
+			got := serve(t, tc.origin, snap, holeConfig(tc.mode))
+			if got.duration != tc.duration {
+				t.Errorf("mediaPresentationDuration = %q, want %q:\n%s", got.duration, tc.duration, got.raw)
+			}
+			var periods []string
+			for _, p := range got.periods {
+				periods = append(periods, p.start+"+"+p.duration)
+			}
+			if s := strings.Join(periods, " "); s != tc.periods {
+				t.Errorf("Periods = %q, want %q:\n%s", s, tc.periods, got.raw)
+			}
+			ticks := int64(90000)
+			if tc.key == "p0/t0" {
+				ticks = 1000
+			}
+			if end := got.reps[tc.key].end; end != t0*ticks+tc.lastTicks {
+				t.Errorf("%s lists up to %d, want %d:\n%s", tc.key, end, t0*ticks+tc.lastTicks, got.raw)
+			}
+			if tc.local == 0 {
+				return
+			}
+			p, err := imdp.Parse([]byte(tc.origin))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := GenerateLocalMPD(p, snap, "/data/ch1", LocalDRM{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d := seconds(t, readLocalPeriod(t, data).duration); d != tc.local {
+				t.Errorf("local.mpd Period duration = %v s, want %v:\n%s", d, tc.local, data)
+			}
+		})
 	}
 }
