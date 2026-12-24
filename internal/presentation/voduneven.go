@@ -22,10 +22,10 @@ import (
 //     (shortAlternatives) or offers it and what a player on it then meets.
 //
 // Representations of one media type with the same line but for their id share
-// it. The second says nothing of a track made for fast forward and rewind,
-// which no player plays through. It says nothing at all of text, of a Representation of which it is unclear
-// what it covers (index.Coverage), or of a channel that is not VOD. A hole in
-// a track is VODCuts'.
+// it. It says nothing of a Representation that follows (index.RepRef: text, or
+// a track made for trick mode, which no player plays through), of one of which
+// it is unclear what it covers (index.Coverage), or of a channel that is not
+// VOD. A hole in a track is VODCuts'.
 func vodUneven(ch Channel, snap index.Snapshot) []string {
 	if !ch.VOD {
 		return nil
@@ -37,7 +37,7 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 	}
 	periods := make(map[string][]track)
 	snap.ForEachRep(func(ref index.RepRef, served []index.SegmentState) {
-		if ref.MediaType != index.MediaVideo && ref.MediaType != index.MediaAudio {
+		if ref.Follows || ref.MediaType != index.MediaVideo && ref.MediaType != index.MediaAudio {
 			return
 		}
 		tr := track{ref, served, snap.Withheld(ref.PeriodID, ref.ASID, ref.RepID), index.CoverageOf(served)}
@@ -48,7 +48,6 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 	})
 
 	leftOut := shortAlternatives(ch, snap)
-	trick := trickModeReps(ch.ParsedMPD)
 	other := map[string]string{index.MediaAudio: index.MediaVideo, index.MediaVideo: index.MediaAudio}
 	var lines []string
 	for _, id := range snap.PeriodIDs(ch.PeriodDocOrder()) {
@@ -103,9 +102,6 @@ func vodUneven(ch Channel, snap index.Snapshot) []string {
 		var order []off
 		reps := make(map[off][]string)
 		note := func(tr track, verb, where, does string) {
-			if trick[repKey{tr.ref.PeriodID, tr.ref.ASID, tr.ref.RepID}] {
-				return
-			}
 			meets := "with this track a player can " + does
 			switch {
 			case leftOut[tr.ref] && tr.ref.MediaType == index.MediaAudio && ch.Tracks.ServesHLS:

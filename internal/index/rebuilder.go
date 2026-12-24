@@ -11,11 +11,12 @@ import (
 
 // RebuildFromDisk scans the data directory and populates ci with COMMITTED
 // SegmentState entries for every segment stored there, then publishes them
-// under ci's policy. Each
-// representation's ring has ci's capacity: an index that keeps everything
-// (the VOD index, or a channel keeping all segments) loads the whole recorded
-// history, regardless of the stream length. The rebuild expires nothing and
-// deletes no segment file.
+// under ci's policy, except under PublishFinished: that publishes nothing
+// here, as Commit does, and waits for PublishStored. Each representation's
+// ring has ci's capacity: an index that keeps everything (the VOD index, or a
+// channel keeping all segments) loads the whole recorded history, regardless
+// of the stream length. The rebuild expires nothing and deletes no segment
+// file.
 //
 // An index that is bounded and deletes what expires (a window channel under
 // cleanup on_expire) also collects what it lets go of while it rebuilds, for
@@ -42,8 +43,9 @@ import (
 // Segments are committed in segment order, so a bounded ring keeps the
 // newest, and then published under the index's policy per period:
 // time-aligned segments under the A/V barrier, all of them under
-// PublishImmediately, and all of them where the audio and the video both play
-// under PublishFinished.
+// PublishImmediately. Nothing on disk says which Representations follow
+// (RepRef.Follows), so under the barrier a trick-mode track is taken for
+// video until its first commit.
 func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string, lost func(size int64)) error {
 	periods, err := store.ScanChannel(dataDir, channelID)
 	if err != nil {
@@ -101,10 +103,11 @@ func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string, lost func(size
 		}
 
 		// After all AdaptationSets for this period are committed, publish
-		// under the index's policy: the channel's at a restart, so the
-		// rebuilt index shows what the live one did, and a finished
-		// recording's for a VOD.
-		ci.PublishCommitted(ps.ID)
+		// under the index's policy, the channel's at a restart, so the
+		// rebuilt index shows what the live one did.
+		if ci.policy != PublishFinished {
+			ci.publishCommitted(ps.ID)
+		}
 	}
 	if len(surplus) > 0 {
 		ci.retainMu.Lock()

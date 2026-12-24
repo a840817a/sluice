@@ -10,7 +10,11 @@ import (
 type storedTrack struct {
 	period, as, mediaType, rep string
 	segs                       []SegmentState
+	follows                    bool
 }
+
+// follows is tr as a track made for trick mode.
+func follows(tr storedTrack) storedTrack { tr.follows = true; return tr }
 
 // timed is the 2 s segments numbered first to last, segment n starting at
 // 2(n-1) s plus shiftMs.
@@ -41,15 +45,15 @@ func stored(ext string, segs []SegmentState) []SegmentState {
 }
 
 func video(period, as, rep string, segs ...[]SegmentState) storedTrack {
-	return storedTrack{period, as, MediaVideo, rep, flatten(segs)}
+	return storedTrack{period, as, MediaVideo, rep, flatten(segs), false}
 }
 
 func audio(period, as, rep string, segs ...[]SegmentState) storedTrack {
-	return storedTrack{period, as, MediaAudio, rep, flatten(segs)}
+	return storedTrack{period, as, MediaAudio, rep, flatten(segs), false}
 }
 
 func text(period, as, rep string, segs ...[]SegmentState) storedTrack {
-	return storedTrack{period, as, MediaText, rep, flatten(segs)}
+	return storedTrack{period, as, MediaText, rep, flatten(segs), false}
 }
 
 func flatten(parts [][]SegmentState) []SegmentState {
@@ -61,10 +65,13 @@ func flatten(parts [][]SegmentState) []SegmentState {
 }
 
 // rebuilt is an index under policy filled as RebuildFromDisk fills one:
-// every segment committed, then each period published once.
+// every segment committed, then each period published once, told which tracks
+// follow.
 func rebuilt(policy PublishPolicy, tracks []storedTrack) *ChannelIndex {
 	ci := NewChannelIndex(policy, Retention{})
+	following := map[RepRef]bool{}
 	for _, tr := range tracks {
+		following[RepRef{PeriodID: tr.period, ASID: tr.as, RepID: tr.rep}] = tr.follows
 		as := ci.Period(tr.period).AS(tr.as)
 		as.SetMediaType(tr.mediaType)
 		rep := as.rep(tr.rep)
@@ -72,9 +79,9 @@ func rebuilt(policy PublishPolicy, tracks []storedTrack) *ChannelIndex {
 			rep.commit(seg)
 		}
 	}
-	for _, id := range ci.PeriodIDs() {
-		ci.PublishCommitted(id)
-	}
+	ci.PublishStored(func(ref RepRef) bool {
+		return following[RepRef{PeriodID: ref.PeriodID, ASID: ref.ASID, RepID: ref.RepID}]
+	})
 	return ci
 }
 
@@ -205,6 +212,32 @@ func TestFinishedIndexPublishesWhereBothPlay(t *testing.T) {
 			[]storedTrack{video("p0", "0", "v0", stored(".m4s", timed(1, 10, 0))), audio("p0", "1", "a0", stored(".m4s", timed(1, 5, 0))), text("p0", "2", "t0", stored(".vtt", timed(1, 10, 0)))},
 			holds{"p0/0/v0": nos(1, 5), "p0/1/a0": nos(1, 5), "p0/2/t0": nos(1, 10)},
 			holds{"p0/0/v0": nos(6, 10)}},
+		{"a trick-mode track longer than the video does not extend it, and is cut as text is",
+			[]storedTrack{video("p0", "0", "v0", timed(1, 6, 0)), audio("p0", "1", "a0", timed(1, 10, 0)), follows(video("p0", "2", "f0", timed(1, 10, -1)))},
+			holds{"p0/0/v0": nos(1, 6), "p0/1/a0": nos(1, 6), "p0/2/f0": nos(1, 7)},
+			holds{"p0/1/a0": nos(7, 10), "p0/2/f0": nos(8, 10)}},
+		{"one shorter than the video does not shorten it",
+			[]storedTrack{video("p0", "0", "v0", timed(1, 10, 0)), audio("p0", "1", "a0", timed(1, 10, 0)), follows(video("p0", "2", "f0", timed(3, 5, 0)))},
+			holds{"p0/0/v0": nos(1, 10), "p0/1/a0": nos(1, 10), "p0/2/f0": nos(3, 5)}, nil},
+		{"one that starts before the video does not start it earlier, and is published from its start",
+			[]storedTrack{video("p0", "0", "v0", timed(4, 10, 0)), audio("p0", "1", "a0", timed(1, 10, 0)), follows(video("p0", "2", "f0", timed(1, 10, 0)))},
+			holds{"p0/0/v0": nos(4, 10), "p0/1/a0": nos(4, 10), "p0/2/f0": nos(1, 10)},
+			holds{"p0/1/a0": nos(1, 3)}},
+		{"one in the AdaptationSet of the video is told apart from it",
+			[]storedTrack{video("p0", "0", "v0", timed(1, 6, 0)), follows(video("p0", "0", "f0", timed(1, 10, 0))), audio("p0", "1", "a0", timed(1, 10, 0))},
+			holds{"p0/0/v0": nos(1, 6), "p0/0/f0": nos(1, 6), "p0/1/a0": nos(1, 6)},
+			holds{"p0/0/f0": nos(7, 10), "p0/1/a0": nos(7, 10)}},
+		{"trick-mode audio longer than the audio does not extend it either",
+			[]storedTrack{video("p0", "0", "v0", timed(1, 10, 0)), audio("p0", "1", "a0", timed(1, 6, 0)), follows(audio("p0", "2", "f0", timed(1, 10, 0)))},
+			holds{"p0/0/v0": nos(1, 6), "p0/1/a0": nos(1, 6), "p0/2/f0": nos(1, 6)},
+			holds{"p0/0/v0": nos(7, 10), "p0/2/f0": nos(7, 10)}},
+		{"one whose time is unclear leaves the audio and the video to say where the period ends",
+			[]storedTrack{video("p0", "0", "v0", timed(1, 6, 0)), audio("p0", "1", "a0", timed(1, 10, 0)), follows(video("p0", "2", "f0", untimed(1, 10)))},
+			holds{"p0/0/v0": nos(1, 6), "p0/1/a0": nos(1, 6), "p0/2/f0": nos(1, 10)},
+			holds{"p0/1/a0": nos(7, 10)}},
+		{"beside audio alone it is no video: all is published",
+			[]storedTrack{audio("p0", "1", "a0", timed(1, 10, 0)), follows(video("p0", "2", "f0", timed(1, 5, 0)))},
+			holds{"p0/1/a0": nos(1, 10), "p0/2/f0": nos(1, 5)}, nil},
 		{"each period by itself",
 			[]storedTrack{
 				video("p0", "0", "v0", timed(3, 5, 0)), audio("p0", "1", "a0", timed(1, 5, 0)),

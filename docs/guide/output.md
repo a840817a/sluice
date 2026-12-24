@@ -61,9 +61,9 @@ it is restored, so storing what was missing clears the line that named it.
 each rendition, so a hole in its stored audio or video ends playback there. There is one warning
 for the DASH manifest and one per HLS playlist (renditions that end at the same place share a
 line), each naming how far into the VOD it ends and the period. Two kinds of hole are not
-reported: one in text, which does not shorten the served audio or video (the text track is served
-cut to its own run), and one in a Representation or rendition that carries no timing, which says
-nothing of where playback ends.
+reported: one in text or in a trick-play track, which does not shorten the served audio or video
+(that track is served cut to its own run), and one in a Representation or rendition that carries
+no timing, which says nothing of where playback ends.
 
 **Only what has something stored.** A Representation the source declared that never had a segment
 stored (a rendition whose every request failed, a subtitle track that never arrived) is left out of
@@ -76,7 +76,8 @@ period and missing from another is not named.
 **Where both audio and video play.** A VOD plays each period from where its audio and its video
 have both started to where the first of the two ends, each taken as its longest track. What is
 stored outside that is not served, because a player does not start where only one of them is, and
-stalls where one ends before the other.
+stalls where one ends before the other. Subtitles and trick-play tracks have no say in where a
+period starts or ends.
 
 > `video stored for 16s after the audio ends, in period "p0", is not served: the VOD ends where the first of them does`
 

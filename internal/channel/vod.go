@@ -250,6 +250,7 @@ func (m *Manager) publishVOD(ctx context.Context, rt *channelRuntime, kind vodPu
 			rt.modes.Fail()
 			return vodFailed, false
 		}
+		publishRebuiltVOD(vodCI, rt.description())
 	}
 
 	if first {
@@ -358,17 +359,20 @@ func (m *Manager) publishVOD(ctx context.Context, rt *channelRuntime, kind vodPu
 
 // restoreVOD brings rt back up in VOD from what its transition persisted,
 // without a new transition, and returns the mode the runtime starts in. It
-// reads the origin MPD back, serves the index restored from disk as the VOD
-// index, and puts every stored period back into that MPD
-// (dashingest.Description.VOD), in that order: the periods are found in the
-// VOD index. An HLS channel's description comes back with its watcher
+// reads the origin MPD back, puts every period the index restored from disk
+// holds back into that MPD (dashingest.Description.VOD), publishes the index as
+// that describes it (publishRebuiltVOD), and serves it as the VOD index, in
+// that order. An HLS channel's description comes back with its watcher
 // (hlsingest.NewWatcher).
 //
 // A DASH channel whose saved origin MPD cannot be read has nothing to
 // describe its stored media from: it starts VOD failed, with the reason as
-// its VOD warning, for an operator to retry (ADR-0012).
+// its VOD warning, for an operator to retry (ADR-0012). Its index is published
+// all the same, by media type alone.
 func (m *Manager) restoreVOD(rt *channelRuntime) ChannelMode {
-	if err := m.vod.restoreOriginMPD(rt); err != nil {
+	err := m.vod.restoreOriginMPD(rt)
+	merged, warnings := publishRebuiltVOD(rt.liveIndex, rt.description())
+	if err != nil {
 		recordVODWarnings(rt, transitionWarnings, []string{"restore VOD: " + err.Error()})
 		slog.Warn("channel restored VOD failed", "id", rt.ID, "err", err)
 		return ModeVODFailed
@@ -380,14 +384,11 @@ func (m *Manager) restoreVOD(rt *channelRuntime) ChannelMode {
 	rt.enterVOD(rt.liveIndex, false)
 
 	if rt.watcher != nil {
-		if vod := rt.VODIndex(); vod != nil {
-			merged, warnings := rt.description().VOD(vod.Snapshot())
-			for _, w := range warnings {
-				slog.Warn("VOD restore: "+w, "channel", rt.ID)
-			}
-			rt.vod.recordWarnings(manifestWarnings, warnings)
-			rt.vod.setMPD(merged)
+		for _, w := range warnings {
+			slog.Warn("VOD restore: "+w, "channel", rt.ID)
 		}
+		rt.vod.recordWarnings(manifestWarnings, warnings)
+		rt.vod.setMPD(merged)
 	}
 	if vod := rt.VODIndex(); vod != nil {
 		sv := rt.servingAs(ModeVOD, vod)

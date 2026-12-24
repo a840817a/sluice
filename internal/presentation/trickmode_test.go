@@ -44,7 +44,7 @@ func trickVOD(t *testing.T, edit func(string) string, stored map[string][2]int) 
 			if !ok {
 				span = [2]int{1, 20}
 			}
-			tracks = append(tracks, unevenTrack{period: "p0", as: as.ID, mediaType: string(as.MediaType), rep: rep.ID, first: span[0], last: span[1]})
+			tracks = append(tracks, unevenTrack{period: "p0", as: as.ID, mediaType: string(as.MediaType), rep: rep.ID, first: span[0], last: span[1], follows: as.Follows(rep)})
 		}
 	}
 	ch, snap := unevenVOD(t, tracks...)
@@ -114,9 +114,9 @@ func TestTrickModeTrackIsNoAlternativeToAQuality(t *testing.T) {
 		uneven []string
 	}{
 		{"the qualities end before it", map[string][2]int{"v0": {1, 10}, "v1": {1, 10}}, nil, []string{
-			`video Representations "v0", "v1" end 20s before period "p0" does: with this track a player can stop there`}},
+			`audio stored for 20s after the video ends, in period "p0", is not served: the VOD ends where the first of them does`}},
 		{"trick-mode audio outlasts the audio of its set", map[string][2]int{"a0": {1, 10}}, nil, []string{
-			`audio Representation "a0" ends 20s before period "p0" does: with this track a player can stop there`}},
+			`video stored for 20s after the audio ends, in period "p0", is not served: the VOD ends where the first of them does`}},
 		{"it ends before the qualities", map[string][2]int{"t0": {1, 5}}, nil, nil},
 		{"one quality ends before the other", map[string][2]int{"v1": {1, 10}}, []string{"v1"}, []string{
 			`video Representation "v1" ends 20s before period "p0" does: left out of the VOD`}},
@@ -134,6 +134,47 @@ func TestTrickModeTrackIsNoAlternativeToAQuality(t *testing.T) {
 		}
 		if got := vodUneven(ch, snap); !slices.Equal(got, tc.uneven) {
 			t.Errorf("%s: warnings\n got %q\nwant %q", tc.name, got, tc.uneven)
+		}
+	}
+}
+
+// A trick-mode track and audio stored from before the picture starts do not
+// start a VOD early: the audio and the qualities are listed from where the
+// picture starts and the Period is anchored there, as without the track.
+func TestVODStartsWithThePictureBesideAnEarlierTrickModeTrack(t *testing.T) {
+	trickSet := regexp.MustCompile(`(?s)\s*<AdaptationSet [^>]*>\s*<EssentialProperty.*?</AdaptationSet>`)
+	stored := map[string][2]int{"v0": {4, 20}, "v1": {4, 20}}
+	render := func(edit func(string) string) string {
+		t.Helper()
+		ch, snap := trickVOD(t, edit, stored)
+		out, err := testGenerator().DASH(ch, snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	with := render(nil)
+	without := render(func(s string) string { return trickSet.ReplaceAllString(s, "") })
+
+	// 6 s to 40 s, for the two qualities and the audio.
+	for attr, n := range map[string]int{
+		`mediaPresentationDuration="PT34S"`: 1,
+		`presentationTimeOffset="6000"`:     3,
+		`<S t="6000" d="2000" r="16"`:       3,
+	} {
+		if got := strings.Count(without, attr); got != n {
+			t.Errorf("without the trick-mode track %s occurs %d times, want %d:\n%s", attr, got, n, without)
+		}
+	}
+	listed := trickSet.FindString(with)
+	if got := strings.Replace(with, listed, "", 1); got != without {
+		t.Errorf("beside the trick-mode track the manifest is\n%s\nwant, but for that track,\n%s", with, without)
+	}
+	// The track is stored from 0 s, and the anchor lies past what it has
+	// before the picture, so none of that plays.
+	for _, want := range []string{`id="t0"`, `presentationTimeOffset="6000"`, `<S t="0" d="2000" r="19"`} {
+		if !strings.Contains(listed, want) {
+			t.Errorf("the trick-mode track is listed without %s:\n%s", want, listed)
 		}
 	}
 }

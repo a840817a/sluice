@@ -551,7 +551,7 @@ func (r servedRun) forEachRep(fn func(index.RepRef, servedList)) {
 			if r.cut[ref.PeriodID] {
 				return
 			}
-			list = servedList{segs: published, follows: ref.MediaType == index.MediaText}
+			list = servedList{segs: published, follows: ref.Follows}
 		}
 		fn(ref, list)
 	})

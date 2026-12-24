@@ -468,3 +468,21 @@ func TestProcessorActsOnTheOutcome(t *testing.T) {
 		})
 	}
 }
+
+// The commit tells the index what the task says of its Representation: that it
+// holds nothing up, which its media type does not show.
+func TestIntakeTellsTheIndexWhatFollows(t *testing.T) {
+	for _, follows := range []bool{false, true} {
+		in, ci, _ := newTestIntake(t)
+		task := videoTask(1, queue.FormatTS)
+		task.Follows = follows
+		if out := in.Store(context.Background(), task, tsSegment()); !out.Stored {
+			t.Fatalf("not stored: %+v", out)
+		}
+		ci.ForEachRep(func(ref index.RepRef, _ *index.RepresentationState) {
+			if ref.Follows != follows {
+				t.Errorf("the index says follows = %v, the task %v", ref.Follows, follows)
+			}
+		})
+	}
+}

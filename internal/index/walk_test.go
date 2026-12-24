@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"sort"
 	"testing"
 	"time"
@@ -181,5 +182,27 @@ func TestFindRep(t *testing.T) {
 	ci.mu.RUnlock()
 	if created {
 		t.Error("FindRep created a period; it must be read-only")
+	}
+}
+
+// Both walks report what follows: what the commit said, and all text.
+func TestWalksReportWhatFollows(t *testing.T) {
+	ci := NewChannelIndex(PublishImmediately, Retention{})
+	for _, ref := range []RepRef{
+		{PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: MediaVideo},
+		{PeriodID: "p0", ASID: "1", RepID: "f0", MediaType: MediaVideo, Follows: true},
+		{PeriodID: "p0", ASID: "2", RepID: "t0", MediaType: MediaText},
+	} {
+		ci.Commit(ref, SegmentState{SegNo: 1})
+	}
+	want := map[string]bool{"v0": false, "f0": true, "t0": true}
+	all, until := map[string]bool{}, map[string]bool{}
+	ci.ForEachRep(func(ref RepRef, _ *RepresentationState) { all[ref.RepID] = ref.Follows })
+	ci.ForEachRepUntil(func(ref RepRef, _ *RepresentationState) bool {
+		until[ref.RepID] = ref.Follows
+		return true
+	})
+	if !maps.Equal(all, want) || !maps.Equal(until, want) {
+		t.Errorf("follows: ForEachRep %v, ForEachRepUntil %v, want %v", all, until, want)
 	}
 }
