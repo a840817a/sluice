@@ -121,6 +121,12 @@ one of them is checked without more work; wrap a new entry point the same way.
 A name the UI itself adds to Go's data goes in `UI_ONLY` with the reason, and
 fails the test once nothing uses it. Only names are checked, not values.
 
+The login page is not part of these modules: its template is in
+`internal/httpapi/adminauth.go`, and its inline script is
+`internal/web/loginscript.js`, into which `web.LoginScript` puts the text of
+`static/shared/lang.mjs` less its `export` keywords. `login_test.cjs` builds
+the script the same way and runs it on a fake page.
+
 ## Looking at the player
 
 `make verify` runs the Node front-end tests as well as the Go checks and the

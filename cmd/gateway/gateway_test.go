@@ -17,7 +17,6 @@ import (
 	"github.com/a840817a/sluice/internal/config"
 	"github.com/a840817a/sluice/internal/httpapi"
 	"github.com/a840817a/sluice/internal/mp4box"
-	"github.com/a840817a/sluice/internal/web"
 )
 
 const testTimescale = 90000
@@ -132,11 +131,7 @@ func writeChannelsJSON(t *testing.T, dataDir string, channels map[string]channel
 
 // newGateway builds the gateway the way main does, with the embedded web UI.
 func newGateway(ctx context.Context, cfg config.Config) (*httpapi.Gateway, error) {
-	return httpapi.NewGateway(ctx, cfg, httpapi.GatewayOptions{UI: httpapi.UI{
-		Admin:        web.AdminHandler(),
-		Player:       web.PlayerHandler(),
-		PlayerAssets: web.PlayerAssetsHandler(),
-	}})
+	return httpapi.NewGateway(ctx, cfg, httpapi.GatewayOptions{UI: webUI()})
 }
 
 // VOD persistence belongs to the channel lifecycle, so a fully composed
@@ -230,6 +225,12 @@ func TestNewGatewayRouterServesUIAndHealth(t *testing.T) {
 	} else if body := w.Body.String(); !strings.Contains(body, "<html") {
 		t.Errorf("GET /player/gwvod did not serve the embedded player page:\n%s",
 			truncateForLog(body, 200))
+	}
+
+	// The login page carries the embedded script, with the language rules in it.
+	if body := serve("/admin/login").Body.String(); !strings.Contains(body, "function languageForPage") {
+		t.Errorf("GET /admin/login carries no language rules — is UI.LoginScript wired?\n%s",
+			truncateForLog(body, 2000))
 	}
 
 	// The admin SPA. Requested as the directory, because http.FileServer

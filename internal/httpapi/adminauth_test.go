@@ -3,14 +3,20 @@ package httpapi
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/a840817a/sluice/internal/config"
 )
 
 // These tests drive the admin login through the real router, except where a
@@ -406,66 +412,124 @@ func TestCrossOriginWritesRejected(t *testing.T) {
 	}
 }
 
-// The login page is sent in Traditional Chinese, so it works without script;
-// each text also carries its English and Japanese for the script at the end
-// of the page (adminauth.go), which picks the language in the browser.
+// The login page is sent in Traditional Chinese, so it works without script.
+// Each text is in an element that carries its key; the other languages' words
+// are handed to the script at the end of the page, once each.
 func TestLoginPageCarriesThreeLanguages(t *testing.T) {
-	f := newFixture(t)
-	w := f.do(httptest.NewRequest(http.MethodGet, "/admin/login", nil))
+	h := NewRouter(config.Config{}, &Server{}, &AdminServer{}, UI{LoginScript: "(function () {})"})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/login", nil))
 	body := w.Body.String()
 	if !strings.Contains(body, `<html lang="zh-Hant">`) {
 		t.Errorf("login page is not sent as zh-Hant")
 	}
-	// element, then the text it shows as sent, then its English and Japanese.
-	for _, c := range []struct{ open, zh, en, ja string }{
-		{"<title", "Sluice — 登入", "Sluice — Log in", "Sluice — ログイン"},
-		{"<h1", "後台登入", "Admin login", "管理画面ログイン"},
-		{`<label for="username"`, "帳號", "Username", "ユーザー名"},
-		{`<label for="password"`, "密碼", "Password", "パスワード"},
-		{`<button`, "登入", "Log in", "ログイン"},
+	// element, its key, the text it shows as sent, then its English and Japanese.
+	for _, c := range []struct{ open, key, zh, en, ja string }{
+		{"<title", "title", "Sluice — 登入", "Sluice — Log in", "Sluice — ログイン"},
+		{"<h1", "heading", "後台登入", "Admin login", "管理画面ログイン"},
+		{`<label for="username"`, "username", "帳號", "Username", "ユーザー名"},
+		{`<label for="password"`, "password", "密碼", "Password", "パスワード"},
+		{`<button`, "button", "登入", "Log in", "ログイン"},
 	} {
-		i := strings.Index(body, c.open)
-		if i < 0 {
-			t.Errorf("login page lacks %s", c.open)
-			continue
-		}
-		tag := body[i : i+strings.Index(body[i:], "</")]
-		for _, want := range []string{`data-en="` + c.en + `"`, `data-ja="` + c.ja + `"`, ">" + c.zh} {
-			if !strings.Contains(tag, want) {
-				t.Errorf("%s ... lacks %q: %s", c.open, want, tag)
+		checkLoginElement(t, body, c.open, c.key, c.zh)
+		// Quoted, as the words hold it: "Log in" is also part of the title.
+		for _, word := range []string{c.en, c.ja} {
+			if n := strings.Count(body, `"`+word+`"`); n != 1 {
+				t.Errorf("%q is in the page %d times, want once", word, n)
 			}
 		}
 	}
-	if strings.Contains(body, `role="alert"`) {
-		t.Errorf("a fresh login page shows an error")
+	for _, absent := range []string{`role="alert"`, `data-t="error"`, `"error"`, "帳號或密碼錯誤",
+		"Wrong username or password", "ユーザー名またはパスワードが違います"} {
+		if strings.Contains(body, absent) {
+			t.Errorf("a fresh login page holds %q", absent)
+		}
+	}
+}
+
+// checkLoginElement fails unless the element that starts with open carries key
+// and shows text.
+func checkLoginElement(t *testing.T, body, open, key, text string) {
+	t.Helper()
+	i := strings.Index(body, open)
+	if i < 0 {
+		t.Errorf("login page lacks %s", open)
+		return
+	}
+	tag := body[i : i+strings.Index(body[i:], "</")]
+	if !strings.Contains(tag, ` data-t="`+key+`"`) || !strings.HasSuffix(tag, ">"+text) {
+		t.Errorf("%s ... lacks the key %q or the text %q: %s", open, key, text, tag)
 	}
 }
 
 func TestLoginFailureCarriesTheErrorInThreeLanguages(t *testing.T) {
-	f := newFixture(t)
-	w := f.do(loginReq(testAdminUser, "nope"))
+	h := NewRouter(config.Config{}, &Server{}, &AdminServer{}, UI{LoginScript: "(function () {})"})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, loginReq(testAdminUser, "nope"))
 	body := w.Body.String()
-	i := strings.Index(body, `role="alert"`)
-	if i < 0 {
-		t.Fatalf("failed login shows no alert")
-	}
-	tag := body[i : i+strings.Index(body[i:], "</p>")]
-	for _, want := range []string{
-		`data-en="Wrong username or password"`,
-		`data-ja="ユーザー名またはパスワードが違います"`,
-		">帳號或密碼錯誤",
-	} {
-		if !strings.Contains(tag, want) {
-			t.Errorf("error lacks %q: %s", want, tag)
+	// The stylesheet colours a message box by these classes.
+	checkLoginElement(t, body, `<p class="note err" role="alert"`, "error", "帳號或密碼錯誤")
+	for _, word := range []string{"Wrong username or password", "ユーザー名またはパスワードが違います"} {
+		if n := strings.Count(body, `"`+word+`"`); n != 1 {
+			t.Errorf("%q is in the page %d times, want once", word, n)
 		}
 	}
+}
+
+// The page ends with the script it was given, called with the words; given
+// none, it has no script.
+func TestLoginPageScript(t *testing.T) {
+	const script = `(function (words) { "a <b> && c"; })`
+	page := func(ui UI) string {
+		h := NewRouter(config.Config{}, &Server{}, &AdminServer{}, ui)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/login", nil))
+		return w.Body.String()
+	}
+
+	body := page(UI{LoginScript: script})
+	// As it is: not escaped, not quoted, and followed by the words.
+	if !strings.Contains(body, "<script>"+script+`({"en":{`) {
+		t.Errorf("the page does not call the script with the words:\n%s", body)
+	}
+	if !strings.HasSuffix(body, "});</script>\n</body>\n</html>\n") {
+		t.Errorf("the page does not end with the script:\n%s", body)
+	}
+	if n := strings.Count(body, "<script"); n != 1 {
+		t.Errorf("page has %d <script> elements, want one", n)
+	}
+
+	if body := page(UI{}); strings.Contains(body, "<script") {
+		t.Errorf("a page given no script has one:\n%s", body)
+	}
+}
+
+// loginPageWords renders a failed login's page and returns the words that the
+// script is called with.
+func loginPageWords(t *testing.T) map[string]map[string]string {
+	t.Helper()
+	a := newAdminAuth(testAdminUser, testAdminPass)
+	a.loginScript = "(script)"
+	w := httptest.NewRecorder()
+	a.renderLoginPage(w, http.StatusUnauthorized, "", true)
+	_, rest, called := strings.Cut(w.Body.String(), "<script>(script)(")
+	data, _, closed := strings.Cut(rest, ");</script>")
+	if !called || !closed {
+		t.Fatalf("no call of the script:\n%s", w.Body.String())
+	}
+	var words map[string]map[string]string
+	if err := json.Unmarshal([]byte(data), &words); err != nil {
+		t.Fatalf("the words are not an object of texts per language: %v\n%s", err, data)
+	}
+	return words
 }
 
 // What the form echoes back after a failed login is the user's text: it is
 // escaped, in the value and nowhere else.
 func TestLoginFailureEscapesTheUsername(t *testing.T) {
-	f := newFixture(t)
-	w := f.do(loginReq(`"><script>alert(1)</script>`, "nope"))
+	h := NewRouter(config.Config{}, &Server{}, &AdminServer{}, UI{LoginScript: "(function () {})"})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, loginReq(`"><script>alert(1)</script>`, "nope"))
 	body := w.Body.String()
 	if strings.Contains(body, `<script>alert(1)`) || strings.Contains(body, `"><script>`) {
 		t.Errorf("the username came back unescaped:\n%s", body)
@@ -478,23 +542,60 @@ func TestLoginFailureEscapesTheUsername(t *testing.T) {
 	}
 }
 
-// Every text exists in all three languages, and the Chinese one is what the
-// page has always said.
+// Every key that an element carries has a word in every language, every word
+// has an element, and the script is handed each language's words.
 func TestLoginTextsAreFilledInEveryLanguage(t *testing.T) {
 	for _, code := range []string{"zh-Hant", "en", "ja"} {
-		w, ok := loginTexts[code]
-		if !ok {
+		if _, ok := loginTexts[code]; !ok {
 			t.Errorf("no login words for %s", code)
-			continue
-		}
-		for name, v := range map[string]string{"Title": w.Title, "Heading": w.Heading, "Username": w.Username,
-			"Password": w.Password, "Button": w.Button, "Error": w.Error} {
-			if strings.TrimSpace(v) == "" {
-				t.Errorf("%s: %s is empty", code, name)
-			}
 		}
 	}
 	if len(loginTexts) != 3 {
 		t.Errorf("login words for %d languages, want 3", len(loginTexts))
+	}
+
+	a := newAdminAuth(testAdminUser, testAdminPass)
+	w := httptest.NewRecorder()
+	a.renderLoginPage(w, http.StatusUnauthorized, "", true)
+	var keys []string
+	for _, m := range regexp.MustCompile(` data-t="([^"]*)"`).FindAllStringSubmatch(w.Body.String(), -1) {
+		keys = append(keys, m[1])
+	}
+	slices.Sort(keys)
+
+	words := loginPageWords(t)
+	if len(words) != len(loginTexts)-1 {
+		t.Errorf("the page hands the script %d languages, want every one it was not sent in", len(words))
+	}
+	for code, texts := range loginTexts {
+		data, err := json.Marshal(texts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want map[string]string
+		if err := json.Unmarshal(data, &want); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Sorted(maps.Keys(want)); !slices.Equal(got, keys) {
+			t.Errorf("%s: words for %v, elements carry %v", code, got, keys)
+		}
+		for key, text := range want {
+			if strings.TrimSpace(text) == "" {
+				t.Errorf("%s: %s is empty", code, key)
+			}
+		}
+		if code != loginPageLanguage && !maps.Equal(words[code], want) {
+			t.Errorf("%s: the script is handed %v, want %v", code, words[code], want)
+		}
+	}
+}
+
+// A language is added by a row of loginTexts and nothing else.
+func TestLoginPageCarriesEveryLanguageOfTheTable(t *testing.T) {
+	loginTexts["xx"] = loginWords{"t", "h", "u", "p", "b", "e"}
+	t.Cleanup(func() { delete(loginTexts, "xx") })
+	want := map[string]string{"title": "t", "heading": "h", "username": "u", "password": "p", "button": "b", "error": "e"}
+	if got := loginPageWords(t)["xx"]; !maps.Equal(got, want) {
+		t.Errorf("words of a new language: got %v, want %v", got, want)
 	}
 }

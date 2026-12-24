@@ -110,6 +110,16 @@ func selfSignedCert(configured string) (tls.Certificate, error) {
 	return tls.X509KeyPair(certPEM, keyPEM)
 }
 
+// webUI is the embedded web UI that the gateway serves.
+func webUI() httpapi.UI {
+	return httpapi.UI{
+		Admin:        web.AdminHandler(),
+		Player:       web.PlayerHandler(),
+		PlayerAssets: web.PlayerAssetsHandler(),
+		LoginScript:  web.LoginScript(),
+	}
+}
+
 func main() {
 	// SLUICE_CONFIG is the env form of -config. Both exist because a container
 	// image sets environment variables far more easily than it rewrites the
@@ -176,11 +186,7 @@ func main() {
 	// Everything the gateway is made of — store, manager, callbacks, restored
 	// channels, router — is composed in httpapi.NewGateway, which is where
 	// the tests can reach it.
-	gw, err := httpapi.NewGateway(ctx, *cfg, httpapi.GatewayOptions{UI: httpapi.UI{
-		Admin:        web.AdminHandler(),
-		Player:       web.PlayerHandler(),
-		PlayerAssets: web.PlayerAssetsHandler(),
-	}})
+	gw, err := httpapi.NewGateway(ctx, *cfg, httpapi.GatewayOptions{UI: webUI()})
 	if err != nil {
 		slog.Error("gateway init failed", "err", err)
 		os.Exit(1)
