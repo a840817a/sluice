@@ -1,7 +1,6 @@
-// What the dashboard decides: when to poll and what a failure means, which
-// items a filter shows, and what the page summary says. Nothing here touches
-// the DOM, except markFilter; main.js supplies the fetch and applies what these
-// return.
+// What the dashboard decides: when to poll and what a failure means, and what
+// the page summary says. Nothing here touches the DOM, except markFilter;
+// main.js supplies the fetch and applies what these return.
 
 import * as fmt from './format.mjs';
 import { t } from './i18n.mjs';
@@ -152,27 +151,6 @@ export function createPoller({ fetch, render, onOutage, onRecover, onHealth, isH
     /** Polls at once, resetting the cadence. Used after a mutating action. */
     now: () => schedule(0),
   };
-}
-
-/** A chip's name → the item mode it shows. 'all' and 'degraded' are not modes. */
-const FILTER_MODE = {
-  live: 'live',
-  ingesting: 'static_ingesting',
-  vod: 'vod',
-  stopped: 'stopped',
-};
-
-/**
- * Whether an item passes the active chip and the search box. `item` is what
- * items.js wrote on it as data attributes; `query` is already trimmed and
- * lower-cased.
- */
-export function matchesFilter({ mode, degraded, search }, filter, query) {
-  let ok = true;
-  if (filter === 'degraded') ok = degraded;
-  else if (filter !== 'all') ok = mode === FILTER_MODE[filter];
-  if (ok && query) ok = (search || '').includes(query);
-  return ok;
 }
 
 /**
