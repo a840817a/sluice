@@ -2,7 +2,7 @@
 // viewer's input into playback calls; media work belongs to playback.mjs.
 import { createPlayback, SourceUnavailable } from './playback.mjs';
 import { t, setLanguage, language, fillTexts } from './i18n.mjs';
-import { languageForPage } from './lang.mjs';
+import { languageForPage } from '../shared/lang.mjs';
 import { positionFraction, bufferFraction, timeAt, labelAt, timeDisplay } from './timeline.mjs';
 import { createSurfaceTaps } from './taps.mjs';
 import { createShortcuts } from './keys.mjs';

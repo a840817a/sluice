@@ -23,20 +23,24 @@ import (
 var staticFiles embed.FS
 
 // A site is one page with the files it loads, served under one URL prefix.
+// Its own files are those of its bundle and of shared/, which both sites load;
+// its version covers both.
 //
 // The page is fetched again on every visit, which costs one small request,
-// and names its own files by URLs that carry the version of their content:
-// /admin/~<version>/js/main.js. A browser keeps those for good and asks for
-// nothing on the next visit; after an upgrade the page names other URLs.
-// The files import each other by relative paths, so one prefix covers them
-// all. A vendor file carries its version in its name and needs no prefix.
+// and names its own files by versioned URLs only, which carry the version of
+// their content: /admin/~<version>/admin/js/main.js. A browser keeps those for
+// good and asks for nothing on the next visit; after an upgrade the page names
+// other URLs. Below the version comes the file's path below static/, for every
+// site, so that the relative imports between files resolve to the same files
+// in a browser as they do on disk. A vendor file carries its version in its
+// name and needs no prefix.
 type site struct {
 	mount   string // the URL prefix, "/admin"
-	root    string // what the prefix stands for below static/, "admin/"
-	bundle  string // the directory of the page's own files, "admin/"
+	root    string // what an unversioned path is relative to below static/, "admin/"
+	bundle  string // the directory that, with shared/, holds its own files, "admin/"
 	page    string // the HTML that loads them, "admin/index.html"
 	public  bool   // whether a shared cache may keep the files
-	version string // of the bundle's content
+	version string // of the content of its own files
 }
 
 type file struct {
@@ -53,6 +57,8 @@ var (
 
 const (
 	vendorDir = "vendor/"
+	// sharedDir holds the modules both pages load.
+	sharedDir = "shared/"
 	// revalidate has a browser ask on every use whether its copy is current.
 	revalidate = "no-cache"
 	forGood    = "max-age=31536000, immutable"
@@ -86,14 +92,15 @@ func init() {
 }
 
 // own reports whether name is one of the files the site's page loads by a
-// versioned URL.
+// versioned URL: a file of its bundle or of shared/, the page itself aside.
 func (s *site) own(name string) bool {
-	return strings.HasPrefix(name, s.bundle) && name != s.page
+	return (strings.HasPrefix(name, s.bundle) || strings.HasPrefix(name, sharedDir)) && name != s.page
 }
 
-// url is the versioned URL of one of the site's own files.
+// url is the versioned URL of one of the site's own files: the version,
+// then the file's path below static/.
 func (s *site) url(name string) string {
-	return s.mount + "/~" + s.version + "/" + strings.TrimPrefix(name, s.root)
+	return s.mount + "/~" + s.version + "/" + name
 }
 
 var reference = regexp.MustCompile(`\b(src|href)="([^"]*)"`)
@@ -129,16 +136,16 @@ func (s *site) pointAtVersion(names []string, bodies map[string][]byte) []byte {
 	return []byte(strings.Replace(page, "</head>", preload.String()+"</head>", 1))
 }
 
-// serve answers a request for what is at path below the site's mount.
+// serve answers a request for what is at path below the site's mount. After a
+// version, path is relative to static/; without one, to the site's root.
 func (s *site) serve(w http.ResponseWriter, r *http.Request, path string) {
 	path = strings.TrimPrefix(path, "/")
-	current := false
+	name, current := s.root+path, false
 	// A version in the URL is only a name: an older page still gets the
 	// file, and is told to ask again next time.
 	if version, rest, ok := strings.Cut(path, "/"); ok && strings.HasPrefix(version, "~") {
-		path, current = rest, version == "~"+s.version
+		name, current = rest, version == "~"+s.version
 	}
-	name := s.root + path
 	serveFile(w, r, name, s.public, current && s.own(name))
 }
 
@@ -163,8 +170,9 @@ func serveFile(w http.ResponseWriter, r *http.Request, name string, public, vers
 // AdminHandler serves the admin SPA.
 //
 // Requests keep their /admin/ prefix so that /admin/ resolves to
-// static/admin/index.html inside the embedded FS. The same applies to the
-// page's own assets (/admin/admin.css, /admin/js/*.js).
+// static/admin/index.html inside the embedded FS. An unversioned asset path is
+// resolved the same way: the login page links /admin/admin.css. The admin page
+// itself names its files by versioned URLs only.
 func AdminHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, admin.mount)

@@ -184,7 +184,7 @@ const syncTimers = { setTimeout: fn => { fn(); return 0; }, clearTimeout() {} };
 let fmt, itemViewModule, itemView, channelForm, channelActions, dashboard, exportDrawer, i18nNs, langNs, zhWords;
 before(async () => {
   i18nNs = await import('./static/admin/js/i18n.mjs');
-  langNs = await import('./static/admin/js/lang.mjs');
+  langNs = await import('./static/shared/lang.mjs');
   zhWords = (await import('./static/admin/js/i18n/zh-Hant.mjs')).default;
   fmt = checkedNamespace(await import('./static/admin/js/format.mjs'), {
     trackSpec: [['TrackStats']], reasonText: [['Reason']], exportErrorText: [['Failure']],
@@ -4404,7 +4404,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   harness('admin/js/main.js', {
     document, ...pageGlobals(),
     imports: {
-      './i18n.mjs': i18nNs, './lang.mjs': langNs,
+      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs,
       './api.js': {
         listChannels: async signal => { seen.channels = signal; return { c: { config: {}, status: { running: false } } }; },
         listExports: async () => [],
@@ -4841,7 +4841,7 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   harness('admin/js/main.js', {
     document, ...pageGlobals(),
     imports: {
-      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
+      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
       './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
@@ -5391,9 +5391,9 @@ test('the stylesheet fades overlays and the toast both ways with transitions, ta
 // through t() from js/i18n.mjs when they are used. The tests above run in
 // zh-Hant, the default, and assert its words as they always were. These tests
 // hold the catalogues to their shape: no Chinese or Japanese outside them, a
-// text for every key the markup or the code names, no key nobody uses, the
-// shared modules in step with the player's copies, and each sentence that
-// takes values said whole, in each of the three languages.
+// text for every key the markup or the code names, no key nobody uses, and
+// each sentence that takes values said whole, in each of the three languages.
+// The rules of the lookup and of the choice of language: shared_test.cjs.
 const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
 const ADMIN_DIR = `${__dirname}/static/admin`;
 const CATALOGUE_FILE = `${ADMIN_DIR}/js/i18n/zh-Hant.mjs`;
@@ -5435,7 +5435,7 @@ test('no Chinese or Japanese is left in the markup, the stylesheet or the code o
   for (const f of own) assert.ok(CJK.test(fs.readFileSync(f, 'utf8')), `${f} is where its words are`);
 });
 
-test('every key the markup or the code names has a text, and the filler and the lookup throw for one that has none', () => {
+test('every key the markup or the code names has a text', () => {
   const keys = markupKeys();
   assert.ok(keys.length > 100, 'the markup names its keys');
   for (const key of [...keys, ...codeKeys()]) assert.ok(Object.hasOwn(zhWords, key), `no text for ${key}`);
@@ -5443,22 +5443,7 @@ test('every key the markup or the code names has a text, and the filler and the 
   // main.js fills each template's content (the test after this one).
   const templates = [...rawIndexHTML().matchAll(/<template id="[^"]+">([\s\S]*?)<\/template>/g)].map(m => m[1]);
   assert.ok(templates.length >= 5 && templates.some(tpl => /\bdata-t(?:-[\w-]+)?="/.test(tpl)), 'the templates carry keys');
-  const { fillTexts, t, setLanguage, language, LANGUAGES } = i18nNs;
-  const element = (name, value) => ({ getAttributeNames: () => [name], getAttribute: () => value, setAttribute() {}, textContent: '' });
-  assert.throws(() => fillTexts({ querySelectorAll: () => [element('data-t', 'noSuchKey')] }), /noSuchKey/);
-  assert.throws(() => fillTexts({ querySelectorAll: () => [element('data-t-title', 'noSuchKey')] }), /noSuchKey/);
-  assert.throws(() => t('noSuchKey'), /noSuchKey/);
-  assert.throws(() => setLanguage('fr'), /fr/);
-  assert.equal(language(), 'zh-Hant', 'a refused language changes nothing');
-  assert.deepEqual([...LANGUAGES], ['zh-Hant', 'en', 'ja']);
-  // The filler writes the words in: the text, and an attribute.
-  const written = { text: null, attrs: {} };
-  const both = {
-    getAttributeNames: () => ['data-t', 'data-t-aria-label', 'class'], getAttribute: n => ({ 'data-t': 'cancel', 'data-t-aria-label': 'close' })[n],
-    setAttribute: (n, v) => { written.attrs[n] = v; }, set textContent(v) { written.text = v; },
-  };
-  fillTexts({ querySelectorAll: () => [both] });
-  assert.deepEqual(written, { text: zhWords.cancel, attrs: { 'aria-label': zhWords.close } });
+  assert.deepEqual([...i18nNs.LANGUAGES], ['zh-Hant', 'en', 'ja']);
 });
 
 test('main.js writes the words into the page and into every template at start-up, and sets the language of the page', () => {
@@ -5474,7 +5459,7 @@ test('main.js writes the words into the page and into every template at start-up
   harness('admin/js/main.js', {
     document, ...pageGlobals(),
     imports: {
-      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
       './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
@@ -5502,21 +5487,6 @@ test('every catalogue key is used: named by the markup or the code, or looked up
   for (const table of ['reason', 'failure']) for (const code of codes(table)) assert.ok(exportCodes.has(code), `${table}:${code} is not an Export code of the Go side`);
   assert.deepEqual(codes('exportState').sort(), [...names.export_states].sort());
   for (const mode of names.modes) assert.ok(codes('mode').includes(mode), `mode:${mode}`);
-});
-
-test('the admin page keeps its own copies of i18n.mjs and lang.mjs in step with the player', () => {
-  // The pages are served from different roots, so each has its own copy. What may differ: the header
-  // comment, and the catalogues the language table imports (each page has its own).
-  const normalise = text => text
-    .replace(/^(\/\/[^\n]*\n)+/, '')
-    .replace(/^import \w+ from '\.\/i18n\/[^']+';\n/gm, '')
-    .replace(/^const CATALOGUES = \{[^}]*\};$/m, 'const CATALOGUES = {...};');
-  for (const file of ['i18n.mjs', 'lang.mjs']) {
-    const admin = fs.readFileSync(`${ADMIN_DIR}/js/${file}`, 'utf8');
-    const player = fs.readFileSync(`${__dirname}/static/player/${file}`, 'utf8');
-    assert.ok(normalise(admin).length > 400, `${file} was read`);
-    assert.equal(normalise(admin), normalise(player), `${file} differs from the player's`);
-  }
 });
 
 // Each sentence of the catalogue that takes values, called with real values, and what it says whole: the
@@ -5883,7 +5853,7 @@ function bootMain(globals) {
   harness('admin/js/main.js', {
     document, ...globals,
     imports: {
-      './i18n.mjs': i18nNs, './lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
       './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
@@ -6117,25 +6087,14 @@ test('track names in English and in Japanese agree with the player\'s', async ()
   } finally { player.setLanguage('zh-Hant'); }
 });
 
-test('hasText and inEveryLanguage behave alike in the admin page\'s and the player\'s i18n.mjs', async () => {
-  const player = await import('./static/player/i18n.mjs');
-  const pages = [[i18nNs, 'cancel', { 'zh-Hant': '取消', en: 'Cancel', ja: 'キャンセル' }], [player, 'retry', { 'zh-Hant': '重試', en: 'Retry', ja: '再試行' }]];
-  try {
-    for (const [mod, key, words] of pages) {
-      assert.deepEqual([...mod.LANGUAGES], ['zh-Hant', 'en', 'ja']);
-      for (const code of mod.LANGUAGES) {
-        mod.setLanguage(code);
-        assert.equal(mod.hasText(key), true, `${code} ${key}`);
-        assert.equal(mod.hasText('noSuchKey'), false);
-        // A name every object has is no key.
-        assert.deepEqual(['toString', 'constructor', '__proto__', 'hasOwnProperty'].map(mod.hasText), [false, false, false, false]);
-        assert.equal(mod.t(key), words[code]);
-        // The one in use first, then the others in the table's order.
-        assert.deepEqual(mod.inEveryLanguage(key), [words[code], ...mod.LANGUAGES.filter(l => l !== code).map(l => words[l])], code);
-        assert.throws(() => mod.inEveryLanguage('noSuchKey'), /noSuchKey/);
-      }
-    }
-  } finally { player.setLanguage('zh-Hant'); }
+test('the page looks its words up in its own catalogues, in each language, and codeText gives a table\'s text or null', () => {
+  const words = { 'zh-Hant': '取消', en: 'Cancel', ja: 'キャンセル' };
+  for (const code of i18nNs.LANGUAGES) {
+    i18nNs.setLanguage(code);
+    assert.equal(i18nNs.hasText('cancel'), true, code);
+    assert.equal(i18nNs.t('cancel'), words[code]);
+    assert.deepEqual(i18nNs.inEveryLanguage('cancel'), [words[code], ...i18nNs.LANGUAGES.filter(l => l !== code).map(l => words[l])], code);
+  }
   i18nNs.setLanguage('zh-Hant');
   assert.equal(fmt.codeText('mode', 'live'), '直播');
   assert.equal(fmt.codeText('mode', 'brand_new'), null);
@@ -6231,33 +6190,6 @@ test('what an action is called and asks, says and refuses with, in English and i
 
 // ── The language switch in the top bar ──────────────────────────────────────
 
-test('choosing a language: the same one only closes the menu; another reloads the page from an address with no ?lang=, keeping the other parameters and the hash; a failed write puts the choice in the address', () => {
-  const { switchTo } = langNs;
-  const href = 'http://gw.test:8080/admin/';
-  // The language the page is in: nothing to do but close the menu.
-  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'en', href, stored: true })), { action: 'close' });
-  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'ja', href: `${href}?lang=ja`, stored: false })), { action: 'close' });
-  // Another one, written: a ?lang= in the address would win over the stored choice, so it goes; nothing else does.
-  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?lang=en`, stored: true })), { action: 'go', url: href });
-  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?x=1&lang=en&y=a%20b#top`, stored: true })), { action: 'go', url: `${href}?x=1&y=a%20b#top` });
-  assert.deepEqual(plain(switchTo({ chosen: 'zh-Hant', current: 'en', href: `${href}?lang=en&lang=ja#a`, stored: true })), { action: 'go', url: `${href}#a` });
-  // A parameter that only contains the name stays, and one named lang without a value goes.
-  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href: `${href}?xlang=1&lang`, stored: true })), { action: 'go', url: `${href}?xlang=1` });
-  // The address does not change: it is loaded again (a hash alone would not do it).
-  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href, stored: true })), { action: 'reload' });
-  assert.deepEqual(plain(switchTo({ chosen: 'en', current: 'ja', href: `${href}?x=1#top`, stored: true })), { action: 'reload' });
-  // The write failed: the choice rides in the address, replacing a ?lang= that was there.
-  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href, stored: false })), { action: 'go', url: `${href}?lang=ja` });
-  assert.deepEqual(plain(switchTo({ chosen: 'ja', current: 'en', href: `${href}?x=1&lang=en#h`, stored: false })), { action: 'go', url: `${href}?x=1&lang=ja#h` });
-  assert.deepEqual(plain(switchTo({ chosen: 'zh-Hant', current: 'ja', href: `${href}?lang=ja`, stored: false })), { action: 'go', url: `${href}?lang=zh-Hant` });
-  // What the address says is a language the page then picks (the same rules as at start-up).
-  const { languageForPage } = langNs;
-  for (const code of ['zh-Hant', 'en', 'ja']) {
-    const { url } = switchTo({ chosen: code, current: 'x', href: `${href}?x=1`, stored: false });
-    assert.equal(languageForPage({ search: url.slice(url.indexOf('?')), storage: null, languages: ['fr'] }), code);
-  }
-});
-
 // The switch on a page of its own: the markup of the top bar, filled by the real lang-switch.js.
 function switchPage({ language, storage, href = 'http://gw.test/admin/' }) {
   const closest = function (sel) { return sel.includes('menuitemradio') && this.attrs.role === 'menuitemradio' ? this : null; };
@@ -6266,7 +6198,7 @@ function switchPage({ language, storage, href = 'http://gw.test/admin/' }) {
   const go = [];
   const location = { href, assign: url => go.push(['assign', url]), reload: () => go.push(['reload']) };
   i18nNs.setLanguage(language);
-  const ctx = harness('admin/js/lang-switch.js', { document, location, localStorage: storage, imports: { './i18n.mjs': i18nNs, './lang.mjs': langNs } });
+  const ctx = harness('admin/js/lang-switch.js', { document, location, localStorage: storage, imports: { './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs } });
   ctx.initLanguageSwitch();
   const items = nodes.langMenu.children;
   const choose = item => nodes.langMenu.dispatch('click', { target: item });
@@ -6299,7 +6231,7 @@ test('the switch lists each language in its own spelling, in the order of LANGUA
   assert.match(bar, /<svg[^>]*aria-hidden="true"><circle cx="12" cy="12" r="9"\/>[\s\S]*?<\/svg>\s*<span class="lang-label" id="langName"><\/span>/, 'a globe, then the name');
   assert.match(bar, /<div class="menu" role="menu" id="langMenu" data-t-aria-label="interfaceLanguage" data-menu hidden><\/div>/);
   assert.doesNotMatch(bar, /English|繁體|日本語/, 'no language name is written in the markup');
-  const code = ['lang-switch.js', 'lang.mjs'].map(f => fs.readFileSync(`${ADMIN_DIR}/js/${f}`, 'utf8').replace(/\/\/[^\n]*/g, '')).join('\n');
+  const code = ['js/lang-switch.js', '../shared/lang.mjs'].map(f => fs.readFileSync(`${ADMIN_DIR}/${f}`, 'utf8').replace(/\/\/[^\n]*/g, '')).join('\n');
   assert.doesNotMatch(code, /English|繁體中文|日本語/, 'nor in the code');
   assert.match(fs.readFileSync(`${ADMIN_DIR}/js/lang-switch.js`, 'utf8'), /inEveryLanguage\('languageName'\)/);
 });
@@ -6430,7 +6362,7 @@ test('every UI_ONLY entry is used, and none is a field the Go side has', () => {
 // ── The login page's own script ─────────────────────────────────────────────
 //
 // Only /admin/login and /admin/admin.css are reachable without a session, so
-// the login page cannot import lang.mjs: it carries a third copy of the rule
+// the login page cannot import lang.mjs: it carries a copy of the rule
 // as an inline script in httpapi/adminauth.go. These tests run that script,
 // read from the Go file as text, and hold it to lang.mjs.
 

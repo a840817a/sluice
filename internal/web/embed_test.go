@@ -8,7 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
-	"path"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -50,8 +50,11 @@ func (c siteCase) pageHandler() http.Handler {
 	return PlayerHandler()
 }
 
-// versioned is the versioned URL of a file below the mount ("js/main.js").
-func (c siteCase) versioned(rest string) string { return c.mount + "/~" + c.version() + "/" + rest }
+// versioned is the versioned URL of a file below static/ ("admin/js/main.js").
+func (c siteCase) versioned(name string) string { return c.mount + "/~" + c.version() + "/" + name }
+
+// plain is the unversioned URL of a file below the site's root.
+func (c siteCase) plain(name string) string { return c.mount + "/" + strings.TrimPrefix(name, c.root) }
 
 func do(h http.Handler, method, target string, header ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, nil)
@@ -111,7 +114,8 @@ func preloads(page string) []string {
 	return urls
 }
 
-// ownScripts walks the embedded tree for the .js/.mjs files of a site's page.
+// ownScripts walks the embedded tree for the .js/.mjs files of a site's page,
+// those of shared/ among them.
 func ownScripts(t *testing.T, c siteCase) []string {
 	t.Helper()
 	var names []string
@@ -120,7 +124,7 @@ func ownScripts(t *testing.T, c siteCase) []string {
 			return err
 		}
 		name := strings.TrimPrefix(p, "static/")
-		if strings.HasPrefix(name, c.bundle) && name != c.pageName && (strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs")) {
+		if (strings.HasPrefix(name, c.bundle) || strings.HasPrefix(name, "shared/")) && name != c.pageName && (strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs")) {
 			names = append(names, name)
 		}
 		return nil
@@ -181,7 +185,7 @@ func TestPlayerLoadsEmbeddedPageScript(t *testing.T) {
 }
 
 func TestAdminServesItemViewModule(t *testing.T) {
-	assetPath := "/admin/~" + admin.version + "/js/item-view.mjs"
+	assetPath := "/admin/~" + admin.version + "/admin/js/item-view.mjs"
 	asset := httptest.NewRecorder()
 	AdminHandler().ServeHTTP(asset, httptest.NewRequest(http.MethodGet, assetPath, nil))
 	if asset.Code != http.StatusOK {
@@ -293,24 +297,24 @@ func TestEveryReferenceOfThePagesIsServedWithItsCachePolicy(t *testing.T) {
 func TestSameFileByVersionedPlainAndStaleURL(t *testing.T) {
 	cases := []struct {
 		c    siteCase
-		rest string
+		file string
 	}{
-		{siteCases()[0], "js/main.js"},
-		{siteCases()[0], "admin.css"},
-		{siteCases()[0], "js/item-view.mjs"},
+		{siteCases()[0], "admin/js/main.js"},
+		{siteCases()[0], "admin/admin.css"},
+		{siteCases()[0], "admin/js/item-view.mjs"},
 		{siteCases()[1], "player/page.js"},
 		{siteCases()[1], "player/playback.mjs"},
 	}
 	for _, tc := range cases {
 		c := tc.c
-		t.Run(c.name+"/"+tc.rest, func(t *testing.T) {
-			cur := do(c.handler, http.MethodGet, c.versioned(tc.rest))
+		t.Run(c.name+"/"+tc.file, func(t *testing.T) {
+			cur := do(c.handler, http.MethodGet, c.versioned(tc.file))
 			if cur.Code != http.StatusOK || cur.Header().Get("Cache-Control") != c.immutable {
 				t.Fatalf("versioned: status = %d, Cache-Control = %q", cur.Code, cur.Header().Get("Cache-Control"))
 			}
 			for label, u := range map[string]string{
-				"plain": c.mount + "/" + tc.rest,
-				"stale": c.mount + "/" + staleVersion + "/" + tc.rest,
+				"plain": c.plain(tc.file),
+				"stale": c.mount + "/" + staleVersion + "/" + tc.file,
 			} {
 				rec := do(c.handler, http.MethodGet, u)
 				if rec.Code != http.StatusOK {
@@ -329,6 +333,33 @@ func TestSameFileByVersionedPlainAndStaleURL(t *testing.T) {
 				if rec.Header().Get("Content-Type") != cur.Header().Get("Content-Type") {
 					t.Errorf("%s: Content-Type differs", label)
 				}
+			}
+		})
+	}
+}
+
+// Below a version a path is relative to static/, so under either mount it can
+// name a file the site does not own: its page, or a file of the other site.
+// Such a file is to be asked for again even under the current version, a
+// vendor file aside, which is kept for good by its name.
+func TestCurrentVersionKeepsOnlyOwnFilesForGood(t *testing.T) {
+	cases := []struct {
+		c    siteCase
+		file string
+	}{
+		{siteCases()[0], "admin/index.html"},
+		{siteCases()[0], "player/page.js"},
+		{siteCases()[1], "player.html"},
+		{siteCases()[1], "admin/js/main.js"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.c.name+"/"+tc.file, func(t *testing.T) {
+			rec := do(tc.c.handler, http.MethodGet, tc.c.versioned(tc.file))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+				t.Errorf("Cache-Control = %q, want no-cache", cc)
 			}
 		})
 	}
@@ -360,7 +391,7 @@ func TestPagePreloadsEveryOwnModule(t *testing.T) {
 			page := pageBody(t, c)
 			var want []string
 			for _, name := range ownScripts(t, c) {
-				want = append(want, c.versioned(strings.TrimPrefix(name, c.root)))
+				want = append(want, c.versioned(name))
 			}
 			got := preloads(page)
 			if !equal(sorted(got), sorted(want)) {
@@ -395,26 +426,37 @@ var (
 	moduleScript = regexp.MustCompile(`<script type="module" src="([^"]*)"`)
 )
 
+// Every relative import is followed from the page's module scripts, resolved
+// against the importing module's URL as a browser does: each must reach a file
+// the site serves at a versioned URL, and what is reached is what is preloaded.
 func TestPreloadedModulesAreTheOnesThePageLoads(t *testing.T) {
 	for _, c := range siteCases() {
 		t.Run(c.name, func(t *testing.T) {
 			page := pageBody(t, c)
-			prefix := c.mount + "/~" + c.version() + "/"
+			prefix := c.versioned("")
 			reached := map[string]bool{}
-			var visit func(name string)
-			visit = func(name string) {
-				if reached[name] {
+			var visit func(u *url.URL, from string)
+			visit = func(u *url.URL, from string) {
+				if reached[u.Path] {
 					return
 				}
-				reached[name] = true
-				src, err := staticFiles.ReadFile("static/" + name)
-				if err != nil {
-					t.Errorf("%s is imported but not embedded: %v", name, err)
+				reached[u.Path] = true
+				if !strings.HasPrefix(u.Path, prefix) {
+					t.Errorf("%s loads %s, which is not below %s", from, u.Path, prefix)
+					return
+				}
+				rec := do(c.handler, http.MethodGet, u.Path)
+				if rec.Code != http.StatusOK || !isJS(rec.Header().Get("Content-Type")) {
+					t.Errorf("%s loads %s: status = %d, Content-Type = %q", from, u.Path, rec.Code, rec.Header().Get("Content-Type"))
 					return
 				}
 				for _, re := range []*regexp.Regexp{importFrom, importBare, importDyn} {
-					for _, m := range re.FindAllStringSubmatch(string(src), -1) {
-						visit(path.Join(path.Dir(name), m[1]))
+					for _, m := range re.FindAllStringSubmatch(rec.Body.String(), -1) {
+						ref, err := url.Parse(m[1])
+						if err != nil {
+							t.Fatal(err)
+						}
+						visit(u.ResolveReference(ref), u.Path)
 					}
 				}
 			}
@@ -423,22 +465,85 @@ func TestPreloadedModulesAreTheOnesThePageLoads(t *testing.T) {
 				t.Fatal("page has no module script")
 			}
 			for _, m := range entries {
-				if !strings.HasPrefix(m[1], prefix) {
-					t.Fatalf("module script %s is not versioned", m[1])
+				u, err := url.Parse(m[1])
+				if err != nil {
+					t.Fatal(err)
 				}
-				visit(c.root + strings.TrimPrefix(m[1], prefix))
+				visit(u, c.pageName)
 			}
-			var loaded, preloaded []string
-			for name := range reached {
-				loaded = append(loaded, name)
+			var loaded []string
+			for u := range reached {
+				loaded = append(loaded, u)
 			}
-			for _, u := range preloads(page) {
-				preloaded = append(preloaded, c.root+strings.TrimPrefix(u, prefix))
-			}
-			if !equal(sorted(loaded), sorted(preloaded)) {
+			if preloaded := preloads(page); !equal(sorted(loaded), sorted(preloaded)) {
 				t.Fatalf("loaded by the page: %v\npreloaded: %v", sorted(loaded), sorted(preloaded))
 			}
 		})
+	}
+}
+
+func TestBothSitesServeTheSharedModules(t *testing.T) {
+	for _, c := range siteCases() {
+		for name, export := range map[string]string{
+			"shared/lang.mjs": "export function pickLanguage",
+			"shared/i18n.mjs": "export function createI18n",
+		} {
+			t.Run(c.name+"/"+name, func(t *testing.T) {
+				cur := do(c.handler, http.MethodGet, c.versioned(name))
+				if cur.Code != http.StatusOK || !isJS(cur.Header().Get("Content-Type")) || !strings.Contains(cur.Body.String(), export) {
+					t.Fatalf("status = %d, Content-Type = %q", cur.Code, cur.Header().Get("Content-Type"))
+				}
+				if cc := cur.Header().Get("Cache-Control"); cc != c.immutable {
+					t.Errorf("Cache-Control = %q, want %q", cc, c.immutable)
+				}
+				stale := do(c.handler, http.MethodGet, c.mount+"/"+staleVersion+"/"+name)
+				if stale.Code != http.StatusOK || stale.Header().Get("Cache-Control") != "no-cache" {
+					t.Errorf("stale: status = %d, Cache-Control = %q", stale.Code, stale.Header().Get("Cache-Control"))
+				}
+				if !strings.Contains(pageBody(t, c), `<link rel="modulepreload" href="`+c.versioned(name)+`">`) {
+					t.Error("the page does not preload it")
+				}
+			})
+		}
+	}
+}
+
+func TestSharedFilesCountInBothVersions(t *testing.T) {
+	// The versions of two sites over one tree, and the first one's page.
+	build := func(change string) (a, b, page string) {
+		bodies := map[string][]byte{
+			"a/index.html": []byte("<html><head></head></html>"),
+			"a/x.js":       []byte("a"),
+			"b/index.html": []byte("<html><head></head></html>"),
+			"b/y.js":       []byte("b"),
+			"shared/s.mjs": []byte("s"),
+		}
+		if change != "" {
+			bodies[change] = append(bodies[change], " changed"...)
+		}
+		names := []string{"a/index.html", "a/x.js", "b/index.html", "b/y.js", "shared/s.mjs"}
+		one := &site{mount: "/a", root: "a/", bundle: "a/", page: "a/index.html"}
+		two := &site{mount: "/b", root: "b/", bundle: "b/", page: "b/index.html"}
+		page = string(one.pointAtVersion(names, bodies))
+		two.pointAtVersion(names, bodies)
+		return one.version, two.version, page
+	}
+	a, b, page := build("")
+	if want := `<link rel="modulepreload" href="/a/~` + a + `/shared/s.mjs">`; !strings.Contains(page, want) {
+		t.Errorf("page lacks %s\n%s", want, page)
+	}
+	for _, tc := range []struct {
+		change     string
+		aNew, bNew bool
+	}{
+		{"shared/s.mjs", true, true},
+		{"a/x.js", true, false},
+		{"b/y.js", false, true},
+	} {
+		gotA, gotB, _ := build(tc.change)
+		if (gotA != a) != tc.aNew || (gotB != b) != tc.bNew {
+			t.Errorf("%s changed: first site's version changed = %t, second's = %t", tc.change, gotA != a, gotB != b)
+		}
 	}
 }
 
@@ -532,15 +637,15 @@ func TestPointAtVersionRewritesOnlyOwnFiles(t *testing.T) {
 	out := string(s.pointAtVersion(names, bodies))
 	pre := "/m/~" + s.version + "/"
 	for _, want := range []string{
-		`<link rel="stylesheet" href="` + pre + `js/a.css">`,
-		`<script src="` + pre + `js/a.js"></script>`,
+		`<link rel="stylesheet" href="` + pre + `m/js/a.css">`,
+		`<script src="` + pre + `m/js/a.js"></script>`,
 		`<script src="/m/js/missing.js"></script>`,
 		`<script src="/m/other.js"></script>`,
 		`<script src="/m/vendor/v.js"></script>`,
 		`<script src="/n/js/c.js"></script>`,
 		`<script src="https://cdn.example/m/js/a.js"></script>`,
 		`<a href="/m/index.html">self</a>`,
-		`<link rel="modulepreload" href="` + pre + `js/a.js">` + "\n</head>",
+		`<link rel="modulepreload" href="` + pre + `m/js/a.js">` + "\n</head>",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %s\n%s", want, out)
@@ -549,7 +654,7 @@ func TestPointAtVersionRewritesOnlyOwnFiles(t *testing.T) {
 	if n := strings.Count(out, "modulepreload"); n != 1 {
 		t.Errorf("%d preload links, want 1 (only a.js is an own module)", n)
 	}
-	if strings.Contains(out, pre+"missing") || strings.Contains(out, pre+"v.js") || strings.Contains(out, pre+"index") {
+	if strings.Contains(out, pre+"m/js/missing") || strings.Contains(out, pre+"m/other") || strings.Contains(out, pre+"m/vendor") || strings.Contains(out, pre+"m/index") || strings.Contains(out, pre+"n/") {
 		t.Errorf("a file that is not an own file was rewritten\n%s", out)
 	}
 }
@@ -564,7 +669,7 @@ func TestPathsThatNameNoFileAreNotFound(t *testing.T) {
 		{AdminHandler(), "/admin/~" + admin.version + "/"},
 		{AdminHandler(), "/admin/~" + admin.version + "/nope.js"},
 		{AdminHandler(), "/admin/" + staleVersion + "/nope.js"},
-		{AdminHandler(), "/admin/~" + admin.version + "/js/"},
+		{AdminHandler(), "/admin/~" + admin.version + "/admin/js/"},
 		{PlayerAssetsHandler(), "/player-assets/"},
 		{PlayerAssetsHandler(), "/player-assets"},
 		{PlayerAssetsHandler(), "/player-assets/~" + player.version + "/"},
@@ -580,7 +685,7 @@ func TestPathsThatNameNoFileAreNotFound(t *testing.T) {
 
 func TestRangeAndHeadStillWork(t *testing.T) {
 	for _, c := range siteCases() {
-		u := c.versioned("js/main.js")
+		u := c.versioned("admin/js/main.js")
 		if c.name == "player" {
 			u = c.versioned("player/page.js")
 		}

@@ -7,7 +7,7 @@
 // a choice.
 
 import { LANGUAGES, inEveryLanguage, language, t } from './i18n.mjs';
-import { STORAGE_KEY, switchTo } from './lang.mjs';
+import { STORAGE_KEY, switchTo } from '../../shared/lang.mjs';
 
 export function initLanguageSwitch() {
   const button = document.getElementById('langBtn');
