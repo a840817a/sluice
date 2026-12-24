@@ -82,7 +82,10 @@ included'` clones the channel, track row and export row templates from it, so a
 ref the applier reads or writes that a template lacks fails there.
 The words are in `static/admin/js/i18n/` and `static/player/i18n/` (zh-Hant, en,
 ja). Tests run in zh-Hant unless they call `setLanguage`; new text needs a key
-in all three catalogues, or the same-keys tests fail.
+in all three catalogues, or the same-keys tests fail. The lookup and the choice
+of language are in `static/shared/` (`i18n.mjs`, `lang.mjs`), which both pages
+load; `shared_test.cjs` tests their rules, and `admin_test.cjs` and
+`player_test.cjs` what each page does with them.
 A channel is an item: a row and a detail in one element (`.ch-item`).
 What a row holds in each state, the warning count, the sentence of
 a 需要處理 row, the history and Export rules and the sort order are pure
@@ -132,7 +135,8 @@ Quality preference rules are tested through `createQuality` in
 Track preference rules are tested the same way through `createTrackPreference`
 in `static/player/trackpref.mjs` (`prefHarness`); what playback adds (when a
 load ends, the order with quality, the events) goes through `createPlayback`.
-The hand-check stub below must serve every `.mjs` under `/player-assets/player/`.
+The hand-check stub below must serve every `.mjs` under `/player-assets/player/`
+and `/player-assets/shared/`.
 It serves the page as it is on disk, so the page loads its files by their
 plain URLs: the versioned URLs and the preloads exist only in a gateway.
 

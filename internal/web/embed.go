@@ -23,6 +23,8 @@ import (
 var staticFiles embed.FS
 
 // A site is one page with the files it loads, served under one URL prefix.
+// Its own files are those of its bundle and of shared/, which both sites load;
+// its version covers both.
 //
 // The page is fetched again on every visit, which costs one small request,
 // and names its own files by versioned URLs only, which carry the version of
@@ -35,10 +37,10 @@ var staticFiles embed.FS
 type site struct {
 	mount   string // the URL prefix, "/admin"
 	root    string // what an unversioned path is relative to below static/, "admin/"
-	bundle  string // the directory of the page's own files, "admin/"
+	bundle  string // the directory that, with shared/, holds its own files, "admin/"
 	page    string // the HTML that loads them, "admin/index.html"
 	public  bool   // whether a shared cache may keep the files
-	version string // of the bundle's content
+	version string // of the content of its own files
 }
 
 type file struct {
@@ -55,6 +57,8 @@ var (
 
 const (
 	vendorDir = "vendor/"
+	// sharedDir holds the modules both pages load.
+	sharedDir = "shared/"
 	// revalidate has a browser ask on every use whether its copy is current.
 	revalidate = "no-cache"
 	forGood    = "max-age=31536000, immutable"
@@ -88,9 +92,9 @@ func init() {
 }
 
 // own reports whether name is one of the files the site's page loads by a
-// versioned URL.
+// versioned URL: a file of its bundle or of shared/, the page itself aside.
 func (s *site) own(name string) bool {
-	return strings.HasPrefix(name, s.bundle) && name != s.page
+	return (strings.HasPrefix(name, s.bundle) || strings.HasPrefix(name, sharedDir)) && name != s.page
 }
 
 // url is the versioned URL of one of the site's own files: the version,

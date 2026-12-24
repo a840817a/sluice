@@ -277,7 +277,7 @@ func renderLoginPage(w http.ResponseWriter, status int, username string, failed 
 
 // loginTmpl is the login page in Traditional Chinese. The inline script at
 // its end shows it in the language the admin page would pick (the rule of
-// internal/web/static/admin/js/lang.mjs: a valid ?lang=, else the
+// internal/web/static/shared/lang.mjs: a valid ?lang=, else the
 // sluice.lang the browser stored, else the first Chinese, Japanese or
 // English of navigator.languages, else English). Chinese is what the page
 // already says. Any other language replaces the text of each element that

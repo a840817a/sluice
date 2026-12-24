@@ -1,4 +1,4 @@
-// Which language the admin page speaks. Pure rules, no DOM: the page gives it the
+// Which language a page speaks. Pure rules, no DOM: the page gives it the
 // address's query, what the browser kept, and the browser's languages.
 
 // The one preference the admin page writes and the player only reads.

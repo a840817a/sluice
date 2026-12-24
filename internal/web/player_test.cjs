@@ -9,7 +9,7 @@ const menufitModule = import('./static/player/menufit.mjs');
 const controlsModule = import('./static/player/controls.mjs');
 const i18nModule = import('./static/player/i18n.mjs');
 const zhCatalogue = () => import('./static/player/i18n/zh-Hant.mjs');
-const langModule = import('./static/player/lang.mjs');
+const langModule = import('./static/shared/lang.mjs');
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
 class Clock {
@@ -1280,7 +1280,7 @@ async function pageHarness(t, {
   const location = { pathname: '/player/c1', search, reloads: 0, reload() { this.reloads++; } };
   const page = domHarness('player/page.js', {
     document, window, location, navigator, shaka,
-    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule, './controls.mjs': await controlsModule, './i18n.mjs': i18n, './lang.mjs': await langModule },
+    imports: { './playback.mjs': real ? await playbackModule : playbackFake, './taps.mjs': { createSurfaceTaps }, './keys.mjs': { createShortcuts }, './timeline.mjs': timeline, './menufit.mjs': await menufitModule, './controls.mjs': await controlsModule, './i18n.mjs': i18n, '../shared/lang.mjs': await langModule },
     fetch: url => {
       fetched.push(url);
       if (fetched.length === 1 || laterHealth === undefined) return health$.promise;
@@ -5649,7 +5649,8 @@ test('keys follow the same rule: a key that does nothing shows nothing', async t
 // ── Interface languages ─────────────────────────────────────────────────────
 // Three catalogues (zh-Hant, en, ja) of one flat shape; i18n.mjs looks a key
 // up in the language in use; lang.mjs picks the language. The tests above run
-// in zh-Hant, the default, and assert its words as they always were.
+// in zh-Hant, the default, and assert its words as they always were. The
+// rules of the lookup and of the choice of language: shared_test.cjs.
 const loadCatalogues = async () => ({
   'zh-Hant': (await import('./static/player/i18n/zh-Hant.mjs')).default,
   en: (await import('./static/player/i18n/en.mjs')).default,
@@ -5724,7 +5725,7 @@ test('the sentences that take values, whole, in English and in Japanese; the Eng
   assert.deepEqual([1, 3].map(ja.channelsCount), ['1ch', '3ch']);
 });
 
-test('no Chinese is left in the markup or in the code outside the catalogues, every key the markup names exists, and a missing key throws', async () => {
+test('no Chinese is left in the markup or in the code outside the catalogues, and every key the markup names exists', async () => {
   const dir = `${__dirname}/static/player`;
   const files = [];
   const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => {
@@ -5740,56 +5741,19 @@ test('no Chinese is left in the markup or in the code outside the catalogues, ev
   const named = [...PLAYER_HTML.matchAll(/\bdata-t(?:-[\w-]+)?="([^"]+)"/g)].map(m => m[1]);
   assert.ok(named.length > 20, 'the markup names keys');
   for (const key of named) for (const code of Object.keys(c)) assert.ok(Object.hasOwn(c[code], key), `${code} lacks ${key}`);
-  // The filler and the lookup do not guess: a key without text is an error.
-  const i18n = await i18nModule;
-  const element = (name, value) => ({ getAttributeNames: () => [name], getAttribute: () => value, setAttribute() {}, textContent: '' });
-  assert.throws(() => i18n.fillTexts({ querySelectorAll: () => [element('data-t', 'noSuchKey')] }), /noSuchKey/);
-  assert.throws(() => i18n.fillTexts({ querySelectorAll: () => [element('data-t-title', 'noSuchKey')] }), /noSuchKey/);
-  assert.throws(() => i18n.t('noSuchKey'), /noSuchKey/);
-  assert.throws(() => i18n.setLanguage('fr'), /fr/);
-  assert.equal(i18n.language(), 'zh-Hant', 'a refused language changes nothing');
-  assert.deepEqual(i18n.LANGUAGES, ['zh-Hant', 'en', 'ja']);
 });
 
-test('the language is a valid ?lang=, else the stored preference, else the first Chinese, Japanese or English of the browser, else English', async () => {
-  const { pickLanguage, languageForPage, STORAGE_KEY } = await langModule;
-  const pick = (query, stored, browser) => pickLanguage({ query, stored, browser });
-  assert.equal(STORAGE_KEY, 'sluice.lang');
-  // The query beats the stored preference, and that beats the browser.
-  assert.equal(pick('ja', 'en', ['zh-TW']), 'ja');
-  assert.equal(pick(undefined, 'en', ['zh-TW']), 'en');
-  assert.equal(pick(null, null, ['zh-TW']), 'zh-Hant');
-  // Any case; the three codes only.
-  assert.deepEqual(['EN', 'Ja', 'zh-hant', 'ZH-HANT', ' en '].map(q => pick(q, null, ['ja'])), ['en', 'ja', 'zh-Hant', 'zh-Hant', 'en']);
-  // An invalid query or stored value is ignored, not an error and not a stop.
-  assert.equal(pick('fr', 'en', ['ja']), 'en');
-  assert.equal(pick('zh', 'xx', ['ja']), 'ja');
-  assert.equal(pick('', '', ['ja']), 'ja');
-  assert.equal(pick(5, {}, ['ja']), 'ja');
-  // A name every object answers to is no language either: the page would not start.
-  assert.deepEqual(['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'].map(q => pick(q, null, ['ja'])), ['ja', 'ja', 'ja', 'ja', 'ja']);
-  assert.equal(pick(null, 'constructor', ['zh-TW']), 'zh-Hant');
-  assert.equal(pick('__proto__', 'en', ['ja']), 'en');
-  // The browser: the first language that is Chinese, Japanese or English decides.
-  assert.equal(pick(null, null, ['zh-CN']), 'zh-Hant', 'Simplified Chinese reads Traditional');
-  assert.equal(pick(null, null, ['zh']), 'zh-Hant');
-  assert.equal(pick(null, null, ['fr', 'ja']), 'ja');
-  assert.equal(pick(null, null, ['fr-CA', 'en-GB', 'ja']), 'en');
-  assert.equal(pick(null, null, ['ja-JP', 'zh-TW']), 'ja');
-  assert.equal(pick(null, null, ['fr']), 'en');
-  assert.equal(pick(null, null, []), 'en');
-  assert.equal(pick(null, null, undefined), 'en');
-  assert.equal(pick(), 'en');
-  // For a page: the address, a storage that answers, one that throws, none.
-  const store = value => ({ getItem: key => (key === 'sluice.lang' ? value : 'other') });
-  const throwing = { getItem() { throw new Error('blocked'); } };
-  assert.equal(languageForPage({ search: '?lang=ja', storage: store('en'), languages: ['zh-TW'] }), 'ja');
-  assert.equal(languageForPage({ search: '?x=1', storage: store('en'), languages: ['zh-TW'] }), 'en');
-  assert.equal(languageForPage({ search: '', storage: store(null), languages: ['ja'] }), 'ja');
-  assert.equal(languageForPage({ search: '?lang=bad', storage: store('bad'), languages: ['ja'] }), 'ja');
-  assert.equal(languageForPage({ search: '', storage: throwing, languages: ['zh-TW'] }), 'zh-Hant');
-  assert.equal(languageForPage({ search: '', storage: null, languages: ['fr'] }), 'en');
-  assert.equal(languageForPage({ search: undefined, storage: undefined, languages: undefined }), 'en');
+test('the page looks its words up in its own catalogues, in each language', async t => {
+  const i18n = await i18nModule;
+  t.after(() => i18n.setLanguage('zh-Hant'));
+  assert.deepEqual(i18n.LANGUAGES, ['zh-Hant', 'en', 'ja']);
+  const words = { 'zh-Hant': '重試', en: 'Retry', ja: '再試行' };
+  for (const code of i18n.LANGUAGES) {
+    i18n.setLanguage(code);
+    assert.equal(i18n.hasText('retry'), true, code);
+    assert.equal(i18n.t('retry'), words[code]);
+    assert.deepEqual(i18n.inEveryLanguage('retry'), [words[code], ...i18n.LANGUAGES.filter(l => l !== code).map(l => words[l])], code);
+  }
 });
 
 test('in Chinese a label that says the role in Japanese is followed by the role, except in characters a Chinese reader reads', async () => {

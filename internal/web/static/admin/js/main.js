@@ -13,7 +13,7 @@ import { confirmAction, initDialog } from './dialog.js';
 import { renderDisk } from './disk.js';
 import { announce, clearMsg, clearMsgIf, showMsg } from './toast.js';
 import { t, setLanguage, language, fillTexts } from './i18n.mjs';
-import { languageForPage } from './lang.mjs';
+import { languageForPage } from '../../shared/lang.mjs';
 
 // The language is chosen before anything is drawn: a valid ?lang=, else this
 // browser's saved preference, else the browser's languages. The markup carries
