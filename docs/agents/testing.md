@@ -90,9 +90,11 @@ A channel is an item: a row and a detail in one element (`.ch-item`).
 What a row holds in each state, the warning count, the sentence of
 a 需要處理 row, the history and Export rules and the sort order are pure
 functions of the view, tested in tables (`'a row holds, for each state...'` and
-those after it). Opening, filtering, sorting and the column header run through
+those after it). Opening, sorting and the column header run through
 `rowsPage()`: `items.js` and `main.js` on one fake document with the real
 templates, where a click target is `{ closest }` answering for `button` or `a`.
+The filter runs through `filteredList()`: `items.js` alone, driven by
+`renderItems`, `filterBy` and `sortBy`.
 The fake DOM has no layout, so what only CSS decides (the sentence that goes
 while a row is open, the columns, the phone's two lines) is checked in
 headless Chrome driven over `--remote-debugging-port`, against a stub that

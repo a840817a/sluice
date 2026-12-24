@@ -8,8 +8,9 @@
 //
 // A channel's element holds its row and its detail, with the detail's track
 // table and Exports list: this file writes every element of them, through the
-// refs of the channel template. Which rows are open, and how the rows are
-// sorted, are state of this file that a poll does not write.
+// refs of the channel template. Which rows are open, how the rows are sorted
+// and what the list is filtered by are state of this file: openIDs, sort and
+// filter below.
 //
 // Nothing in this file ever assigns innerHTML or interpolates server data into
 // markup. Channel titles, URLs and file names are operator-supplied strings that
@@ -17,13 +18,15 @@
 
 import { exportFileURL } from './api.js';
 import { t } from './i18n.mjs';
-import { DEFAULT_SORT, ariaSort, itemView, groupChannels, nextSort, sortGroups, trackRowView } from './item-view.mjs';
+import { DEFAULT_SORT, ariaSort, itemView, groupChannels, matchesFilter, nextSort, sortGroups, trackRowView } from './item-view.mjs';
 import { exportRowView, groupExports } from './export-drawer.mjs';
 
-/** id → { root, refs, trackRows } for every channel currently in the DOM. */
+/** id → { root, refs, trackRows, keys } for every channel currently in the DOM.
+ *  keys is the root of its last view, which the filter reads. */
 const items = new Map();
 
-/** group key → the heading its channels sit under. A heading is made once and kept. */
+/** group key → { head, count }: the heading its channels sit under and the
+ *  element in it that counts them. A heading is kept while its group is drawn. */
 const groupHeads = new Map();
 
 /** ids of the channels whose detail is open. Written by the operator's clicks
@@ -47,6 +50,12 @@ let detailSeq = 0;
 
 /** The sort the operator chose in the column header (item-view.mjs). */
 let sort = DEFAULT_SORT;
+
+/** The chip and the search text the list is filtered by (filterBy). */
+let filter = { chip: 'all', query: '' };
+
+/** The "no match" note, while it is in the list. */
+let noMatch = null;
 
 /** What the last render drew, so a click on a column can sort it again. */
 let drawn = { container: null, groups: [], data: {} };
@@ -310,10 +319,9 @@ function applyView(item, view) {
   applyRefs(item.refs, view.refs, 'item');
 
   const root = item.root;
-  if (root.dataset.mode !== view.root.mode) root.dataset.mode = view.root.mode;
-  if (root.dataset.degraded !== view.root.degraded) root.dataset.degraded = view.root.degraded;
+  item.keys = view.root;
+  // The stylesheet reads the group.
   if (root.dataset.group !== view.root.group) root.dataset.group = view.root.group;
-  if (root.dataset.search !== view.root.search) root.dataset.search = view.root.search;
   Object.entries(view.root.classes).forEach(([cls, on]) => root.classList.toggle(cls, on));
 }
 
@@ -425,7 +433,60 @@ export function initColumns(header) {
   paintSort();
 }
 
-/** Puts the headings and channels of the groups in the container, in order. */
+// ── filtering ───────────────────────────────────────────────────────────────
+
+/**
+ * Hides the channels that fail the active chip or the search box: a channel's
+ * element holds its row and its detail, so both go together, and an open detail
+ * is still open when the channel shows again. A group's heading counts the
+ * channels showing under it, and hides when there are none; so does the column
+ * header when there is no row to name. A row that is fading out is no longer in
+ * `items`, so it is neither hidden nor counted here.
+ */
+function filterRows(container) {
+  let shown = 0;
+  const shownIn = {};
+  items.forEach(({ root, keys }) => {
+    const ok = matchesFilter(keys, filter.chip, filter.query);
+    patchHidden(root, !ok);
+    if (!ok) return;
+    shown++;
+    shownIn[keys.group] = (shownIn[keys.group] || 0) + 1;
+  });
+  groupHeads.forEach(({ head, count }, key) => {
+    const n = shownIn[key] || 0;
+    patchHidden(head, n === 0);
+    patchText(count, n);
+  });
+  patchHidden(columns, shown === 0);
+
+  // "No match" is distinct from "no channels", which renderItems says.
+  if (items.size > 0 && shown === 0) {
+    if (!noMatch) {
+      noMatch = document.createElement('p');
+      noMatch.className = 'empty filtered';
+      noMatch.textContent = t('noMatch');
+      container.appendChild(noMatch);
+    }
+  } else if (noMatch) {
+    noMatch.remove();
+    noMatch = null;
+  }
+}
+
+/**
+ * Changes the part of the filter given, { chip } (a chip's name) or { query }
+ * (the search text, trimmed and lower-cased), and filters the list by both.
+ */
+export function filterBy(part) {
+  filter = { ...filter, ...part };
+  if (drawn.container) filterRows(drawn.container);
+}
+
+/**
+ * Puts the headings and channels of the groups in the container, in order, and
+ * filters them.
+ */
 function place(container, groups) {
   const nodes = groups.flatMap(g => [groupHead(g), ...g.ids.map(id => items.get(id).root)]);
   // A row that is fading out stays where it was, not at the end of the list.
@@ -433,25 +494,26 @@ function place(container, groups) {
   [...leaving].map(root => [there.indexOf(root), root]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0])
     .forEach(([at, root]) => nodes.splice(Math.min(at, nodes.length), 0, root));
   placeInOrder(container, nodes);
+  filterRows(container);
 }
 
 /**
  * The heading of one group. Its count is the number of channels showing under it,
- * which depends on the filter, so main.js writes it (and hides a heading with
- * none) each time it filters.
+ * which depends on the filter, so filterRows writes it.
  */
 function groupHead(group) {
-  let head = groupHeads.get(group.key);
-  if (!head) {
-    head = document.createElement('h2');
+  let made = groupHeads.get(group.key);
+  if (!made) {
+    const head = document.createElement('h2');
     head.className = `ch-group ${group.key}`;
     head.dataset.group = group.key;
     const count = document.createElement('span');
     count.className = 'n';
     head.append(group.label, count);
-    groupHeads.set(group.key, head);
+    made = { head, count };
+    groupHeads.set(group.key, made);
   }
-  return head;
+  return made.head;
 }
 
 /**
@@ -502,6 +564,10 @@ export function renderItems(container, data, exports) {
   const groups = groupChannels(data);
   const ids = groups.flatMap(g => g.ids);
 
+  // The filter appends the note again, behind what this render places.
+  noMatch?.remove();
+  noMatch = null;
+
   if (!ids.length) {
     items.forEach(item => item.root.remove());
     leaving.clear();
@@ -524,6 +590,7 @@ export function renderItems(container, data, exports) {
     add.textContent = t('addChannel');
     box.append(p, add);
     container.appendChild(box);
+    filterRows(container);
     return;
   }
 
@@ -565,7 +632,7 @@ export function renderItems(container, data, exports) {
   });
 
   // Drop the heading of a group that has emptied.
-  groupHeads.forEach((head, key) => {
+  groupHeads.forEach(({ head }, key) => {
     if (!groups.some(g => g.key === key)) {
       head.remove();
       groupHeads.delete(key);

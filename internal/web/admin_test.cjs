@@ -835,7 +835,7 @@ test('the stylesheet has one rule each for a message box, the focus ring and a l
 });
 
 test('an item shows when it passes the chip and the search', () => {
-  const { matchesFilter } = dashboard;
+  const { matchesFilter } = itemViewModule;
   const item = { mode: 'static_ingesting', degraded: false, search: 'sports 體育台' };
   assert.equal(matchesFilter(item, 'all', ''), true);
   assert.equal(matchesFilter(item, 'ingesting', ''), true);
@@ -1956,12 +1956,15 @@ test('renderItems draws an item on the real templates, Exports rows included', (
   assert.equal(refOf('live', 'exportsBox').hidden, true);
   assert.equal(refOf('live', 'exportsList').children.length, 0);
   for (const id of ['vod', 'live']) {
-    const want = itemView(id, data[id].config, data[id].status).root;
-    for (const k of ['group', 'mode', 'degraded', 'search']) {
-      assert.equal(itemOf(id).dataset[k], want[k], `${id} dataset.${k}`);
-    }
+    assert.equal(itemOf(id).dataset.group, itemView(id, data[id].config, data[id].status).root.group, `${id} dataset.group`);
   }
   assert.equal(itemOf('vod').dataset.group, 'healthy');
+  // The filter goes by the rest of what itemView says.
+  for (const [part, hidden] of [[{ chip: 'vod' }, [false, true]], [{ chip: 'live' }, [true, false]], [{ chip: 'degraded' }, [true, true]],
+    [{ chip: 'all', query: 'l' }, [true, false]], [{ query: '' }, [false, false]]]) {
+    items.filterBy(part);
+    assert.deepEqual([itemOf('vod').hidden, itemOf('live').hidden], hidden, JSON.stringify(part));
+  }
 
   // 2. A failed fetch (null) leaves every list and box as it is.
   const rows = refOf('vod', 'exportsList').children.slice();
@@ -4412,7 +4415,7 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
         getDisk: signal => { seen.disk = signal; return diskCall(); },
       },
       './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a), setBusy: noop },
+      './items.js': { channelFor: noop, fillError: noop, filterBy: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a), setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
       './forms.js': { configure: noop, initForms: noop },
       './exports.js': { configure: noop, initExports: noop, renderExports: noop },
@@ -4906,6 +4909,16 @@ test('names sort in zh-Hant collation, and a tie keeps the id order', () => {
 
 // ── The channel list as rows: opening, sorting and filtering on the page's own code ──
 
+// The channel list's element: of the selectors, only items.js's own for the
+// placeholders is answered. Setting the text of a real element drops its
+// children.
+function fakeList() {
+  const list = fakeEl();
+  list.querySelectorAll = sel => list.children.filter(c => sel === '.empty' && String(c.className).startsWith('empty'));
+  Object.defineProperty(list, 'textContent', { get: () => '', set: () => { list.children = []; } });
+  return list;
+}
+
 // items.js and main.js on one fake document, with the real templates of
 // index.html. A target for a click has a closest() that answers for the
 // selectors it is asked: a button or a link, or nothing.
@@ -4913,19 +4926,12 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   const html = pageHTML();
   const tpls = itemTemplates(html);
   const els = {};
-  const list = fakeEl();
-  // What main.js asks the list for: its channels, headings and placeholder.
-  const isEmpty = c => String(c.className).startsWith('empty');
-  list.querySelectorAll = sel => list.children.filter(c => (sel === '.ch-item:not(.leaving)' ? c.dataset.channelId !== undefined && !c.classList.contains('leaving')
-    : sel === '.ch-group' ? c.dataset.channelId === undefined && c.dataset.group : sel === '.empty' ? isEmpty(c) : false));
-  // Setting the text of a real element drops its children.
-  Object.defineProperty(list, 'textContent', { get: () => '', set: () => { list.children = []; } });
-  list.querySelector = sel => (sel === '.ch-item:not(.leaving)' ? list.children.find(c => c.dataset.channelId !== undefined && !c.classList.contains('leaving')) || null : sel === '.empty.filtered' ? list.children.find(c => c.className === 'empty filtered') || null : null);
+  const list = fakeList();
   const node = id => (els[id] ||= Object.assign(fakeEl(), { querySelector: () => null, value: '' }));
   const document = {
     hidden: false, activeElement: null, addEventListener() {}, querySelectorAll: () => [], documentElement: {},
     getElementById: id => (tpls[id] || (id === 'channelList' ? list : node(id))),
-    querySelector: () => node('any'), createElement: tag => Object.assign(fakeEl(tag), { querySelector: () => null }),
+    querySelector: () => node('any'), createElement: fakeEl,
   };
   const items = domHarness('items.js', { document, imports: itemsImports, ...timers });
   // The column header: four sort buttons.
@@ -4958,8 +4964,8 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   const plainTarget = target('none');
   const click = (id, name, t = plainTarget) => ref(id, name).dispatch('click', { target: t });
   const isOpen = id => ({ expanded: ref(id, 'toggle').attrs['aria-expanded'], detailHidden: ref(id, 'detail').hidden, cls: root(id).classList.contains('open'), state: items.isOpen(id) });
-  const chip = filter => node('filters').dispatch('click', { target: { closest: () => ({ dataset: { filter } }) } });
-  const search = text => { node('search').value = text; node('search').dispatch('input'); };
+  const chip = name => items.filterBy({ chip: name });
+  const search = query => items.filterBy({ query });
   return { said, refreshes: () => polls, document, items, list, node, header, buttons, poll, root, ref, order, click, isOpen, chip, search, target };
 }
 
@@ -5150,6 +5156,134 @@ test('the column header shows while there are rows, and hides when the list is e
   assert.equal(page.header.hidden, true, 'no channels');
   page.poll(rowsData());
   assert.equal(page.header.hidden, false);
+});
+
+// items.js alone, with the real templates and a column header: what the list
+// shows, one string per child, a hidden one marked.
+function filteredList({ timers = syncTimers } = {}) {
+  const tpls = itemTemplates(pageHTML());
+  const list = fakeList(), header = fakeEl();
+  header.hidden = true;
+  header.querySelectorAll = () => [];
+  const items = domHarness('items.js', { document: { activeElement: null, getElementById: id => tpls[id], createElement: fakeEl }, imports: itemsImports, ...timers });
+  items.initColumns(header);
+  const shows = () => list.children.map(c => {
+    const hidden = c.hidden ? ' hidden' : '';
+    if (c.dataset.channelId) return c.dataset.channelId + hidden;
+    if (c.tag === 'h2') return `[${c.dataset.group} ${c.children.at(-1).textContent}]${hidden}`;
+    return `(${c.className})`;
+  });
+  const draw = data => items.renderItems(list, plain(data), []);
+  return { items, list, header, shows, draw };
+}
+
+const filterData = () => ({
+  bad: { config: { title: 'Bravo' }, status: { running: true, mode: 'live', progress: { source_error: { stage: 'manifest', message: 'm' } } } },
+  get: { config: { title: 'Golf' }, status: { running: true, mode: 'static_ingesting' } },
+  one: { config: { title: 'Alpha', source_url: 'https://host/one.mpd' }, status: { running: true, mode: 'live' } },
+  rec: { config: { title: 'Alto' }, status: { running: true, mode: 'vod' } },
+  off: { config: { title: 'Delta' }, status: { running: false, stopped: true } },
+});
+
+test('the list shows what passes the chip and the search, counts it under each heading, and hides a heading and the column header with nothing to show', () => {
+  const { items, header, shows, draw } = filteredList();
+  items.filterBy({ chip: 'all' });
+  assert.deepEqual([shows(), header.hidden], [[], true], 'nothing to filter before the first render');
+  draw(filterData());
+  const all = ['[attention 1]', 'bad', '[healthy 3]', 'get', 'one', 'rec', '[stopped 1]', 'off'];
+  assert.deepEqual([shows(), header.hidden], [all, false]);
+  const by = (part, want, what) => {
+    items.filterBy(part);
+    assert.deepEqual(shows(), want, what);
+    assert.equal(header.hidden, false, what);
+  };
+  by({ chip: 'degraded' }, ['[attention 1]', 'bad', '[healthy 0] hidden', 'get hidden', 'one hidden', 'rec hidden', '[stopped 0] hidden', 'off hidden'], 'degraded');
+  by({ chip: 'live' }, ['[attention 1]', 'bad', '[healthy 1]', 'get hidden', 'one', 'rec hidden', '[stopped 0] hidden', 'off hidden'], 'live');
+  by({ chip: 'ingesting' }, ['[attention 0] hidden', 'bad hidden', '[healthy 1]', 'get', 'one hidden', 'rec hidden', '[stopped 0] hidden', 'off hidden'], 'ingesting');
+  by({ chip: 'vod' }, ['[attention 0] hidden', 'bad hidden', '[healthy 1]', 'get hidden', 'one hidden', 'rec', '[stopped 0] hidden', 'off hidden'], 'vod');
+  by({ chip: 'stopped' }, ['[attention 0] hidden', 'bad hidden', '[healthy 0] hidden', 'get hidden', 'one hidden', 'rec hidden', '[stopped 1]', 'off'], 'stopped');
+  by({ chip: 'all' }, all, 'all');
+
+  // Each part of the filter is kept while the other changes.
+  by({ chip: 'live' }, ['[attention 1]', 'bad', '[healthy 1]', 'get hidden', 'one', 'rec hidden', '[stopped 0] hidden', 'off hidden'], 'live');
+  const liveAl = ['[attention 0] hidden', 'bad hidden', '[healthy 1]', 'get hidden', 'one', 'rec hidden', '[stopped 0] hidden', 'off hidden'];
+  by({ query: 'al' }, liveAl, 'the chip stays when the search changes');
+  by({ chip: 'all' }, ['[attention 0] hidden', 'bad hidden', '[healthy 2]', 'get hidden', 'one', 'rec', '[stopped 0] hidden', 'off hidden'], 'the search stays when the chip changes');
+  by({ chip: 'live' }, liveAl, 'and back');
+
+  // A sort places the rows again, filtered as before.
+  items.sortBy('name');
+  items.sortBy('name');
+  assert.deepEqual(shows(), ['[attention 0] hidden', 'bad hidden', '[healthy 1]', 'get hidden', 'rec hidden', 'one', '[stopped 0] hidden', 'off hidden'], 'by name, descending');
+});
+
+test('the list says no match when channels are there and none shows, and no channels without it', () => {
+  const { items, list, header, shows, draw } = filteredList();
+  const notes = () => list.children.filter(c => String(c.className).startsWith('empty'));
+  items.filterBy({ query: 'zzz' });
+  draw({});
+  assert.deepEqual([shows(), header.hidden], [['(empty state)'], true], 'no channels: the filter adds no note');
+
+  draw(filterData());
+  assert.equal(header.hidden, true);
+  assert.equal(shows().at(-1), '(empty filtered)', 'no match, behind the channels');
+  assert.deepEqual(notes().map(n => n.textContent), [zhWords.noMatch]);
+  const note = notes()[0];
+  items.filterBy({ chip: 'live' });
+  assert.equal(notes()[0], note, 'still no match: the same note');
+  draw(filterData());
+  items.sortBy('name');
+  assert.equal(notes().length, 1, 'a poll and a sort leave one note');
+  assert.equal(shows().at(-1), '(empty filtered)');
+
+  items.filterBy({ query: 'alpha' });
+  assert.deepEqual([notes(), header.hidden], [[], false], 'a match takes the note away');
+  items.filterBy({ query: 'zzz' });
+  assert.equal(notes().length, 1);
+  draw({});
+  assert.deepEqual(shows(), ['(empty state)'], 'the last channel gone takes it too');
+});
+
+test('a channel that arrives, or changes, while a chip is active is filtered by the render itself', () => {
+  const { items, list, header, shows, draw } = filteredList();
+  items.filterBy({ chip: 'vod' });
+  const data = filterData();
+  draw(data);
+  assert.deepEqual(shows(), ['[attention 0] hidden', 'bad hidden', '[healthy 1]', 'get hidden', 'one hidden', 'rec', '[stopped 0] hidden', 'off hidden']);
+  data.new = { config: { title: 'New' }, status: { running: true, mode: 'live' } };
+  draw(data);
+  assert.equal(list.children.find(c => c.dataset.channelId === 'new').hidden, true);
+  data.new.status.mode = 'vod';
+  draw(data);
+  assert.equal(list.children.find(c => c.dataset.channelId === 'new').hidden, false);
+  assert.ok(shows().includes('[healthy 2]'), 'and counted');
+  draw({ one: data.one });
+  assert.deepEqual([shows().at(-1), header.hidden], ['(empty filtered)', true]);
+});
+
+test('a chip click paints the pressed chip and filters by it, and the search box filters by its text trimmed and lower-cased', () => {
+  const calls = [], nodes = {};
+  const pills = ['all', 'live'].map(filter => Object.assign(fakeEl('button'), { dataset: { filter } }));
+  const node = id => (nodes[id] ||= Object.assign(fakeEl(), { querySelectorAll: () => pills, value: '' }));
+  const noop = () => {};
+  harness('admin/js/main.js', {
+    document: { addEventListener: noop, querySelectorAll: () => [], documentElement: {}, getElementById: node }, ...pageGlobals(),
+    imports: {
+      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+      './items.js': { channelFor: noop, fillError: noop, filterBy: part => calls.push(plain(part)), initColumns: noop, renderItems: noop, setBusy: noop },
+      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
+      './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
+      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
+      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+    },
+  });
+  node('filters').dispatch('click', { target: { closest: () => pills[1] } });
+  assert.deepEqual(calls, [{ chip: 'live' }]);
+  assert.deepEqual(pills.map(b => b.attrs['aria-pressed']), ['false', 'true']);
+  node('filters').dispatch('click', { target: { closest: () => null } });
+  node('search').value = '  AlPha ';
+  node('search').dispatch('input');
+  assert.deepEqual(calls.slice(1), [{ query: 'alpha' }], 'a click beside the chips does nothing');
 });
 
 test('with no channels the summary, search, filters and header add button are hidden and the empty list has the one 新增頻道; any channel brings them back', () => {
@@ -5370,6 +5504,9 @@ test('a leaving row is not a channel to the filter, its count or the empty notic
   assert.equal(leaver.hidden, false, 'the filter does not hide a row that is going anyway');
   assert.equal(page.root('a').hidden, true);
   assert.ok(page.list.children.find(c => c.className === 'empty filtered'), 'and it does not stop the no-match notice');
+  page.search('');
+  const head = page.list.children.find(c => c.dataset.group === 'healthy' && c.tag === 'h2');
+  assert.equal(head.children.at(-1).textContent, '1', 'nor is it counted under its heading');
 });
 
 test('a row made after the first render, and a detail the operator opens, get a transient class that goes with their animation, and a poll, a filter or a sort never gives it again', () => {
@@ -5562,7 +5699,7 @@ test('main.js writes the words into the page and into every template at start-up
     document, ...pageGlobals(),
     imports: {
       './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
+      './items.js': { channelFor: noop, fillError: noop, filterBy: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
@@ -5956,7 +6093,7 @@ function bootMain(globals) {
     document, ...globals,
     imports: {
       './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
+      './items.js': { channelFor: noop, fillError: noop, filterBy: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
       './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
       './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
       './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },

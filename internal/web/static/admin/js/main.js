@@ -2,8 +2,8 @@
 
 import * as api from './api.js';
 import { summarize } from './item-view.mjs';
-import { channelFor, fillError, initColumns, patchText, renderItems, setBusy } from './items.js';
-import { chromeView, createPoller, markFilter, matchesFilter, summaryView } from './dashboard.mjs';
+import { channelFor, fillError, filterBy, initColumns, renderItems, setBusy } from './items.js';
+import { chromeView, createPoller, markFilter, summaryView } from './dashboard.mjs';
 import { channelActions } from './channel-actions.mjs';
 import * as forms from './forms.js';
 import * as exportsUI from './exports.js';
@@ -62,7 +62,6 @@ const poller = createPoller({
     }
     renderSummary(summarize(channels || {}));
     renderChrome(channels ? Object.keys(channels).length : null);
-    applyFilter();
   },
   onOutage(kind, text, detail) {
     if (kind === 'toast') {
@@ -166,72 +165,18 @@ function renderChrome(count) {
   }
 }
 
-let activeFilter = 'all';
-let query = '';
-
-/**
- * Hides channels that fail the active chip or the search box: a channel's
- * element holds its row and its detail, so both go together, and an open
- * detail is still open when the channel shows again. A channel carries its
- * keys as data attributes, written by items.js on every render, so this never
- * needs the payload and can run on every keystroke. A group's heading counts
- * the channels showing under it, and hides when there are none; so does the
- * column header when there is no row to name.
- */
-function applyFilter() {
-  const list = document.getElementById('channelList');
-  let shown = 0;
-  const shownIn = {};
-  // A row that is fading out after its channel went is not one of the channels.
-  list.querySelectorAll('.ch-item:not(.leaving)').forEach(item => {
-    const ok = matchesFilter({
-      mode: item.dataset.mode,
-      degraded: item.dataset.degraded === '1',
-      search: item.dataset.search || '',
-    }, activeFilter, query);
-    item.hidden = !ok;
-    if (!ok) return;
-    shown++;
-    shownIn[item.dataset.group] = (shownIn[item.dataset.group] || 0) + 1;
-  });
-  const cols = document.getElementById('channelCols');
-  if (cols.hidden !== (shown === 0)) cols.hidden = shown === 0;
-  list.querySelectorAll('.ch-group').forEach(head => {
-    const n = shownIn[head.dataset.group] || 0;
-    head.hidden = n === 0;
-    patchText(head.querySelector('.n'), n);
-  });
-
-  // "No match" is distinct from "no channels": the latter is rendered by
-  // items.js and must not be duplicated here.
-  let note = list.querySelector('.empty.filtered');
-  const hasItems = list.querySelector('.ch-item:not(.leaving)') !== null;
-  if (hasItems && shown === 0) {
-    if (!note) {
-      note = document.createElement('p');
-      note.className = 'empty filtered';
-      note.textContent = t('noMatch');
-      list.appendChild(note);
-    }
-  } else if (note) {
-    note.remove();
-  }
-}
-
 function initFilters() {
   const chips = document.getElementById('filters');
   chips.addEventListener('click', e => {
     const btn = e.target.closest('[data-filter]');
     if (!btn) return;
-    activeFilter = btn.dataset.filter;
-    markFilter(chips.querySelectorAll('[data-filter]'), activeFilter);
-    applyFilter();
+    markFilter(chips.querySelectorAll('[data-filter]'), btn.dataset.filter);
+    filterBy({ chip: btn.dataset.filter });
   });
 
   const search = document.getElementById('search');
   search.addEventListener('input', () => {
-    query = search.value.trim().toLowerCase();
-    applyFilter();
+    filterBy({ query: search.value.trim().toLowerCase() });
   });
 }
 

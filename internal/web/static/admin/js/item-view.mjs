@@ -208,8 +208,8 @@ function primaryAction(status, degraded) {
  * refs maps a data-f name to what to write there: text, entries (a note's
  * sentences, each with the server's words below it: fmt.noteEntry), hidden,
  * attrs (a null value removes the attribute), variant (the variable class
- * beside fixed ones) and cls (the whole class name). root holds the channel
- * element's filter, group and search keys and its state classes.
+ * beside fixed ones) and cls (the whole class name). root holds the channel's
+ * filter, group and search keys and the state classes of its element.
  *
  * exports is the channel's Exports, newest first, or undefined when the poll
  * brought no news of them (the fetch failed); the Exports box and its count are
@@ -328,7 +328,8 @@ export function itemView(id, cfg, status, exports, busy = []) {
 
   return {
     refs,
-    // Filter and search keys, read by main.js without re-parsing the payload.
+    // Filter, search and group keys (matchesFilter, and items.js for the group
+    // headings), so that filtering does not read the payload again.
     root: {
       mode: !status.running ? 'stopped' : mode,
       degraded: degraded ? '1' : '',
@@ -337,6 +338,27 @@ export function itemView(id, cfg, status, exports, busy = []) {
       classes: { degraded, stopped: !status.running },
     },
   };
+}
+
+/** A chip's name → the item mode it shows. 'all' and 'degraded' are not modes. */
+const FILTER_MODE = {
+  live: 'live',
+  ingesting: 'static_ingesting',
+  vod: 'vod',
+  stopped: 'stopped',
+};
+
+/**
+ * Whether an item passes the active chip and the search box. The first argument
+ * is the root keys of its view (itemView), of which mode, degraded and search
+ * are read; `query` is already trimmed and lower-cased.
+ */
+export function matchesFilter({ mode, degraded, search }, filter, query) {
+  let ok = true;
+  if (filter === 'degraded') ok = !!degraded;
+  else if (filter !== 'all') ok = mode === FILTER_MODE[filter];
+  if (ok && query) ok = (search || '').includes(query);
+  return ok;
 }
 
 /**
