@@ -44,8 +44,9 @@ import (
 // yet. The wait ends when every such AdaptationSet has a segment after the
 // cut, when more than liveCutWait is listed after it (the track that is
 // behind is then taken to have stopped), or when a later period lists a
-// segment. One Representation is enough for its AdaptationSet. A Following
-// Representation is not waited for, nor is one whose segments carry no timing.
+// segment of a Representation that does not follow. One Representation is
+// enough for its AdaptationSet. A Following Representation is not waited for,
+// nor is one whose segments carry no timing.
 
 // liveCutWait is how much a live manifest may list after a cut that an audio
 // or video AdaptationSet has not reached before the cut is made without it.
@@ -110,7 +111,9 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 	// it, from where the audio and video of its period start together
 	// (startTogether), and of that what the live window shows.
 	members := make([][]member, len(orig.Periods))
-	stored := make([]bool, len(orig.Periods)+1) // whether a period or one after it holds a segment
+	// stored says whether a period or one after it holds a segment of a
+	// Representation that does not follow.
+	stored := make([]bool, len(orig.Periods)+1)
 	for i, period := range orig.Periods {
 		for _, as := range period.AdaptationSets {
 			for _, rep := range as.Representations {
@@ -123,7 +126,7 @@ func serveRun(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) se
 				}
 				run.lists[key] = servedList{segs: segs, follows: m.follows, offset: m.offset}
 				members[i] = append(members[i], m)
-				stored[i] = stored[i] || len(segs) > 0
+				stored[i] = stored[i] || !m.follows && len(segs) > 0
 			}
 		}
 	}
@@ -237,15 +240,16 @@ func cutKeeps(segs []index.SegmentState, runs map[repKey][]index.SegmentState, k
 }
 
 // waitForTracks reports whether the live cut at cutAt in period holed waits
-// for a track (see liveCutWait), and when it does takes from lists what the
-// cut would keep, the segments after it, so that the lists are those of a
+// for a track (see liveCutWait): not once a later period lists a segment of a
+// Representation that does not follow. When it waits it takes from lists what
+// the cut would keep, the segments after it, so that the lists are those of a
 // channel that has not stored them yet. The caller then locates the cut again:
 // an older hole may be behind this one.
 func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists map[repKey]servedList,
 	runs map[repKey][]index.SegmentState, cutAt float64) bool {
 	for _, later := range members[holed+1:] {
 		for _, m := range later {
-			if len(lists[m.key].segs) > 0 {
+			if !m.follows && len(lists[m.key].segs) > 0 {
 				return false
 			}
 		}
@@ -318,7 +322,7 @@ func waitForTracks(orig *imdp.ParsedMPD, members [][]member, holed int, lists ma
 // and nothing of the later. Either wait ends when the one waited on holds
 // more than liveCutWait of media: the other is then taken not to come, and
 // the period lists what is stored. It ends at once when laterStored says a
-// later period holds a segment.
+// later period holds a segment of a Representation that does not follow.
 //
 // "Audio" and "video" are each every AdaptationSet of that type together,
 // without its Following Representations: a second audio AdaptationSet that

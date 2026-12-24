@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/a840817a/sluice/internal/index"
@@ -9,15 +10,20 @@ import (
 
 const trickProperty = `<EssentialProperty schemeIdUri="http://dashif.org/guidelines/trickmode" value="1"/>`
 
-// followingOrigin is one Period with a video AdaptationSet of v0 and v1, an
+// followingOrigin is one Period, p0, as followingPeriod writes it.
+func followingOrigin(typ, v1Property string) string {
+	return goldenOrigin(typ, followingPeriod("p0", "PT0S", v1Property))
+}
+
+// followingPeriod is a Period with a video AdaptationSet of v0 and v1, an
 // audio a0, a text t0 and a trick-mode video AdaptationSet of k0. v1Property
 // is put inside v1.
-func followingOrigin(typ, v1Property string) string {
+func followingPeriod(id, start, v1Property string) string {
 	const tmpl = `<SegmentTemplate timescale="90000" duration="180000" startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"/>`
-	return goldenOrigin(typ, `  <Period id="p0" start="PT0S">
-    <AdaptationSet id="1" mimeType="video/mp4" contentType="video">`+tmpl+`
+	return `  <Period id="` + id + `" start="` + start + `">
+    <AdaptationSet id="1" mimeType="video/mp4" contentType="video">` + tmpl + `
       <Representation id="v0" bandwidth="800000" codecs="avc1.64001f" width="640" height="360"/>
-      <Representation id="v1" bandwidth="400000" codecs="avc1.64001f" width="320" height="180">`+v1Property+`</Representation>
+      <Representation id="v1" bandwidth="400000" codecs="avc1.64001f" width="320" height="180">` + v1Property + `</Representation>
     </AdaptationSet>
     <AdaptationSet id="2" mimeType="audio/mp4" contentType="audio">
       <SegmentTemplate timescale="48000" duration="96000" startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"/>
@@ -27,10 +33,10 @@ func followingOrigin(typ, v1Property string) string {
       <SegmentTemplate timescale="1000" duration="2000" startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"/>
       <Representation id="t0" bandwidth="1000" codecs="wvtt"/>
     </AdaptationSet>
-    <AdaptationSet id="4" mimeType="video/mp4" contentType="video">`+trickProperty+tmpl+`
+    <AdaptationSet id="4" mimeType="video/mp4" contentType="video">` + trickProperty + tmpl + `
       <Representation id="k0" bandwidth="100000" codecs="avc1.64001f" width="320" height="180"/>
     </AdaptationSet>
-  </Period>`)
+  </Period>`
 }
 
 // trickTrack is k0 of followingOrigin.
@@ -149,6 +155,85 @@ func TestTrickModeTrackDoesNotMoveThePeriodAnchor(t *testing.T) {
 		}
 		if got := local.offsets[id]; got != pto {
 			t.Errorf("%s: local.mpd presentationTimeOffset = %d, want %d", id, got, pto)
+		}
+	}
+}
+
+// A later Period ends an earlier one's wait, for a live cut or a live start,
+// only with audio or video that does not follow: a subtitle or a trick-mode
+// segment there says nothing of the track the earlier Period waits for.
+func TestFollowingRepresentationOfALaterPeriodDoesNotEndTheWait(t *testing.T) {
+	origin := goldenOrigin("dynamic", followingPeriod("p0", "PT0S", ""), followingPeriod("p1", "PT20S", ""))
+	inP1 := func(tr track) track {
+		tr.periodID = "p1"
+		return tr
+	}
+
+	// listing is the numbers a Representation lists; none is named with
+	// nothing listed, and gone is left out.
+	type listing map[string][]uint64
+	gone := []uint64{0}
+
+	for _, wait := range []struct {
+		name  string
+		start bool // the wait of a live start, not of a live cut
+		p0    []track
+		waits listing // of p0, while it waits
+		ended listing // once p1 has ended the wait
+	}{
+		{"live cut with the video behind",
+			false,
+			[]track{video("p0", "v0", nos(1, 2)), audio("p0", "a0", nos(1, 1, 3, 3))},
+			listing{"p0/v0": nums(1, 2), "p0/a0": nums(1, 1)},
+			listing{"p0/v0": gone, "p0/a0": nums(3, 3)}},
+		{"live start with no video yet",
+			true,
+			[]track{audio("p0", "a0", nos(1, 3))},
+			listing{"p0/v0": nil, "p0/a0": nil},
+			listing{"p0/v0": nil, "p0/a0": nums(1, 3)}},
+		{"live start with the video's first segment past the audio",
+			true,
+			[]track{audio("p0", "a0", nos(1, 7)), video("p0", "v0", nos(8, 8))},
+			listing{"p0/v0": nil, "p0/a0": nums(1, 7)},
+			listing{"p0/v0": nums(8, 8), "p0/a0": nums(1, 7)}},
+	} {
+		type later struct {
+			name   string
+			tracks []track
+			ends   bool
+		}
+		a1, v1 := inP1(audio("p0", "a0", nos(1, 1))), inP1(video("p0", "v0", nos(1, 1)))
+		laters := []later{
+			{"text", []track{inP1(text("p0", "t0", nos(1, 1)))}, false},
+			{"a trick-mode track", []track{inP1(trickTrack(nos(1, 1)))}, false},
+			{"audio and video", []track{a1, v1}, true},
+		}
+		// A live start ends on what the later Period holds, a live cut on
+		// what it lists, which is nothing while one of the two is alone.
+		if wait.start {
+			laters = append(laters, later{"audio", []track{a1}, true}, later{"video", []track{v1}, true})
+		}
+		for _, later := range laters {
+			t.Run(wait.name+", then "+later.name+" in the next Period", func(t *testing.T) {
+				tracks := append(slices.Clone(wait.p0), later.tracks...)
+				got := serve(t, origin, publish(t, index.PublishImmediately, at(t0, tracks...)...), holeConfig(ModeLive))
+				want := wait.waits
+				if later.ends {
+					want = wait.ended
+				}
+				for key, nos := range want {
+					switch {
+					case len(nos) == 1 && nos[0] == 0:
+						got.lists(t, key)
+					case len(nos) > 0:
+						got.lists(t, key, nos...)
+					default:
+						if rep, ok := got.reps[key]; !ok || !rep.empty {
+							t.Errorf("%s = %+v, named %v; want it named with nothing listed:\n%s", key, rep, ok, got.raw)
+						}
+					}
+				}
+			})
 		}
 	}
 }
