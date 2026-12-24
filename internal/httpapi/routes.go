@@ -27,6 +27,10 @@ type UI struct {
 	Admin        http.Handler
 	Player       http.Handler
 	PlayerAssets http.Handler
+	// LoginScript is the source of the script that the login page carries: a
+	// function expression that takes the page's words. Empty, the page carries
+	// no script and stays in the language it is sent in.
+	LoginScript string
 }
 
 // notLoaded is the placeholder used for a UI handler that was not supplied.
@@ -116,6 +120,7 @@ func NewRouter(
 
 	// --- Admin login: reachable without a session ---
 	auth := newAdminAuth(cfg.Admin.Username, cfg.Admin.Password)
+	auth.loginScript = ui.LoginScript
 	r.Get("/admin/login", auth.handleLoginPage)
 	r.Post("/admin/login", auth.handleLogin)
 	r.Post("/admin/logout", auth.handleLogout)
