@@ -4079,7 +4079,7 @@ test('a detail shows what its directory holds, 計算中 until it is measured, a
 
   const unmeasured = view(diskStatus());
   assert.deepEqual([unmeasured.diskMeasuring, unmeasured.diskFigures], [{ hidden: false }, { hidden: true }]);
-  assert.equal('diskData' in unmeasured || 'diskExport' in unmeasured, false, 'no figure is written before there is one');
+  assert.deepEqual([unmeasured.diskData, unmeasured.diskExport], [{ text: '' }, { text: '' }], 'the figures are written empty before there is a measurement');
 
   const noExports = view(diskStatus({ disk: { data_bytes: 0, export_bytes: 0 } }));
   assert.deepEqual([noExports.diskMeasuring, noExports.diskData, noExports.diskExport], [{ hidden: true }, { text: '0 B' }, { text: '0 B' }]);
@@ -4667,7 +4667,10 @@ test('a row counts the sentences of its detail warnings, for 正常 and 未執�
     const attention = !!status.progress?.source_error;
     assert.deepEqual([w.hidden, w.text], [n === 0 || attention, `${n} 則警告`], name);
     // The row says no more than the detail's notes hold.
-    const shown = k => !!refs[k] && !refs[k].hidden;
+    const shown = k => {
+      assert.ok(refs[k], `${name}: the view writes ${k}`);
+      return !refs[k].hidden;
+    };
     const notes = ['segError', 'vodWarning', 'decryptWarning'].reduce((sum, k) => sum + (shown(k) ? refs[k].entries.length : 0), 0)
       + (shown('ingestHold') ? 1 : 0) + (shown('startFailure') ? 1 : 0) + (shown('historyOver') ? 1 : 0);
     assert.equal(notes, n, `${name}: the notes of the detail`);
@@ -4678,6 +4681,104 @@ test('a row counts the sentences of its detail warnings, for 正常 and 未執�
   assert.equal(view({ running: true, mode: 'vod_failed', vod_warnings: ['a'] }).warnCount.hidden, true);
   // A 未執行 row shows its count.
   assert.equal(view({ running: false, ingest_hold: hold }).warnCount.hidden, false);
+});
+
+test('every state of a channel writes the same refs; with no news of the Exports only theirs are left out', () => {
+  const err = { stage: 'manifest', message: 'm' };
+  const seg = { stage: 'fetch', rep_id: 'v', seg_no: 4, message: 'm' };
+  const troubled = { source_error: err, last_segment_error: seg };
+  const p = { segments_stored: 5, bytes_stored: 2048, segments_per_sec: 2, bytes_per_sec: 100 };
+  const warnings = { vod_warnings: ['a'], decrypt_warnings: [{ kind: 'malformed', message: 'w' }] };
+  const failure = { message: 'm', at: '2026-12-14T10:15:00Z' };
+  const running = (mode, progress, extra = {}) => ({ running: true, mode, progress, actions: ['restart', 'stop'], ...extra });
+  const ingest = (extra, more = {}) => running('static_ingesting', { ...p, total_segments: 10, total_known: true, ...extra }, more);
+  const states = [
+    ['stopped by the operator', { running: false, stopped: true }],
+    ['not running after a failed start', { running: false, start_failure: failure }],
+    ['not running, with warnings and errors in its status', { running: false, stopped: true, progress: { ...p, ...troubled }, ...warnings }],
+    ['running with no progress', running('live')],
+    ['running with no progress, with warnings', running('live', undefined, warnings)],
+    ['ingest with no progress', running('static_ingesting')],
+    ['failed build with no progress', running('vod_failed', undefined, warnings)],
+    ['live', running('live', p)],
+    ['live with errors and warnings', running('live', { ...p, ...troubled }, warnings)],
+    ['ingest with a known total', ingest({})],
+    ['ingest with a known total, errors and warnings', ingest(troubled, warnings)],
+    ['ingest with a capped total', ingest({ total_capped: true })],
+    ['ingest with a capped total and errors', ingest({ total_capped: true, ...troubled }, warnings)],
+    ['ingest with an unknown total', ingest({ total_known: false })],
+    ['ingest with an unknown total and errors', ingest({ total_known: false, ...troubled }, warnings)],
+    ['transitioning', running('transitioning', p)],
+    ['transitioning with errors and warnings', running('transitioning', { ...p, ...troubled }, warnings)],
+    ['vod', running('vod', p)],
+    ['vod with errors and warnings', running('vod', { ...p, ...troubled }, warnings)],
+    ['failed build', running('vod_failed', p)],
+    ['failed build with errors and warnings', running('vod_failed', { ...p, ...troubled }, warnings)],
+  ];
+  const names = (status, exports) => Object.keys(itemView('c', {}, status, exports).refs).sort();
+  const all = names(states[0][1], []);
+  for (const name of ['sourceError', 'segError', 'vodWarning', 'decryptWarning', 'exportLine', 'exportBar', 'diskData', 'exportsBox', 'exportsSummary']) {
+    assert.ok(all.includes(name), name);
+  }
+  const without = all.filter(name => name !== 'exportsBox' && name !== 'exportsSummary');
+  for (const [state, status] of states) {
+    const empty = Object.entries(itemView('c', {}, status, []).refs).filter(([, ref]) => !Object.keys(ref).length).map(([name]) => name);
+    assert.deepEqual(empty, [], `${state}: every ref has something to write`);
+    assert.deepEqual(names(status, []), all, state);
+    assert.deepEqual(names(status, undefined), without, `${state}, no news of the Exports`);
+  }
+});
+
+test('each mode writes its own headline', () => {
+  const p = { segments_stored: 5, total_segments: 10, total_known: true, bytes_stored: 2048, segments_per_sec: 2, bytes_per_sec: 100 };
+  for (const [mode, extra, want] of [
+    ['live', {}, ['', '', true]],
+    ['static_ingesting', {}, ['5 / 10', '段（50%）', false]],
+    ['static_ingesting', { total_capped: true }, ['5 / ≥10', '段（來源數量過大，總數為下限）', true]],
+    ['static_ingesting', { total_known: false }, ['已處理 5', '段 · 2.0 KiB', true]],
+    ['transitioning', {}, ['正在轉成 VOD…', '', false]],
+    ['vod', {}, ['完成 · 5', '/ 10 段', true]],
+    ['vod_failed', {}, ['轉成 VOD 失敗，可以重試', '', true]],
+  ]) {
+    const refs = view({ running: true, mode, progress: { ...p, ...extra } });
+    assert.deepEqual([refs.progMain.text, refs.progUnit.text, refs.progBar.hidden], want, `${mode} ${JSON.stringify(extra)}`);
+  }
+});
+
+test('a status that names no mode is read as live: its view, the summary and the sort', () => {
+  const { summarize, groupChannels, sortGroups } = itemViewModule;
+  const bare = rate => ({ running: true, actions: ['restart', 'stop'], progress: { segments_stored: 5, segments_per_sec: rate, bytes_per_sec: rate, bytes_stored: 1 } });
+  assert.deepEqual(itemView('c', {}, bare(1), []), itemView('c', {}, { ...bare(1), mode: 'live' }, []));
+  const data = { a: { config: {}, status: bare(1) }, b: { config: {}, status: { ...bare(2), mode: 'live' } } };
+  assert.equal(summarize(data).live, 2);
+  assert.deepEqual(plain(sortGroups(groupChannels(data), data, { key: 'rate', dir: 'asc' }))[0].ids, ['a', 'b']);
+});
+
+test('the errors of a running channel leave the page when it stops, or has no progress to send', () => {
+  const nodes = itemTemplates(pageHTML());
+  const items = domHarness('items.js', { document: { getElementById: id => nodes[id], createElement: fakeEl }, imports: itemsImports, ...syncTimers });
+  const list = fakeEl();
+  const draw = status => items.renderItems(list, plain({ c: { config: { title: 'T' }, status } }), null);
+  const ref = name => list.children.find(c => c.dataset.channelId === 'c').querySelectorAll().find(r => r.dataset.f === name);
+  const hold = { reason: 'low_disk_space', since: '2026-12-08T10:15:00Z' };
+  const failing = { running: true, mode: 'live', progress: {
+    source_error: { stage: 'manifest', message: 'm' }, last_segment_error: { stage: 'fetch', message: 'm' },
+  } };
+  // The sentences the detail's warning notes show: one per entry, one for a note of plain text.
+  const sentences = () => ['segError', 'vodWarning', 'decryptWarning', 'ingestHold', 'startFailure', 'historyOver']
+    .map(ref).filter(el => !el.hidden).reduce((sum, el) => sum + (el.children.length || 1), 0);
+  for (const [what, next] of [
+    ['stopped', { running: false, stopped: true, ingest_hold: hold }],
+    ['running with no progress', { running: true, mode: 'live', ingest_hold: hold }],
+  ]) {
+    draw(failing);
+    assert.deepEqual([ref('sourceError').hidden, ref('segError').hidden, ref('warnCount').textContent, sentences()], [false, false, '1 則警告', 1],
+      `${what}: before, both notes show`);
+    draw(next);
+    assert.deepEqual([ref('sourceError').hidden, ref('segError').hidden], [true, true], what);
+    assert.deepEqual([ref('warnCount').hidden, ref('warnCount').textContent, sentences()], [false, '1 則警告', 1],
+      `${what}: the row counts the hold, which is all the detail shows`);
+  }
 });
 
 test('a row in 需要處理 says one sentence: the source error, else the VOD warning, else the headline', () => {
@@ -4717,7 +4818,7 @@ test('the detail has the history line only when it says more than the default, a
   const exportBox = disk => view(diskStatus({ disk })).diskExportBox;
   assert.deepEqual(exportBox({ data_bytes: 5, export_bytes: 0 }), { hidden: true });
   assert.deepEqual(exportBox({ data_bytes: 5, export_bytes: 1 }), { hidden: false });
-  assert.equal('diskExportBox' in view(diskStatus()), false, 'unmeasured: 計算中 and no figure');
+  assert.deepEqual(view(diskStatus()).diskExportBox, { hidden: true }, 'unmeasured: 計算中, and the Export figure is written hidden');
 });
 
 test('the row carries the remedy and 播放, the detail everything else, in every state', () => {

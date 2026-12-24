@@ -2,9 +2,10 @@
 // status.
 //
 // Nothing here touches the DOM. itemView returns, per data-f ref of the
-// channel's template, the values to write; items.js applies them. A ref the
-// view leaves out, or a property a ref leaves out, keeps whatever the row and
-// the detail already show.
+// channel's template, the values to write; items.js applies them. The same
+// refs are written for every state of a channel, apart from the Exports ones
+// (see itemView). A property a ref leaves out keeps whatever the row and the
+// detail already show, so a hidden ref can hold old text or entries.
 
 import { actionLabel } from './channel-actions.mjs';
 import * as fmt from './format.mjs';
@@ -74,13 +75,23 @@ function canDo(status, action) {
 }
 
 /**
+ * What a status says the channel is doing, as { mode, running, progress }: a
+ * status that names no mode is read as live, and progress is the figures of a
+ * running channel, null when it is not running or has sent none.
+ */
+function stateOf(status) {
+  const running = !!status.running;
+  return { mode: status.mode || 'live', running, progress: (running && status.progress) || null };
+}
+
+/**
  * Whether a channel is running but unwell: its VOD build failed, or its
  * origin reports a source error. A channel that is not running is not
  * degraded.
  */
 export function isDegraded(status) {
-  const mode = status.mode || 'live';
-  return !!(status.running && (mode === 'vod_failed' || status.progress?.source_error));
+  const { mode, running, progress } = stateOf(status);
+  return running && (mode === 'vod_failed' || !!progress?.source_error);
 }
 
 /**
@@ -136,15 +147,14 @@ export function ariaSort(sort, key) {
  */
 function sortValue(key, id, { config, status }) {
   const cfg = config || {};
-  const st = status || {};
-  const p = st.progress;
-  const live = !!st.running && (st.mode || 'live') === 'live' && !!p;
+  const { mode, progress } = stateOf(status || {});
+  const live = mode === 'live' && !!progress;
   const positive = n => (Number(n) > 0 ? Number(n) : null);
   switch (key) {
     case 'name': return cfg.title || id;
-    case 'rate': return live ? positive(p.segments_per_sec) : null;
-    case 'bw': return live ? positive(p.bytes_per_sec) : null;
-    case 'stored': return st.running && p && p.bytes_stored != null ? Number(p.bytes_stored) : null;
+    case 'rate': return live ? positive(progress.segments_per_sec) : null;
+    case 'bw': return live ? positive(progress.bytes_per_sec) : null;
+    case 'stored': return progress?.bytes_stored != null ? Number(progress.bytes_stored) : null;
     default: return null;
   }
 }
@@ -203,7 +213,8 @@ function primaryAction(status, degraded) {
  *
  * exports is the channel's Exports, newest first, or undefined when the poll
  * brought no news of them (the fetch failed); the Exports box and its count are
- * then left as they are. The rows are filled in by items.js.
+ * then left out of refs, and keep what they show. Every other ref is in refs
+ * whatever the channel's state. The rows are filled in by items.js.
  *
  * busy lists the actions (their data-action names) whose request for this
  * channel is in flight: each button of such an action is disabled and marked
@@ -233,7 +244,7 @@ export function itemView(id, cfg, status, exports, busy = []) {
   set('sourceBadge', srcTag);
   set('detailSourceBadge', srcTag);
 
-  const mode = status.mode || 'live';
+  const { mode } = stateOf(status);
   const degraded = isDegraded(status);
   const group = groupOf(status);
 
@@ -289,7 +300,9 @@ export function itemView(id, cfg, status, exports, busy = []) {
   set('keysSummary', { text: t('keysSummary', kids.length) });
   set('keyIds', { text: kids.join('\n') });
 
-  const headline = progressView(set, status);
+  notesView(set, status);
+  const headline = headlineView(set, status);
+  factsView(set, status);
   exportProgressView(set, status.export);
   diskUsageView(set, status.disk);
   set('historyLine', { text: status.history ? fmt.historyText(status.history) : '' });
@@ -349,7 +362,7 @@ function attentionSentence(refs, status, headline) {
   const first = name => (refs[name] && refs[name].hidden === false && refs[name].entries ? refs[name].entries[0].text : '');
   const fromSource = first('sourceError');
   if (fromSource) return fromSource;
-  if ((status.mode || 'live') === 'vod_failed') return first('vodWarning') || t('vodFailedHeadline');
+  if (stateOf(status).mode === 'vod_failed') return first('vodWarning') || t('vodFailedHeadline');
   return headline;
 }
 
@@ -372,16 +385,98 @@ export function trackRowView(track) {
   };
 }
 
+/** A note's ref: shown with its entries, or hidden when there are none. */
+function note(entries) {
+  return entries.length ? { hidden: false, entries } : { hidden: true };
+}
+
 /**
- * The progress of one channel: what its row's figure cells hold, the notes
- * about its source and segments, and the facts line of its detail. Returns the
- * headline of its state as text, which the row says in place of the figures a
- * channel of that state has none of.
+ * The notes of the detail about the VOD build, decryption, the source and the
+ * segments. All four are hidden for a channel that is not running, and the
+ * last two for one that has sent no progress.
+ */
+function notesView(set, status) {
+  const { mode, running, progress } = stateOf(status);
+
+  // A VOD completes even when a restart-safety step fails; say what a restart
+  // may lose rather than hiding it behind a finished progress line. A failed
+  // attempt keeps its warnings too, since they may explain the failure.
+  const vodWarnings = running ? status.vod_warnings || [] : [];
+  set('vodWarning', note(vodWarnings.length ? [vodWarningEntry(vodWarnings, mode === 'vod_failed')] : []));
+
+  // A DASH decrypt channel says what it keeps encrypted, and why it is not
+  // served as HLS, in every mode.
+  const decryptWarnings = running ? status.decrypt_warnings || [] : [];
+  set('decryptWarning', note(decryptWarnings.map(decryptWarningEntry)));
+
+  const srcErr = progress?.source_error;
+  set('sourceError', note(srcErr ? [sourceErrorEntry(srcErr)] : []));
+  const segErr = progress?.last_segment_error;
+  set('segError', note(segErr ? [segmentErrorEntry(segErr)] : []));
+}
+
+/**
+ * A headline that stands over the rate and bandwidth cells: `text` is the
+ * figure with its unit, which is also the cell's tooltip.
+ */
+function cellHeadline(main, unit = '', bar) {
+  return { main, unit, bar, text: unit ? t('quantity', main, unit) : main, inCell: true };
+}
+
+/**
+ * The headline of a channel's state: { main, unit, bar, text, inCell }. text is
+ * what the row can say as a sentence; main, unit and bar are what the headline
+ * cell holds; inCell marks a headline whose text is that cell's tooltip.
  *
  * The mode decides the shape, and the important case is `live`: it gets
  * figures and no bar at all. A live stream has no total, and the bug this
  * replaces came from inventing a denominator for it — so the fix is to stop
  * dividing rather than to divide more carefully.
+ */
+function headlineOf(status) {
+  const { mode, progress: p } = stateOf(status);
+  if (!p) return cellHeadline('—');
+
+  const stored = p.segments_stored || 0;
+  const total = p.total_segments || 0;
+
+  if (mode === 'static_ingesting' && p.total_known && total > 0) {
+    // A capped total is a floor, so it is shown with a ≥ and drives no bar.
+    if (p.total_capped) {
+      return cellHeadline(`${fmt.int(stored)} / ≥${fmt.int(total)}`, t('unitSegmentsCapped'));
+    }
+    return cellHeadline(`${fmt.int(stored)} / ${fmt.int(total)}`, t('unitSegmentsPct', fmt.pct(stored, total), total), {
+      hidden: false,
+      attrs: { max: String(total), value: String(Math.min(stored, total)) },
+      variant: { fixed: 'prog-bar', cls: stored >= total ? 'done' : '' },
+    });
+  }
+  if (mode === 'vod_failed') {
+    // No figures come with a failed build; its headline is the row's sentence.
+    const text = t('vodFailedHeadline');
+    return { main: text, text };
+  }
+  if (mode === 'transitioning') {
+    // Completion includes draining downloads and rebuilding the index; there
+    // is no reliable percentage for the whole operation.
+    return cellHeadline(t('progTransitioning'), '', { hidden: false, attrs: { value: null }, variant: { fixed: 'prog-bar', cls: '' } });
+  }
+  if (mode === 'vod') {
+    const hasTotal = !!p.total_known && total > 0 && !p.total_capped;
+    return cellHeadline(t('progVodDone', fmt.int(stored)),
+      hasTotal && total !== stored ? t('unitSegmentsOfTotal', fmt.int(total), total) : t('unitSegments', stored));
+  }
+  if (mode !== 'live') {
+    // An ingest whose total is not known yet: a cumulative count, no bar.
+    return cellHeadline(t('progProcessed', fmt.int(stored)), t('unitSegmentsBytes', fmt.bytes(p.bytes_stored || 0), stored));
+  }
+  return { main: '', text: t('processedSegments', fmt.int(stored), stored) };
+}
+
+/**
+ * The headline and the figure cells of a channel's row. Returns the headline
+ * of its state as text, which the row says in place of the figures a channel
+ * of that state has none of.
  *
  * The cells (ingest rate, bandwidth, stored), by state:
  *   live              the three figures
@@ -390,107 +485,47 @@ export function trackRowView(track) {
  *   not running       a dash in each
  * A figure the gateway did not send is a dash, never 0.
  */
-function progressView(set, status) {
-  const p = status.progress;
-  const mode = status.mode || 'live';
-  const running = !!status.running;
+function headlineView(set, status) {
+  const { mode, running, progress: p } = stateOf(status);
+  const headline = headlineOf(status);
+  set('progMain', { text: headline.main });
+  set('progUnit', { text: headline.unit || '' });
+  set('progBar', headline.bar || { hidden: true });
 
-  // A VOD completes even when a restart-safety step fails; say what a restart
-  // may lose rather than hiding it behind a finished progress line. A failed
-  // attempt keeps its warnings too, since they may explain the failure.
-  const vodWarnings = running ? status.vod_warnings || [] : [];
-  set('vodWarning', { hidden: vodWarnings.length === 0 });
-  if (vodWarnings.length) {
-    set('vodWarning', { entries: [vodWarningEntry(vodWarnings, mode === 'vod_failed')] });
-  }
-
-  // A DASH decrypt channel says what it keeps encrypted, and why it is not
-  // served as HLS, in every mode.
-  const decryptWarnings = running ? status.decrypt_warnings || [] : [];
-  set('decryptWarning', { hidden: decryptWarnings.length === 0 });
-  if (decryptWarnings.length) {
-    set('decryptWarning', { entries: decryptWarnings.map(decryptWarningEntry) });
-  }
-
-  const live = mode === 'live' && running && !!p;
+  const live = mode === 'live' && !!p;
   // The states whose headline stands over the rate and bandwidth cells.
   const headed = running && (mode === 'static_ingesting' || mode === 'transitioning' || mode === 'vod');
-  set('cellHead', { hidden: !headed });
+  set('cellHead', {
+    hidden: !headed,
+    // The cell cuts what does not fit; the tooltip has all of it.
+    ...(headline.inCell && { attrs: { title: headline.text, 'data-none': headline.main === '—' ? '' : null } }),
+  });
   set('cellRate', { hidden: headed });
   set('cellBw', { hidden: headed });
 
   figure(set, 'cellRate', 'statRate', 'statRateU', live ? fmt.segRateParts(p.segments_per_sec) : null);
   figure(set, 'cellBw', 'statBw', 'statBwU', live ? fmt.byteRateParts(p.bytes_per_sec) : null);
-  figure(set, 'cellStored', 'statBytes', 'statBytesU', running && p && p.bytes_stored != null ? fmt.byteParts(p.bytes_stored) : null);
+  figure(set, 'cellStored', 'statBytes', 'statBytesU', p && p.bytes_stored != null ? fmt.byteParts(p.bytes_stored) : null);
   // The uptime is not 0 when the gateway did not say: a running channel
   // without a start time shows a dash, and one that is not running, nothing.
   set('rowUp', { text: running ? (p && fmt.since(p.started_at)) || '—' : '' });
 
-  const head = headline => {
-    set('progMain', { text: headline.main });
-    set('progUnit', { text: headline.unit || '' });
-    set('progBar', headline.bar || { hidden: true });
-    const text = headline.unit ? t('quantity', headline.main, headline.unit) : headline.main;
-    // The cell cuts what does not fit; the tooltip has all of it.
-    set('cellHead', { attrs: { title: text, 'data-none': headline.main === '—' ? '' : null } });
-    return text;
-  };
+  return headline.text;
+}
 
-  if (!running || !p) {
-    set('factSegs', { text: '' });
-    ['metaRate', 'metaEta', 'metaQueue', 'metaUptime', 'metaSource', 'metaExtra']
+/** The facts line of the detail, empty for a channel that has sent no progress. */
+function factsView(set, status) {
+  const { mode, progress: p } = stateOf(status);
+  if (!p) {
+    ['factSegs', 'metaRate', 'metaEta', 'metaQueue', 'metaUptime', 'metaSource', 'metaExtra']
       .forEach(k => set(k, { text: '' }));
-    return head({ main: '—' });
+    return;
   }
 
-  const stored = p.segments_stored || 0;
-  const total = p.total_segments || 0;
-  const hasTotal = !!p.total_known && total > 0 && !p.total_capped;
-  let headlineText = '';
-
-  if (mode === 'static_ingesting' && p.total_known && total > 0) {
-    // A capped total is a floor, so it is shown with a ≥ and drives no bar.
-    if (p.total_capped) {
-      headlineText = head({ main: `${fmt.int(stored)} / ≥${fmt.int(total)}`, unit: t('unitSegmentsCapped') });
-    } else {
-      headlineText = head({
-        main: `${fmt.int(stored)} / ${fmt.int(total)}`,
-        unit: t('unitSegmentsPct', fmt.pct(stored, total), total),
-        bar: {
-          hidden: false,
-          attrs: { max: String(total), value: String(Math.min(stored, total)) },
-          variant: { fixed: 'prog-bar', cls: stored >= total ? 'done' : '' },
-        },
-      });
-    }
-  } else if (mode === 'vod_failed') {
-    headlineText = t('vodFailedHeadline');
-    // No figures come with a failed build; its headline is the row's sentence.
-    set('progMain', { text: headlineText });
-    set('progUnit', { text: '' });
-    set('progBar', { hidden: true });
-  } else if (mode === 'transitioning') {
-    // Completion includes draining downloads and rebuilding the index; there
-    // is no reliable percentage for the whole operation.
-    headlineText = head({ main: t('progTransitioning'), bar: { hidden: false, attrs: { value: null }, variant: { fixed: 'prog-bar', cls: '' } } });
-  } else if (mode === 'vod') {
-    headlineText = head({
-      main: t('progVodDone', fmt.int(stored)),
-      unit: hasTotal && total !== stored ? t('unitSegmentsOfTotal', fmt.int(total), total) : t('unitSegments', stored),
-    });
-  } else if (!live) {
-    // An ingest whose total is not known yet: a cumulative count, no bar.
-    headlineText = head({ main: t('progProcessed', fmt.int(stored)), unit: t('unitSegmentsBytes', fmt.bytes(p.bytes_stored || 0), stored) });
-  } else {
-    headlineText = t('processedSegments', fmt.int(stored), stored);
-    set('progMain', { text: '' });
-    set('progUnit', { text: '' });
-    set('progBar', { hidden: true });
-  }
-
-  // ── facts line of the detail ──
   // A live channel has no headline to count by, so the detail says how many
   // segments it has handled; the rate is in its row.
+  const live = mode === 'live';
+  const stored = p.segments_stored || 0;
   set('factSegs', { text: live ? t('processedSegments', fmt.int(stored), stored) : '' });
   // Live shows the rate in its row, so the line leaves it out.
   const rate = live ? '' : fmt.segRate(p.segments_per_sec);
@@ -517,20 +552,6 @@ function progressView(set, status) {
   if (p.segments_dropped) extra.push(t('segmentsDropped', fmt.int(p.segments_dropped), Number(p.segments_dropped)));
   if (p.segments_failed) extra.push(t('segmentsFailed', fmt.int(p.segments_failed), Number(p.segments_failed)));
   set('metaExtra', { text: extra.join(' · ') });
-
-  // ── errors ──
-  const srcErr = p.source_error;
-  set('sourceError', { hidden: !srcErr });
-  if (srcErr) {
-    set('sourceError', { entries: [sourceErrorEntry(srcErr)] });
-  }
-
-  const segErr = p.last_segment_error;
-  set('segError', { hidden: !segErr });
-  if (segErr) {
-    set('segError', { entries: [segmentErrorEntry(segErr)] });
-  }
-  return headlineText;
 }
 
 /**
@@ -552,7 +573,12 @@ function figure(set, cellRef, numRef, unitRef, parts) {
  */
 function exportProgressView(set, job) {
   set('exportBox', { hidden: !job });
-  if (!job) return;
+  if (!job) {
+    // The box is hidden; its line is emptied and its bar hidden too.
+    set('exportLine', { text: '' });
+    set('exportBar', { hidden: true });
+    return;
+  }
   set('exportLine', { text: fmt.exportLine(job) });
   const running = job.state === 'running';
   set('exportBar', { hidden: !running });
@@ -606,10 +632,9 @@ function ingestHoldView(set, hold) {
 /**
  * Why a channel that is not running did not start: the gateway's words for
  * its last failed start, kept until a start works. The channel stays where it
- * is, in the not-running group with its start button; this is the one place that says why. It
- * is the detail's only note about a channel that is not running, so unlike
- * the notes progressView writes, it is not hidden with the rest of that
- * state. A running channel never shows it, whatever its status carries.
+ * is, in the not-running group with its start button; this is the one place
+ * that says why. notesView hides its notes for a channel that is not running;
+ * this one is shown only for such a channel.
  */
 function startFailureView(set, status) {
   const failure = !status.running && status.start_failure;
@@ -631,7 +656,13 @@ function startFailureView(set, status) {
 function diskUsageView(set, disk) {
   set('diskMeasuring', { hidden: !!disk });
   set('diskFigures', { hidden: !disk });
-  if (!disk) return;
+  if (!disk) {
+    // The figures are hidden; their texts are emptied and the Export part
+    // hidden too.
+    ['diskData', 'diskExport'].forEach(k => set(k, { text: '' }));
+    set('diskExportBox', { hidden: true });
+    return;
+  }
   set('diskData', { text: fmt.bytes(disk.data_bytes) });
   set('diskExport', { text: fmt.bytes(disk.export_bytes) });
   set('diskExportBox', { hidden: !(disk.export_bytes > 0) });
@@ -649,17 +680,16 @@ export function summarize(data) {
   };
   Object.keys(data).forEach(id => {
     const st = data[id].status || {};
-    const p = st.progress || {};
+    const { mode, running, progress } = stateOf(st);
     s.total++;
-    if (!st.running) { s.stopped++; return; }
+    if (!running) { s.stopped++; return; }
     s.running++;
-    const mode = st.mode || 'live';
     if (mode === 'live') s.live++;
     else if (mode === 'static_ingesting') s.ingesting++;
     else if (mode === 'vod') s.vod++;
     else if (mode === 'transitioning') s.transition++;
     if (isDegraded(st)) s.degraded++;
-    s.bytesPerSec += Number(p.bytes_per_sec) || 0;
+    s.bytesPerSec += Number(progress?.bytes_per_sec) || 0;
   });
   return s;
 }
