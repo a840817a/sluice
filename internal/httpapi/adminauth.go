@@ -141,16 +141,24 @@ func crossOriginWrite(r *http.Request) bool {
 	return !strings.EqualFold(u.Host, r.Host)
 }
 
+// refuseCrossOriginWrites answers 403 to a request that crossOriginWrite
+// reports, and hands every other one to next.
+func refuseCrossOriginWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if crossOriginWrite(r) {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // middleware lets authenticated requests through. Anything else is sent to
 // the login page if it is a browser asking for an admin page, and answered 401
 // otherwise. The 401 carries no WWW-Authenticate challenge, which would make
 // the browser pop its own login dialog.
 func (a *adminAuth) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if crossOriginWrite(r) {
-			http.Error(w, "cross-origin request refused", http.StatusForbidden)
-			return
-		}
 		user, pass, hasBasic := r.BasicAuth()
 		if (hasBasic && a.credentialsMatch(user, pass)) || a.hasSession(r) {
 			next.ServeHTTP(w, r)
@@ -183,10 +191,6 @@ func (a *adminAuth) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 // session and returns the browser to the admin page; on failure it logs the
 // attempt, waits failDelay, and shows the form again.
 func (a *adminAuth) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if crossOriginWrite(r) {
-		http.Error(w, "cross-origin request refused", http.StatusForbidden)
-		return
-	}
 	user := r.PostFormValue("username")
 	pass := r.PostFormValue("password")
 	if !a.credentialsMatch(user, pass) {
@@ -214,10 +218,6 @@ func (a *adminAuth) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleLogout ends this browser's session only.
 func (a *adminAuth) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if crossOriginWrite(r) {
-		http.Error(w, "cross-origin request refused", http.StatusForbidden)
-		return
-	}
 	a.endSession(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
