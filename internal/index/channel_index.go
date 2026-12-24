@@ -143,9 +143,10 @@ type CommitResult struct {
 
 // Commit records a newly written segment in ref's representation, creating
 // the period, AdaptationSet and representation as needed and recording
-// ref.MediaType, then publishes whatever the index's policy now allows and
-// applies the index's retention. Under PublishFinished it publishes nothing:
-// where a period ends is known once all of it is committed (PublishCommitted).
+// ref.MediaType and ref.Follows, then publishes whatever the index's policy
+// now allows and applies the index's retention. Under PublishFinished it
+// publishes nothing: where a period ends is known once all of it is committed
+// (PublishStored).
 func (ci *ChannelIndex) Commit(ref RepRef, seg SegmentState) CommitResult {
 	ps := ci.Period(ref.PeriodID)
 	as := ps.AS(ref.ASID)
@@ -153,6 +154,7 @@ func (ci *ChannelIndex) Commit(ref RepRef, seg SegmentState) CommitResult {
 		as.SetMediaType(ref.MediaType)
 	}
 	rep := as.rep(ref.RepID)
+	rep.setFollows(ref.Follows)
 	isNew, evicted := rep.commit(seg)
 	res := CommitResult{New: isNew}
 	if ci.policy != PublishFinished {
@@ -162,11 +164,11 @@ func (ci *ChannelIndex) Commit(ref RepRef, seg SegmentState) CommitResult {
 	return res
 }
 
-// PublishCommitted publishes what the policy allows of everything committed
+// publishCommitted publishes what the policy allows of everything committed
 // in the period. The rebuild commits a whole period first and publishes once,
 // rather than running the barrier per segment, which would be quadratic in
 // the period's length.
-func (ci *ChannelIndex) PublishCommitted(periodID string) {
+func (ci *ChannelIndex) publishCommitted(periodID string) {
 	ps := ci.Period(periodID)
 	fresh := make(map[*RepresentationState]map[uint64]struct{})
 	ps.ForEachRep(func(_, _ string, rep *RepresentationState) {
@@ -178,6 +180,24 @@ func (ci *ChannelIndex) PublishCommitted(periodID string) {
 		}
 	})
 	ci.publish(ps, fresh)
+}
+
+// PublishStored publishes a PublishFinished index rebuilt from disk, once its
+// caller can say which of its Representations follow: the disk does not (a
+// track made for trick mode is stored as video), and what follows does not
+// decide where a period starts and ends. follows is asked about every
+// Representation held; text follows whatever it answers, and a nil follows
+// leaves what the commits said.
+//
+// It must run before the index is served, and once: what it publishes is not
+// taken back.
+func (ci *ChannelIndex) PublishStored(follows func(ref RepRef) bool) {
+	if follows != nil {
+		ci.ForEachRep(func(ref RepRef, rep *RepresentationState) { rep.setFollows(follows(ref)) })
+	}
+	for _, id := range ci.PeriodIDs() {
+		ci.publishCommitted(id)
+	}
 }
 
 // publish applies the index's policy to ps after fresh, the segments just
@@ -252,6 +272,13 @@ type RepRef struct {
 	ASID      string
 	RepID     string
 	MediaType string // "" until the first segment of the AdaptationSet commits
+	// Follows is whether the Representation holds nothing up: text, or a
+	// track made for trick mode. It neither sets where a finished recording's
+	// period starts and ends nor takes part in the A/V barrier. Whoever
+	// commits says so, since only the source's description tells a trick-mode
+	// track from the video; a walk reports what was last said, and true for
+	// all text.
+	Follows bool
 }
 
 // ForEachRep calls fn once for every representation in the index, taking the
@@ -272,7 +299,7 @@ func (ci *ChannelIndex) ForEachRep(fn func(ref RepRef, rep *RepresentationState)
 			as.mu.RLock()
 			mediaType := as.mediaType
 			for repID, rep := range as.reps {
-				fn(RepRef{PeriodID: periodID, ASID: asID, RepID: repID, MediaType: mediaType}, rep)
+				fn(RepRef{PeriodID: periodID, ASID: asID, RepID: repID, MediaType: mediaType, Follows: rep.followsAs(mediaType)}, rep)
 			}
 			as.mu.RUnlock()
 		}
@@ -296,7 +323,7 @@ func (ci *ChannelIndex) ForEachRepUntil(fn func(ref RepRef, rep *RepresentationS
 			as.mu.RLock()
 			mediaType := as.mediaType
 			for repID, rep := range as.reps {
-				if !fn(RepRef{PeriodID: periodID, ASID: asID, RepID: repID, MediaType: mediaType}, rep) {
+				if !fn(RepRef{PeriodID: periodID, ASID: asID, RepID: repID, MediaType: mediaType, Follows: rep.followsAs(mediaType)}, rep) {
 					as.mu.RUnlock()
 					ps.mu.RUnlock()
 					return
@@ -474,6 +501,23 @@ type RepresentationState struct {
 	// carriesAudio reports that the segments of this video representation
 	// hold audio too. Only the rebuild of a PublishFinished index sets it.
 	carriesAudio bool
+	// follows is what RepRef.Follows last said of this representation. It is
+	// not on disk: a rebuilt index has it from PublishStored, or, for a live
+	// one, from the first commit.
+	follows bool
+}
+
+func (rs *RepresentationState) setFollows(follows bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.follows = follows
+}
+
+// followsAs is RepRef.Follows for rs in an AdaptationSet of mediaType.
+func (rs *RepresentationState) followsAs(mediaType string) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.follows || mediaType == MediaText
 }
 
 // recordPublished widens the lifetime range to seg and remembers a

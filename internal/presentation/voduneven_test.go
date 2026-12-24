@@ -18,6 +18,7 @@ type unevenTrack struct {
 	shiftMs                    int64
 	untimed, ts                bool
 	back                       int
+	follows                    bool // made for trick mode
 }
 
 // unevenVOD is a DASH channel's VOD over an index of a finished recording
@@ -26,7 +27,7 @@ func unevenVOD(t *testing.T, tracks ...unevenTrack) (Channel, index.Snapshot) {
 	t.Helper()
 	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{})
 	for _, tr := range tracks {
-		ref := index.RepRef{PeriodID: tr.period, ASID: tr.as, RepID: tr.rep, MediaType: tr.mediaType}
+		ref := index.RepRef{PeriodID: tr.period, ASID: tr.as, RepID: tr.rep, MediaType: tr.mediaType, Follows: tr.follows}
 		for n := tr.first; n <= tr.last; n++ {
 			start := int64(n-1)*2000 + tr.shiftMs
 			if tr.back > 0 && n >= tr.back {
@@ -44,9 +45,7 @@ func unevenVOD(t *testing.T, tracks ...unevenTrack) (Channel, index.Snapshot) {
 			ci.Commit(ref, seg)
 		}
 	}
-	for _, id := range ci.PeriodIDs() {
-		ci.PublishCommitted(id)
-	}
+	ci.PublishStored(nil)
 	return Channel{ID: "c1", Index: ci, VOD: true, KeepAll: true}, ci.Snapshot()
 }
 

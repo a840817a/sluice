@@ -76,6 +76,11 @@ type DASHFields struct {
 	// ingest needs every representation's key ID before its first init is
 	// stored. Tasks of one AdaptationSet share the slice; nobody modifies it.
 	ASInits []InitRef
+	// Follows is whether the Representation holds nothing up
+	// (mpd.ParsedAdaptationSet.Follows), which the index is told at the commit
+	// (index.RepRef). An HLS source has only text that does, and the index
+	// knows that by its media type.
+	Follows bool
 	// Time is the segment's MPD time in its timescale, which $Time$
 	// addressing names it by; zero when its MPD does not give it.
 	Time uint64

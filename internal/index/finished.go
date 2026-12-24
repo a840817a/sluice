@@ -13,10 +13,11 @@ package index
 // than half of a segment outside is the measure the A/V barrier matches
 // segments by, and here what keeps a first or last one.
 //
-// Text is published from its start, since a player does not wait for it, up
-// to its last segment that starts before the period's end: further on it
-// would make the recording longer than its audio and video. AdaptationSets of
-// any other type are published whole.
+// A Representation that follows (RepRef.Follows: text, or one made for trick
+// mode) is no part of that audio or video. It is published from its start,
+// since a player does not wait for it, up to its last segment that starts
+// before the period's end: further on it would make the recording longer than
+// its audio and video. AdaptationSets of any other type are published whole.
 //
 // Everything is published of a period that holds only audio or only video,
 // of one whose audio or video does not say where it is (Coverage.Unclear), and
@@ -27,13 +28,17 @@ func (ps *PeriodState) publishFinished() int {
 	type track struct {
 		rep       *RepresentationState
 		mediaType string
+		follows   bool
 		segs      []SegmentState
 	}
 	var tracks []track
 	var video, audio Coverage
 	ps.ForEachRep(func(_, mediaType string, rep *RepresentationState) {
-		tr := track{rep, mediaType, rep.Held()}
+		tr := track{rep, mediaType, rep.followsAs(mediaType), rep.Held()}
 		tracks = append(tracks, tr)
+		if tr.follows {
+			return
+		}
 		switch mediaType {
 		case MediaVideo:
 			video = video.With(CoverageOf(tr.segs))
@@ -51,8 +56,12 @@ func (ps *PeriodState) publishFinished() int {
 		left := map[string]bool{}
 		for i, tr := range tracks {
 			segs := tr.segs
-			switch tr.mediaType {
-			case MediaVideo, MediaAudio:
+			switch {
+			case tr.follows:
+				for n := len(segs) - 1; n >= 0 && segs[n].StartSec() >= end && placed(segs[n]); n-- {
+					segs = segs[:n]
+				}
+			case tr.mediaType == MediaVideo, tr.mediaType == MediaAudio:
 				for len(segs) > 0 && 2*(segs[0].EndSec()-start) < segs[0].EndSec()-segs[0].StartSec() {
 					segs = segs[1:]
 				}
@@ -60,10 +69,6 @@ func (ps *PeriodState) publishFinished() int {
 					segs = segs[:n]
 				}
 				left[tr.mediaType] = left[tr.mediaType] || len(segs) > 0
-			case MediaText:
-				for n := len(segs) - 1; n >= 0 && segs[n].StartSec() >= end && placed(segs[n]); n-- {
-					segs = segs[:n]
-				}
 			}
 			inside[i] = segs
 		}

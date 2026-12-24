@@ -69,6 +69,6 @@ func segmentTask(channelID string, period *imdp.ParsedPeriod, as *imdp.ParsedAda
 		InitRangeEnd:   init.Range.End,
 		Duration:       seg.Duration,
 		Timescale:      seg.Timescale,
-		DASHFields:     queue.DASHFields{ASInits: asInits, Time: seg.Time},
+		DASHFields:     queue.DASHFields{ASInits: asInits, Follows: as.Follows(rep), Time: seg.Time},
 	}
 }

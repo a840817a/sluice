@@ -193,6 +193,7 @@ func (in *Intake) Store(ctx context.Context, task *queue.SegmentTask, data []byt
 	// ASID as the AS key so multiple ASes of the same MediaType are distinct.
 	committed := in.ci.Commit(index.RepRef{
 		PeriodID: task.PeriodID, ASID: task.ASID, RepID: task.RepID, MediaType: task.MediaType,
+		Follows: task.Follows,
 	}, seg)
 
 	// The index has expired what this commit pushed out of the window or the

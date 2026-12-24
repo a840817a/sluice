@@ -326,8 +326,8 @@ with the one on `main` after a change that registers or passes a new type.
   barrier, which in one pass cuts the video where the
   shortest audio ends (`TestIndexPublishesByTheChannelsSourceAndMode` in
   `internal/channel`). `Commit` publishes nothing under `PublishFinished`:
-  call `PublishCommitted` for each period once everything is committed, as
-  the rebuild does (`unevenVOD` in `internal/presentation`).
+  call `PublishStored` once everything is committed, as `publishRebuiltVOD`
+  does after a rebuild (`unevenVOD` in `internal/presentation`).
 - What ends a VOD for a player is its shortest selected track: Shaka 5.3.7
   stalls for good at the end of one that stops more than its buffering goal
   (10 s by default, 30 s on the player page) before the others, and picks a

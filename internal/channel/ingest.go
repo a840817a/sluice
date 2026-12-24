@@ -189,14 +189,34 @@ func publishPolicy(cfg Config) index.PublishPolicy {
 // every format reconstructs fully. On error the index holds what the rebuild
 // read before it failed. lost is told of the files it removes
 // (index.RebuildFromDisk).
+//
+// Nothing of it is published yet: that takes the channel's description
+// (publishRebuiltVOD).
 func rebuildVODIndex(dataDir, id string, lost func(size int64)) (*index.ChannelIndex, error) {
 	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{})
 	return ci, index.RebuildFromDisk(ci, dataDir, id, lost)
 }
 
+// publishRebuiltVOD publishes ci, a VOD index rebuildVODIndex returned, before
+// anything serves it. desc says which Representations hold nothing up; it is
+// nil for an HLS channel, where only text does. It returns the MPD the VOD is
+// described by and the periods that leaves out (dashingest.Description.VOD),
+// both nil without a description.
+func publishRebuiltVOD(ci *index.ChannelIndex, desc *dashingest.Description) (*imdp.ParsedMPD, []string) {
+	var described *imdp.ParsedMPD
+	var warnings []string
+	if desc != nil {
+		// Which periods are held is all VOD reads of the snapshot.
+		described, warnings = desc.VOD(ci.Snapshot())
+	}
+	ci.PublishStored(dashingest.Follows(described))
+	return described, warnings
+}
+
 // restoreIndex rebuilds the channel's segment index from what is already on
-// disk, so a restart resumes instead of re-fetching. lost is told of the files
-// the rebuild removes.
+// disk, so a restart resumes instead of re-fetching. A VOD's is not published
+// yet: restoreVOD does that once it has read the channel's description back.
+// lost is told of the files the rebuild removes.
 //
 // A rebuild failure is logged and not returned: an empty index means the
 // channel re-ingests, which is recoverable, whereas refusing to start leaves it

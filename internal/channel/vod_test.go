@@ -252,7 +252,11 @@ func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string]int{}
-			restoreIndex(channelGatewayConfig(gw, tc.cfg), "ch", tc.cfg, nil).Snapshot().ForEachRep(
+			ci := restoreIndex(channelGatewayConfig(gw, tc.cfg), "ch", tc.cfg, nil)
+			if tc.cfg.IsVOD {
+				publishRebuiltVOD(ci, nil) // restoreVOD's step
+			}
+			ci.Snapshot().ForEachRep(
 				func(ref index.RepRef, published []index.SegmentState) { got[ref.RepID] = len(published) })
 			if !maps.Equal(got, tc.want) {
 				t.Errorf("the restored index serves %v, want %v", got, tc.want)
@@ -279,6 +283,7 @@ func TestVODRunsOnWhereTheVideoCarriesItsOwnAudio(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		publishRebuiltVOD(ci, nil)
 		got := map[string]int{}
 		ci.Snapshot().ForEachRep(func(ref index.RepRef, published []index.SegmentState) { got[ref.RepID] = len(published) })
 		return got

@@ -186,6 +186,27 @@ func (d *Description) VOD(snap index.Snapshot) (*imdp.ParsedMPD, []string) {
 	return &out, warnings
 }
 
+// Follows reports of a stored Representation whether p, an MPD that Live or
+// VOD returned, describes it as one that holds nothing up
+// (mpd.ParsedAdaptationSet.Follows), for index.PublishStored. One that p does
+// not describe does not follow, and a nil p describes none.
+func Follows(p *imdp.ParsedMPD) func(index.RepRef) bool {
+	type key struct{ periodID, asID, repID string }
+	following := make(map[key]bool)
+	if p != nil {
+		for _, period := range p.Periods {
+			for _, as := range period.AdaptationSets {
+				for _, rep := range as.Representations {
+					if as.Follows(rep) {
+						following[key{period.ID, as.ID, rep.ID}] = true
+					}
+				}
+			}
+		}
+	}
+	return func(ref index.RepRef) bool { return following[key{ref.PeriodID, ref.ASID, ref.RepID}] }
+}
+
 // unlistedPeriod describes gateway period id, which final does not list,
 // as VOD does: from the origin MPD saved in its directory, or else as the
 // period of final with the same origin Period ID.

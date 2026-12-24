@@ -30,8 +30,9 @@ func newBarrier(period *PeriodState, overlapTolerance float64) *barrier {
 //     the candidate video segment by >= overlapTolerance.
 //
 // All representations within a publishable slot are published together.
-// AdaptationSets of any other type are not gated: all their committed
-// segments are published. It returns how many segments it published.
+// AdaptationSets of any other type, and those all of whose Representations
+// follow (RepRef.Follows), are not gated: all their committed segments are
+// published. It returns how many segments it published.
 func (b *barrier) checkAndPublish() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -44,14 +45,17 @@ func (b *barrier) checkAndPublish() int {
 	// Gather video and audio AdaptationSets that have at least one committed
 	// segment. ASes with only published/expired segments (e.g. rebuilt history
 	// from a previous session) are excluded so they do not block new segments.
-	// Every other AdaptationSet (text, or a media type the parser could not
-	// tell) takes no part in the barrier: it publishes each segment as soon as
-	// it commits, as under PublishImmediately.
+	// Every other AdaptationSet (one that only follows, as text or trick mode
+	// does, or of a media type the parser could not tell) takes no part in the
+	// barrier: it publishes each segment as soon as it commits, as under
+	// PublishImmediately.
 	var videoASes, audioASes, otherASes []*AdaptationState
 	for _, as := range b.period.adaptationSets {
 		as.mu.RLock()
 		var hasCommitted, hasAny bool
+		following := len(as.reps) > 0
 		for _, rep := range as.reps {
+			following = following && rep.followsAs(as.mediaType)
 			if len(rep.Committed()) > 0 {
 				hasCommitted = true
 			}
@@ -66,10 +70,12 @@ func (b *barrier) checkAndPublish() int {
 		if hasAny && !hasCommitted {
 			continue
 		}
-		switch mediaType {
-		case MediaVideo:
+		switch {
+		case following:
+			otherASes = append(otherASes, as)
+		case mediaType == MediaVideo:
 			videoASes = append(videoASes, as)
-		case MediaAudio:
+		case mediaType == MediaAudio:
 			audioASes = append(audioASes, as)
 		default:
 			otherASes = append(otherASes, as)

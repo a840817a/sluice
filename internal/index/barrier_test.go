@@ -1,6 +1,7 @@
 package index
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -190,5 +191,84 @@ func TestBarrierPublishesNonAVAdaptationSetsOnCommit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A track made for trick mode takes no part in the barrier, whatever its media
+// type: it is published as it is stored, and the audio and the video are
+// published as they are without it, whether it lags them or leads.
+func TestBarrierLeavesFollowingTracksOut(t *testing.T) {
+	v := func(last int) storedTrack { return video("p0", "0", "v0", timed(1, last, 0)) }
+	a := func(last int) storedTrack { return audio("p0", "1", "a0", timed(1, last, 0)) }
+	fv := func(last int) storedTrack { return follows(video("p0", "2", "f0", timed(1, last, 0))) }
+	fa := func(last int) storedTrack { return follows(audio("p0", "2", "f0", timed(1, last, 0))) }
+	for _, tc := range []struct {
+		name    string
+		v, a, f storedTrack
+		// What one pass over all of it publishes, by the last number.
+		wantV, wantA int
+	}{
+		{"it lags", v(4), a(4), fv(1), 4, 4},
+		{"it leads, and does not let the audio through", v(2), a(4), fv(4), 2, 2},
+		{"trick-mode audio lags, and does not hold the video", v(4), a(4), fa(1), 4, 4},
+		{"trick-mode audio leads, and does not let the video through", v(4), a(2), fa(4), 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			last := func(ci *ChannelIndex, tr storedTrack) int {
+				return len(ci.Snapshot().Published(tr.period, tr.as, tr.rep))
+			}
+			once := rebuilt(PublishAVBarrier, []storedTrack{tc.v, tc.a, tc.f})
+			if gotV, gotA := last(once, tc.v), last(once, tc.a); gotV != tc.wantV || gotA != tc.wantA {
+				t.Errorf("in one pass: %d of the video and %d of the audio published, want %d and %d", gotV, gotA, tc.wantV, tc.wantA)
+			}
+			if got := last(once, tc.f); got != len(tc.f.segs) {
+				t.Errorf("in one pass: %d of the trick-mode track published, want all %d", got, len(tc.f.segs))
+			}
+
+			// Segment by segment, as live ingest commits, after every commit.
+			with, without := NewChannelIndex(PublishAVBarrier, Retention{}), NewChannelIndex(PublishAVBarrier, Retention{})
+			for n := 0; n < 4; n++ {
+				for _, tr := range []storedTrack{tc.f, tc.v, tc.a} {
+					if n >= len(tr.segs) {
+						continue
+					}
+					ref := RepRef{PeriodID: tr.period, ASID: tr.as, RepID: tr.rep, MediaType: tr.mediaType, Follows: tr.follows}
+					with.Commit(ref, tr.segs[n])
+					if tr.follows {
+						if got := last(with, tr); got != n+1 {
+							t.Errorf("segment %d of the trick-mode track: %d published at its commit", n+1, got)
+						}
+						continue
+					}
+					without.Commit(ref, tr.segs[n])
+					for _, av := range []storedTrack{tc.v, tc.a} {
+						if got, want := last(with, av), last(without, av); got != want {
+							t.Errorf("after %s %d: %d of %s published, %d without the trick-mode track", tr.rep, n+1, got, av.rep, want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// A live index rebuilt from disk takes a trick-mode track for video, and its
+// first commit puts that right: what the barrier held of it is published.
+func TestFirstCommitSaysThatARebuiltTrackFollows(t *testing.T) {
+	ci := rebuilt(PublishAVBarrier, []storedTrack{
+		video("p0", "0", "v0", timed(1, 4, 0)), audio("p0", "1", "a0", timed(1, 4, 0)), video("p0", "2", "f0", timed(1, 8, 0)),
+	})
+	published := func(as, rep string) []int { return numbers(ci.Snapshot().Published("p0", as, rep)) }
+	if got := published("2", "f0"); !reflect.DeepEqual(got, nos(1, 4)) {
+		t.Fatalf("rebuilt: f0 publishes %v, want 1 to 4 as video does", got)
+	}
+	ci.Commit(RepRef{PeriodID: "p0", ASID: "2", RepID: "f0", MediaType: MediaVideo, Follows: true}, timed(9, 9, 0)[0])
+	if got := published("2", "f0"); !reflect.DeepEqual(got, nos(1, 9)) {
+		t.Errorf("after its commit f0 publishes %v, want 1 to 9", got)
+	}
+	for _, rep := range []struct{ as, id string }{{"0", "v0"}, {"1", "a0"}} {
+		if got := published(rep.as, rep.id); !reflect.DeepEqual(got, nos(1, 4)) {
+			t.Errorf("%s publishes %v, want 1 to 4", rep.id, got)
+		}
 	}
 }

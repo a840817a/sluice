@@ -45,6 +45,22 @@ func TestSegmentTask(t *testing.T) {
 			},
 		},
 		{
+			name: "a track made for trick mode",
+			mpd: wrap(`<AdaptationSet mimeType="video/mp4"><EssentialProperty schemeIdUri="http://dashif.org/guidelines/trickmode" value="0"/><SegmentTemplate timescale="10" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/t$Time$.m4s"><SegmentTimeline><S t="100" d="20" r="2"/></SegmentTimeline></SegmentTemplate>
+<Representation id="v0" bandwidth="1"/></AdaptationSet>`),
+			pick: func(a *imdp.Addressing) (imdp.Segment, imdp.Location) {
+				segs, _ := a.Segments(planNow)
+				init, _ := a.Init()
+				return segs[1], init
+			},
+			want: queue.SegmentTask{
+				ChannelID: "ch", PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: "video", SegNo: 2,
+				URL: "https://cdn1.test/v0/t120.m4s", FallbackURLs: []string{"https://cdn2.test/v0/t120.m4s"},
+				InitURL: "https://cdn1.test/v0/init.mp4", Duration: 20, Timescale: 10,
+				DASHFields: queue.DASHFields{ASInits: asInits, Follows: true, Time: 120},
+			},
+		},
+		{
 			name: "list",
 			mpd: wrap(`<AdaptationSet mimeType="audio/mp4"><Representation id="a0" bandwidth="1">
 <SegmentList timescale="1" duration="2" startNumber="1"><Initialization sourceURL="a0/init.mp4" range="0-99"/><SegmentURL media="s1.m4s"/><SegmentURL media="s2.m4s" mediaRange="10-19"/></SegmentList>
