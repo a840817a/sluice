@@ -364,6 +364,11 @@ with the one on `main` after a change that registers or passes a new type.
   1010, not the 1003 of the error that follows. A change to a limit on a
   segment needs a run on a link under a fifth of the bitrate, where one
   segment takes longer than 30 s.
+- ffmpeg's DASH muxer can end an audio track with a segment of one or two
+  frames (0.03 s; seen for an audio shorter than the video muxed with it).
+  Player-test a change to where an audio runs out (`audioEnd` in
+  `static/player/supply.mjs`) with such a track and with one whose last
+  segment is whole.
 - A manifest that lists as live (a live channel, and a live source that
   ended, until its VOD) lists nothing of a period while only its audio or
   only its video holds a segment, for the first 10 s stored, and then lists

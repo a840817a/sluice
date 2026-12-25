@@ -35,6 +35,8 @@ export function createSupply({ player, video }) {
     // its next segment starts more than shortBy seconds later, or there is
     // none and the video lasts that much longer. null otherwise, and with
     // fewer than two audio tracks or no playing variant with an audio index.
+    // With audio buffered, the next segment is the first of the list that
+    // starts no earlier than a millisecond before that end.
     // The end Shaka gives a segment is taken when no buffered audio range
     // starts at or before the playhead (beyond the end of an HLS audio): Shaka
     // stretches the last segment of a DASH Period to the Period's end.
@@ -48,7 +50,7 @@ export function createSupply({ player, video }) {
       let next = video.duration;
       for (const segment of segments) {
         const start = segment.getStartTime();
-        if (buffered ? start >= end - 0.1 : start > at) { next = start; break; }
+        if (buffered ? start >= end - 0.001 : start > at) { next = start; break; }
         if (!buffered) end = segment.getEndTime();
       }
       return end !== null && next - end > shortBy ? end : null;

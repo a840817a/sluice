@@ -1890,8 +1890,8 @@ test('the supply says where the playing audio runs out', async t => {
     ['no segment further on', references([0, 10]), 10],
     ['the next one ten seconds further on', references([0, 10], [20, 100]), null],
     ['the next one further than that', references([0, 10], [20.001, 100]), 10],
-    ['a next segment that starts just before the end of what is buffered', references([0, 10], [9.901, 100]), null],
-    ['one that starts earlier than that is not the next', references([0, 10], [9.899, 100]), 10],
+    ['a next segment that starts half a millisecond before the end of what is buffered', references([0, 10], [9.9995, 100]), null],
+    ['one that starts two milliseconds before it is not the next', references([0, 10], [9.998, 100]), 10],
   ]) assert.equal(audio(segments), want, what);
   assert.equal(audio(references([0, 10]), [{ start: 0, end: 10 }, { start: 15, end: 30 }]), 10, 'what starts ahead of the playhead is not counted');
   // Beyond the end of an HLS audio nothing is buffered, and the segments say where it ends.
@@ -1919,6 +1919,17 @@ test('the supply says where the playing audio runs out', async t => {
     assert.equal(h.supply.audioEnd(10), null, what);
   }
   assert.equal(h.warned().length, 0, 'what is not there is no failure');
+});
+
+test('an audio whose last segment is a few hundredths of a second runs out where it is buffered to', async t => {
+  // An encoder may end a track with a segment of one or two audio frames. The
+  // times are those of a real one: Shaka stretches its end to the video's.
+  const h = await supplyOf(t);
+  h.video.currentTime = 29.43;
+  h.player.manifest = { variants: [{ id: 7, audio: { segmentIndex: references([0, 28.032], [28.032, 29.888], [29.888, 100]) } }] };
+  h.player.buffered = { audio: [{ start: 0, end: 29.909333 }], video: [] };
+  assert.equal(h.supply.audioEnd(10), 29.909333);
+  assert.equal(h.warned().length, 0);
 });
 
 test('the supply says where the list ends once all of it is buffered or behind the playhead', async t => {
