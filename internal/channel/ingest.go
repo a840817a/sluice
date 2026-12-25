@@ -198,19 +198,16 @@ func rebuildVODIndex(dataDir, id string, lost func(size int64)) (*index.ChannelI
 }
 
 // publishRebuiltVOD publishes ci, a VOD index rebuildVODIndex returned, before
-// anything serves it. desc says which Representations hold nothing up; it is
-// nil for an HLS channel, where only text does. It returns the MPD the VOD is
-// described by and the periods that leaves out (dashingest.Description.VOD),
-// both nil without a description.
-func publishRebuiltVOD(ci *index.ChannelIndex, desc *dashingest.Description) (*imdp.ParsedMPD, []string) {
+// anything serves it. desc says which Representations hold nothing up, in
+// the MPD it describes the VOD by (dashingest.Description.VOD); it is nil for
+// an HLS channel, where only text does.
+func publishRebuiltVOD(ci *index.ChannelIndex, desc *dashingest.Description) {
 	var described *imdp.ParsedMPD
-	var warnings []string
 	if desc != nil {
 		// Which periods are held is all VOD reads of the snapshot.
-		described, warnings = desc.VOD(ci.Snapshot())
+		described, _ = desc.VOD(ci.Snapshot())
 	}
 	ci.PublishStored(dashingest.Follows(described))
-	return described, warnings
 }
 
 // restoreIndex rebuilds the channel's segment index from what is already on

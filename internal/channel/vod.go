@@ -155,13 +155,31 @@ func recordPlaybackWarnings(rt *channelRuntime, warnings []string) {
 	rt.vod.recordWarnings(playbackWarnings, warnings)
 }
 
-// recordVODWarnings logs a VOD transition attempt's warnings of group g and
-// publishes them in the channel status.
-func recordVODWarnings(rt *channelRuntime, g vodWarningGroup, warnings []string) {
+// logVODWarnings logs each of warnings as a VOD transition step that failed.
+func logVODWarnings(rt *channelRuntime, warnings []string) {
 	for _, w := range warnings {
 		slog.Warn("VOD transition step failed", "channel", rt.ID, "warning", w)
 	}
+}
+
+// recordVODWarnings logs warnings (logVODWarnings) and publishes them in the
+// channel status as group g.
+func recordVODWarnings(rt *channelRuntime, g vodWarningGroup, warnings []string) {
+	logVODWarnings(rt, warnings)
 	rt.vod.recordWarnings(g, warnings)
+}
+
+// recordCapture puts in the runtime what a says of the VOD: manifests as the
+// manifest group of its warnings, a's playback warnings as theirs
+// (recordPlaybackWarnings, which logs them), and the MPD a describes the VOD
+// by, when it has one. It does not log manifests: publishVOD and restoreVOD
+// do, each in its own words, before they call it.
+func recordCapture(rt *channelRuntime, a vodArtifacts, manifests []string) {
+	rt.vod.recordWarnings(manifestWarnings, manifests)
+	recordPlaybackWarnings(rt, a.playbackWarnings)
+	if a.originMPD != nil {
+		rt.vod.setMPD(a.originMPD)
+	}
 }
 
 // vodPublication is one of the ways a channel's VOD is published from disk.
@@ -303,24 +321,17 @@ func (m *Manager) publishVOD(ctx context.Context, rt *channelRuntime, kind vodPu
 	switch kind {
 	case publishFirst:
 		recordVODWarnings(rt, transitionWarnings, warnings)
-		recordVODWarnings(rt, manifestWarnings, manifests)
-		recordPlaybackWarnings(rt, a.playbackWarnings)
+		logVODWarnings(rt, manifests)
 	case publishRefetched:
 		for _, w := range manifests {
 			slog.Warn("VOD republished after fetching withheld segments: "+w, "channel", rt.ID)
 		}
-		rt.vod.recordWarnings(manifestWarnings, manifests)
-		recordPlaybackWarnings(rt, a.playbackWarnings)
 	case publishConverted:
 		for _, w := range manifests {
 			slog.Warn("VOD republished after conversion: "+w, "channel", rt.ID)
 		}
-		rt.vod.recordWarnings(manifestWarnings, manifests)
-		recordPlaybackWarnings(rt, a.playbackWarnings)
 	}
-	if a.originMPD != nil {
-		rt.vod.setMPD(a.originMPD)
-	}
+	recordCapture(rt, a, manifests)
 	switch kind {
 	case publishFirst:
 		rt.enterVOD(vodCI, true)
@@ -359,41 +370,40 @@ func (m *Manager) publishVOD(ctx context.Context, rt *channelRuntime, kind vodPu
 
 // restoreVOD brings rt back up in VOD from what its transition persisted,
 // without a new transition, and returns the mode the runtime starts in. It
-// reads the origin MPD back, puts every period the index restored from disk
-// holds back into that MPD (dashingest.Description.VOD), publishes the index as
-// that describes it (publishRebuiltVOD), and serves it as the VOD index, in
-// that order. An HLS channel's description comes back with its watcher
+// calls, in this order: restoreOriginMPD; publishRebuiltVOD on the index
+// restored from disk, with the channel's description; when restoreOriginMPD
+// returned no error, vodAsset.capture on that index, which publishVOD calls
+// too; and when capture returned none either, recordCapture with its result
+// and enterVOD. It does not call the capture's persistDASHManifests or
+// writeOptional. An HLS channel's description comes back with its watcher
 // (hlsingest.NewWatcher).
 //
 // A DASH channel whose saved origin MPD cannot be read has nothing to
 // describe its stored media from: it starts VOD failed, with the reason as
 // its VOD warning, for an operator to retry (ADR-0012). Its index is published
-// all the same, by media type alone.
+// all the same, by media type alone. An error from capture takes the branch
+// an error from restoreOriginMPD takes.
 func (m *Manager) restoreVOD(rt *channelRuntime) ChannelMode {
 	err := m.vod.restoreOriginMPD(rt)
-	merged, warnings := publishRebuiltVOD(rt.liveIndex, rt.description())
+	publishRebuiltVOD(rt.liveIndex, rt.description())
+	var a vodArtifacts
+	if err == nil {
+		a, err = m.vod.capture(rt, rt.liveIndex)
+	}
 	if err != nil {
 		recordVODWarnings(rt, transitionWarnings, []string{"restore VOD: " + err.Error()})
 		slog.Warn("channel restored VOD failed", "id", rt.ID, "err", err)
 		return ModeVODFailed
 	}
 	rt.vod.recordWarnings(transitionWarnings, nil)
+	for _, w := range a.periodWarnings {
+		slog.Warn("VOD restore: "+w, "channel", rt.ID)
+	}
+	recordCapture(rt, a, a.periodWarnings)
 	// A restored VOD channel is complete by definition: nothing further will
 	// be ingested, and what is on disk is the whole asset. Saying so lets the
 	// admin page render "finished" rather than an empty progress bar.
 	rt.enterVOD(rt.liveIndex, false)
-
-	if rt.watcher != nil {
-		for _, w := range warnings {
-			slog.Warn("VOD restore: "+w, "channel", rt.ID)
-		}
-		rt.vod.recordWarnings(manifestWarnings, warnings)
-		rt.vod.setMPD(merged)
-	}
-	if vod := rt.VODIndex(); vod != nil {
-		sv := rt.servingAs(ModeVOD, vod)
-		recordPlaybackWarnings(rt, m.vod.render.VODPlaybackWarnings(sv.Channel, vod.Snapshot()))
-	}
 
 	slog.Info("channel restored in VOD mode", "id", rt.ID)
 	return ModeVOD
