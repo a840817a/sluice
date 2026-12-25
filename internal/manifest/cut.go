@@ -335,9 +335,9 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 	// What is stored of the video, and of the audio.
 	type extent struct {
 		named, stored bool
-		start         float64 // where its earliest first segment starts
-		held          float64 // the media of the Representation that holds most, in seconds
-		left          bool    // a Representation holds a segment from the common start on
+		segs          [][]index.SegmentState // of each Representation that holds any
+		held          float64                // the media of the Representation that holds most, in seconds
+		left          bool                   // a Representation holds a segment from the common start on
 	}
 	var video, audio extent
 	of := make(map[repKey]*extent)
@@ -364,9 +364,7 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 			if !timed(segs) {
 				return
 			}
-			if start := segs[0].StartSec(); !e.stored || start < e.start {
-				e.start = start
-			}
+			e.segs = append(e.segs, segs)
 			var held float64
 			for _, seg := range segs {
 				held += seg.EndSec() - seg.StartSec()
@@ -378,12 +376,11 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 		return
 	}
 
-	// Where both start, and how many leading segments of each member lie
-	// before it.
-	start := video.start
-	if !video.stored || audio.stored && audio.start > start {
-		start = audio.start
-	}
+	// Where both start (index.CommonStartOf), and how many leading segments
+	// of each member lie before it.
+	together := index.CommonStartOf(video.segs, audio.segs)
+	start := together.At
+	video.left, audio.left = together.From[0], together.From[1]
 	leading := make(map[repKey]int)
 	for _, m := range members {
 		segs := lists[m.key].segs
@@ -392,9 +389,6 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 			n++
 		}
 		leading[m.key] = n
-		if e := of[m.key]; e != nil && n < len(segs) {
-			e.left = true
-		}
 	}
 
 	if video.left && audio.left {

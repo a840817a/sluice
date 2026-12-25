@@ -52,6 +52,10 @@ _Avoid_: Timeline, offset, start time
 The time of a Period that a Representation holds media for, or all its audio or all its video together: from where the first of it starts to where the last of it ends, whatever is missing between. It is unclear where the media does not itself say where it lies, as in MPEG-TS, or where its time goes back.
 _Avoid_: Extent, span, length
 
+**Common start**:
+Where the audio and the video of a Period have both started: the later of where each starts, each taken as all its Representations together, without the Following ones.
+_Avoid_: Sync point, join point, meeting point
+
 **Representation**:
 One encoded track of a stream at one quality: a DASH Representation, an HLS variant, or an HLS audio or subtitle rendition.
 _Avoid_: Rep (outside code), variant, rendition, track
