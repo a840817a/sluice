@@ -182,17 +182,11 @@ func (w *Watcher) awaitsTrackLocked(snap index.Snapshot, periodID string, now ti
 		together = max(together, first)
 	}
 	for _, segs := range published {
-		if !slices.ContainsFunc(segs, func(s index.SegmentState) bool { return startsFrom(s, together) }) {
+		if !slices.ContainsFunc(segs, func(s index.SegmentState) bool { return s.MostlyFrom(together) }) {
 			return true
 		}
 	}
 	return false
-}
-
-// startsFrom reports whether s belongs to what starts at media second start:
-// at least half of it lies after that, as the manifest has it.
-func startsFrom(s index.SegmentState, start float64) bool {
-	return 2*(s.EndSec()-start) >= s.EndSec()-s.StartSec()
 }
 
 func untimed(s index.SegmentState) bool { return s.Timescale == 0 }
@@ -225,7 +219,7 @@ func (w *Watcher) measurePeriodLocked(periodID string) (hlsdesc.LiveStart, bool)
 	media := together
 	for _, edge := range w.liveEdges[periodID] {
 		for _, s := range w.timedSegments(periodID, edge.v) {
-			if startsFrom(s, together) {
+			if s.MostlyFrom(together) {
 				media = min(media, s.StartSec())
 			}
 		}

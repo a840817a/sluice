@@ -73,6 +73,18 @@ func (s *SegmentState) EndSec() float64 {
 	return float64(s.EndPTS) / float64(s.Timescale)
 }
 
+// MostlyFrom reports whether at least half of s lies after second start:
+// twice what lies after it is no less than the length of s.
+func (s *SegmentState) MostlyFrom(start float64) bool {
+	return 2*(s.EndSec()-start) >= s.EndSec()-s.StartSec()
+}
+
+// MostlyUntil reports whether at least half of s lies before second end:
+// twice what lies before it is no less than the length of s.
+func (s *SegmentState) MostlyUntil(end float64) bool {
+	return 2*(end-s.StartSec()) >= s.EndSec()-s.StartSec()
+}
+
 // ChannelIndex is the top-level index for one channel.
 // It is safe for concurrent use.
 type ChannelIndex struct {

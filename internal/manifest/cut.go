@@ -436,7 +436,7 @@ func startsBefore(seg index.SegmentState, start float64, follows bool) bool {
 	if follows {
 		return seg.EndSec() <= start
 	}
-	return 2*(seg.EndSec()-start) < seg.EndSec()-seg.StartSec()
+	return !seg.MostlyFrom(start)
 }
 
 // member is one Representation of a Period, as serveRun sees it.
