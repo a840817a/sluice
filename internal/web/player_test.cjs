@@ -1623,32 +1623,377 @@ test('a touch that reveals the controls keeps the bars out of its way until it t
 });
 
 
-// standstill.mjs: how long playback stands still, on its own.
-test('standstill counts from the look that first saw the place, and waits longer after each reload', async () => {
+// standstill.mjs: what a playhead that stands still means, on its own. The
+// video, the clock, the link watch and the supply are plain values.
+async function judged() {
   const { createStandstill } = await import('./static/player/standstill.mjs');
-  const video = { paused: false, ended: false, seeking: false, currentTime: 5 };
-  let time = 0, held = false, playsOn = 0;
-  const s = createStandstill({ video, held: () => held, now: () => time, onPlaysOn: () => playsOn++ });
-  const after = ms => { time += ms; return s.look(); };
-  const stuckAfter = () => { for (let ms = 0; ms <= 60000; ms += 1000) { if (s.isStuck()) return ms; time += 1000; } return null; };
-  assert.deepEqual([s.look(), after(3000), after(3000)], [0, 3000, 6000]);
-  held = true; assert.equal(after(5000), 0, 'held');
-  held = false; assert.equal(after(0), 11000, 'the time counted while it was held');
-  video.paused = true; assert.equal(after(0), 0);
-  video.paused = false; assert.equal(after(0), 0, 'a pause seen starts it again');
-  video.ended = true; assert.equal(after(9000), 0);
-  video.ended = false;
+  const facts = { ahead: 0, owes: false, listedEnd: null };
+  const h = { facts, time: 0, held: false, playsOn: 0, listed: 0,
+    video: { paused: false, ended: false, seeking: false, currentTime: 50, duration: 1000 } };
+  h.s = createStandstill({
+    video: h.video, held: () => h.held, now: () => h.time, onPlaysOn: () => h.playsOn++,
+    link: { owes: () => facts.owes },
+    supply: { ahead: () => facts.ahead, listedEnd: () => { h.listed++; return facts.listedEnd; } },
+  });
+  h.judge = more => h.s.judge({ live: false, open: true, audioEnd: null, needs: 10, ...more });
+  // The verdict that many milliseconds later.
+  h.after = (ms, more) => { h.time += ms; return h.judge(more); };
+  // How long from a first look until the playhead counts as stuck.
+  h.stuckAfter = () => { for (let ms = 0; ms <= 60000; ms += 1000) { if (h.judge() === 'stuck') return ms; h.time += 1000; } return null; };
+  return h;
+}
+
+test('standstill counts from the look that first saw the place, and waits longer after each reload', async () => {
+  const h = await judged(), { s, video } = h;
+  const look = ms => { h.time += ms; s.noticed(); };
+  look(0);
+  assert.deepEqual([h.after(3000), h.after(3000), h.after(1999), h.after(1)], [null, null, null, 'stuck']);
+  s.reset(); look(0); look(6000);
+  h.held = true; assert.equal(h.after(5000), null, 'held');
+  h.held = false; assert.equal(h.after(0), 'stuck', 'the time counted while it was held');
+  s.reloading(); // sixteen seconds now, of which eleven have passed
+  assert.deepEqual([h.after(4999), h.after(1)], [null, 'stuck'], 'all of the time counted while it was held');
+  video.paused = true; assert.equal(h.after(0), null, 'paused');
+  video.paused = false; assert.equal(h.after(0), null, 'a pause seen starts it again');
+  assert.deepEqual([h.after(15999), h.after(1)], [null, 'stuck']);
+  video.ended = true; assert.equal(h.after(9000), null);
+  video.ended = false; s.reset();
   // A computer that slept between two looks while it played is not stuck.
-  s.look(); video.currentTime = 6; assert.equal(after(3600000), 0);
-  for (const want of [8000, 16000, 30000, 30000]) { assert.equal(stuckAfter(), want); s.reloading(); s.restart(); }
+  look(0); video.currentTime = 51; assert.equal(h.after(3600000), null);
+  for (const want of [8000, 16000, 30000, 30000]) { assert.equal(h.stuckAfter(), want); s.reloading(); s.restart(); }
   // Moving for less than eight seconds, or by a seek, is not playing on.
-  s.look(); video.currentTime += 7; after(7000);
-  video.seeking = true; video.currentTime += 500; after(60000); video.seeking = false;
-  video.currentTime += 300; after(500);
-  assert.deepEqual([playsOn, stuckAfter()], [0, 30000]);
-  video.currentTime += 1; after(1000);
-  assert.deepEqual([playsOn, stuckAfter()], [1, 8000]);
-  s.reloading(); s.reset(); assert.equal(stuckAfter(), 8000);
+  look(0); video.currentTime += 7; look(7000);
+  video.seeking = true; video.currentTime += 500; look(60000); video.seeking = false;
+  video.currentTime += 300; look(500);
+  assert.deepEqual([h.playsOn, h.stuckAfter()], [0, 30000]);
+  video.currentTime += 1; look(1000);
+  assert.deepEqual([h.playsOn, h.stuckAfter()], [1, 8000]);
+  s.reloading(); s.reset(); assert.equal(h.stuckAfter(), 8000);
+});
+
+test('the audio that ran out is told after two seconds, whether or not anything else may be judged', async () => {
+  const h = await judged();
+  h.video.currentTime = 9;
+  const over = { audioEnd: 10, open: false };
+  assert.deepEqual([h.judge(over), h.after(1999, over), h.after(1, over), h.after(60000, over)], [null, null, 'audioOver', 'audioOver']);
+  assert.equal(h.after(0, { audioEnd: 10 }), 'audioOver', 'before the network and before stuck');
+  h.facts.owes = true;
+  assert.equal(h.after(0, { audioEnd: 10 }), 'audioOver');
+  h.held = true;
+  assert.equal(h.after(0, over), null, 'held');
+  h.held = false; h.video.paused = true;
+  assert.equal(h.after(0, over), null, 'paused');
+  // More than a second before that end is an ordinary standstill, and while
+  // nothing may be judged it is not looked at.
+  const before = await judged();
+  before.video.currentTime = 8.999;
+  assert.deepEqual([before.judge(over), before.after(60000, over)], [null, null]);
+  assert.equal(before.after(0, { audioEnd: 10 }), null, 'the first look');
+  assert.equal(before.after(8000, { audioEnd: 10 }), 'stuck');
+});
+
+test('nothing is looked at while no stream is open or a reload is due', async () => {
+  const h = await judged();
+  h.facts.owes = true;
+  assert.deepEqual([h.judge({ open: false }), h.after(60000, { open: false })], [null, null]);
+  h.facts.owes = false;
+  assert.equal(h.after(0), null, 'the first look');
+  assert.equal(h.after(8000, { open: false }), null);
+  assert.equal(h.after(0), 'stuck');
+});
+
+test('the network is waited for before the playhead counts as stuck', async () => {
+  const h = await judged();
+  h.facts.owes = true; h.facts.ahead = 9.999;
+  assert.equal(h.judge(), null, 'it has not stood yet');
+  assert.equal(h.after(60000), 'link', 'however long it has stood');
+  h.facts.owes = false;
+  assert.equal(h.after(60000), null, 'the time counts from here');
+  assert.deepEqual([h.after(7999), h.after(1)], [null, 'stuck']);
+  h.facts.owes = true;
+  assert.equal(h.after(0, { needs: 9.999 }), 'stuck', 'enough ahead to play on');
+  h.facts.ahead = 1.999;
+  assert.equal(h.after(0, { needs: 2 }), 'link');
+  // The look after a 'link' has no place to compare and asks nothing, unless
+  // a notice came in between.
+  const next = () => h.after(2000, { needs: 2 });
+  assert.deepEqual([next(), next(), next()], [null, 'link', null]);
+  assert.equal(next(), 'link');
+  h.s.noticed();
+  assert.deepEqual([next(), next()], ['link', null]);
+});
+
+test('a live source that lists nothing more is waited for while the playhead stands there', async () => {
+  const h = await judged(), live = { live: true };
+  h.facts.listedEnd = 52;
+  assert.deepEqual([h.judge(live), h.after(7999, live)], [null, null]);
+  assert.equal(h.listed, 0, 'the list is read once the playhead is stuck');
+  assert.equal(h.after(1, live), 'source');
+  // While it waits the source is asked at every look, held or not.
+  assert.deepEqual([h.after(2000, live), h.after(2000, live)], ['source', 'source']);
+  h.held = true;
+  assert.equal(h.after(2000, live), 'source');
+  h.held = false;
+  h.facts.listedEnd = null;
+  assert.equal(h.after(2000, live), null, 'there is more, which is not stuck yet');
+  h.facts.listedEnd = 54;
+  assert.equal(h.after(0, live), null, 'more is listed at the same place: it no longer waits');
+  assert.deepEqual([h.after(7999, live), h.after(1, live)], [null, 'stuck']);
+  h.facts.listedEnd = 52;
+  assert.equal(h.after(0, live), 'source', 'nothing more than it waited at');
+  // Another place is waited at anew, whatever was listed before.
+  h.video.currentTime = 53; h.facts.listedEnd = 60;
+  assert.deepEqual([h.after(2000, live), h.after(8000, live)], [null, 'source']);
+  // After a 'source' the time counts from the next look.
+  h.facts.listedEnd = 62;
+  assert.deepEqual([h.after(0, live), h.after(7999, live), h.after(1, live)], [null, null, 'stuck']);
+  const vod = await judged();
+  vod.facts.listedEnd = 52;
+  vod.judge();
+  assert.deepEqual([vod.after(8000), vod.listed], ['stuck', 0], 'a VOD has no source to wait for');
+});
+
+test('a VOD that stands at its very end is not stuck there, a live stream is', async () => {
+  for (const [live, duration, at, want] of [
+    [false, 100, 99.501, null], [false, 100, 99.5, 'stuck'], [true, 100, 99.9, 'stuck'],
+    [false, NaN, 99.9, 'stuck'], [false, Infinity, 99.9, 'stuck'],
+  ]) {
+    const h = await judged();
+    h.video.duration = duration; h.video.currentTime = at;
+    h.judge({ live });
+    assert.equal(h.after(8000, { live }), want, `${live} ${duration} ${at}`);
+  }
+});
+
+test('the spinner is called for once the playhead has stood for a second, whatever was restarted', async () => {
+  const h = await judged(), { s, video } = h;
+  const shows = ms => { h.time += ms; return s.shows(); };
+  assert.deepEqual([shows(0), shows(999), shows(1)], [false, false, true]);
+  h.held = true; assert.equal(shows(0), false, 'held');
+  h.held = false; s.restart(); assert.equal(shows(0), true);
+  s.reset(); assert.equal(shows(0), true);
+  video.currentTime = 51;
+  assert.deepEqual([shows(0), shows(999), shows(1)], [false, false, true], 'it moved');
+  video.paused = true; assert.equal(shows(5000), false);
+  video.paused = false; assert.deepEqual([shows(999), shows(1)], [false, true], 'a pause starts the second again');
+  video.ended = true; assert.equal(shows(5000), false);
+  video.ended = false; assert.equal(shows(999), false);
+  // It has a stopwatch of its own: asking it starts none for the verdict.
+  assert.equal(h.after(60000), null);
+});
+
+// What playback does about each verdict.
+test('playback tells of an audio that ran out, shows that it waits for the network or a source, and reloads a stuck stream', async t => {
+  const ran = await harness(t);
+  shortAudio(ran.player);
+  await ran.playback.start();
+  ran.video.currentTime = 9.97;
+  await ran.clock.advance(4000);
+  assert.deepEqual([ran.state().audioOver, ran.player.unloads], [true, 0], 'audioOver');
+
+  // 'link': a buffering that ends has taken the spinner away just before the
+  // look, and the playhead moved too lately for the 500 ms watch to say so.
+  const owed = await standing(t, { ahead: 5 });
+  owed.player.request(SEGMENT, segmentRequest());
+  await owed.clock.advance(2900); // 3.9 s
+  owed.video.currentTime = 36;
+  owed.player.emit('buffering', { buffering: true });
+  owed.player.emit('buffering', { buffering: false });
+  assert.equal(owed.state().busy, false);
+  await owed.clock.advance(100);
+  assert.deepEqual([owed.state().busy, owed.player.unloads], [true, 0], 'link');
+  const said = owed.events.length;
+  await owed.clock.advance(8000);
+  assert.deepEqual([owed.events.length, owed.player.unloads], [said, 0], 'a spinner that shows is not asked for again while the network is waited for');
+
+  // 'source': each verdict is a look, from which what is listed next is given
+  // its eight seconds.
+  const source = await harness(t, { live: true });
+  await source.playback.start(); await source.clock.advance(1000);
+  source.video.currentTime = 94.4; lists(source, 96);
+  await source.clock.advance(19000); // 20 s: waiting since the look at 10 s
+  assert.deepEqual([source.state().busy, source.player.unloads, source.video.currentTime], [true, 0, 94.4], 'source');
+  lists(source, 98, { buffered: 96 });
+  await source.clock.advance(7999);
+  assert.equal(source.video.currentTime, 94.4);
+  await source.clock.advance(1);
+  assert.equal(source.video.currentTime, 99.5, 'eight seconds after the last look that waited, at 20 s');
+
+  const stuck = await standing(t, { ahead: 5 });
+  await stuck.clock.advance(2000);
+  assert.equal(stuck.state().busy, true);
+  const told = stuck.events.length;
+  await stuck.clock.advance(3000);
+  assert.equal(stuck.events.length, told, 'a spinner that shows is not asked for again');
+  await reloaded(stuck, 'stuck');
+});
+
+test('the goal of a VOD is set before the look that judges it', async t => {
+  const h = await harness(t);
+  shortAudio(h.player, { ends: 90 });
+  h.player.startVariants = () => {};
+  await h.playback.start();
+  h.video.currentTime = 4; h.video.buffered = timeRanges([0, 9]);
+  h.player.request(SEGMENT, segmentRequest());
+  await h.clock.advance(9000);
+  // The audio turns out short: from the next look on, five seconds ahead are
+  // enough to play on, so the segment on its way explains nothing any more.
+  shortAudio(h.player);
+  await h.clock.advance(6999);
+  assert.deepEqual([rebufferingGoal(h), h.player.unloads], [0.5, 0]);
+  await h.clock.advance(1);
+  assert.equal(h.player.unloads, 1, 'eight seconds from the last look the network explained, at 8 s');
+});
+
+// supply.mjs: what there is to play around the playhead, on its own.
+const supplyModule = import('./static/player/supply.mjs');
+// Segments from [start, end] pairs, as a segmentIndex gives them.
+const references = (...pairs) => pairs.map(([start, end]) => ({ getStartTime: () => start, getEndTime: () => end }));
+// The supply of a fake player that plays variant 7 of a video of 100 s, and
+// what console.warn was told.
+async function supplyOf(t) {
+  const { createSupply } = await supplyModule;
+  const warn = t.mock.method(console, 'warn', () => {});
+  const player = new Player(), video = new Video();
+  player.tracks = [{ id: 7, active: true }];
+  player.audioTracks = [audioTrack('es'), audioTrack('en')];
+  return { player, video, warned: () => warn.mock.calls, supply: createSupply({ player, video }) };
+}
+
+test('the supply says how many seconds are buffered ahead of the playhead', async t => {
+  const h = await supplyOf(t);
+  h.video.currentTime = 10;
+  for (const [what, ranges, want] of [
+    ['nothing buffered', [], 0],
+    ['around the playhead', [[0, 25]], 15],
+    ['a range that starts just ahead of it', [[10.0999, 15]], 5],
+    ['a range that starts further ahead', [[10.1001, 15]], 0],
+    ['a range that ends at it', [[0, 10]], 0],
+    ['a range behind it', [[0, 9.999]], 0],
+    ['the second range', [[0, 4], [8, 14]], 4],
+  ]) {
+    h.video.buffered = timeRanges(...ranges);
+    assert.equal(h.supply.ahead(), want, what);
+  }
+  assert.equal(h.warned().length, 0);
+});
+
+test('the supply says where the playing audio runs out', async t => {
+  const h = await supplyOf(t);
+  const audio = (segments, buffered = [{ start: 0, end: 10 }]) => {
+    h.player.manifest = { variants: [{ id: 8, audio: { segmentIndex: references([0, 100]) } }, { id: 7, audio: { segmentIndex: segments } }] };
+    h.player.buffered = { audio: buffered, video: [] };
+    return h.supply.audioEnd(10);
+  };
+  h.video.currentTime = 4;
+  for (const [what, segments, want] of [
+    ['no segment further on', references([0, 10]), 10],
+    ['the next one ten seconds further on', references([0, 10], [20, 100]), null],
+    ['the next one further than that', references([0, 10], [20.001, 100]), 10],
+    ['a next segment that starts just before the end of what is buffered', references([0, 10], [9.901, 100]), null],
+    ['one that starts earlier than that is not the next', references([0, 10], [9.899, 100]), 10],
+  ]) assert.equal(audio(segments), want, what);
+  assert.equal(audio(references([0, 10]), [{ start: 0, end: 10 }, { start: 15, end: 30 }]), 10, 'what starts ahead of the playhead is not counted');
+  // Beyond the end of an HLS audio nothing is buffered, and the segments say where it ends.
+  h.video.currentTime = 50;
+  assert.equal(audio(references([0, 2], [2, 10]), []), 10);
+  assert.equal(audio(references([0, 2], [2, 45], [51, 100]), []), null);
+  assert.equal(audio(references(), []), null);
+  h.video.currentTime = 4;
+  const there = () => audio(references([0, 10]));
+  h.player.audioTracks = [audioTrack('es')];
+  assert.equal(there(), null, 'the only audio');
+  h.player.audioTracks = [audioTrack('es'), audioTrack('en')];
+  h.player.tracks = [{ id: 7, active: false }];
+  assert.equal(there(), null, 'no active track');
+  h.player.tracks = [{ id: 9, active: true }];
+  assert.equal(there(), null, 'no variant with that id');
+  h.player.tracks = [{ id: 7, active: true }];
+  h.player.buffered = { audio: [{ start: 0, end: 10 }], video: [] };
+  for (const [what, manifest] of [
+    ['no manifest', null],
+    ['no audio in the variant', { variants: [{ id: 7 }] }],
+    ['a stream without segmentIndex', { variants: [{ id: 7, audio: {} }] }],
+  ]) {
+    h.player.manifest = manifest;
+    assert.equal(h.supply.audioEnd(10), null, what);
+  }
+  assert.equal(h.warned().length, 0, 'what is not there is no failure');
+});
+
+test('the supply says where the list ends once all of it is buffered or behind the playhead', async t => {
+  const h = await supplyOf(t);
+  const stream = end => ({ segmentIndex: references([0, 50], [50, end]) });
+  const listed = variant => {
+    h.player.manifest = { variants: [{ id: 7, ...variant }] };
+    h.player.buffered = { video: [{ start: 0, end: 96 }], audio: [{ start: 0, end: 96 }] };
+    return h.supply.listedEnd();
+  };
+  h.video.currentTime = 94;
+  assert.equal(listed({ video: stream(96), audio: stream(116) }), 96, 'the video');
+  assert.equal(listed({ video: stream(116), audio: stream(96) }), 96, 'the audio');
+  assert.equal(listed({ video: stream(96.5), audio: stream(116) }), 96.5, 'half a second is not more');
+  assert.equal(listed({ video: stream(96.501), audio: stream(116) }), null, 'more than that is');
+  assert.equal(listed({ audio: stream(96) }), 96, 'a variant without video');
+  assert.equal(listed({ video: { segmentIndex: [] }, audio: stream(96) }), 96, 'a stream that lists nothing');
+  assert.equal(listed({ video: {}, audio: stream(96) }), null, 'a stream without segmentIndex');
+  // A playhead beyond the list, with nothing of it buffered there.
+  h.video.currentTime = 99;
+  h.player.manifest = { variants: [{ id: 7, video: stream(99.4) }] };
+  h.player.buffered = { video: [], audio: [] };
+  assert.equal(h.supply.listedEnd(), 99.4);
+  h.video.currentTime = 94;
+  h.player.manifest = { variants: [{ id: 7, video: stream(96) }] };
+  h.player.buffered = { video: [{ start: 0, end: 95 }, { start: 97, end: 200 }], audio: [] };
+  assert.equal(h.supply.listedEnd(), null, 'what starts ahead of the playhead is not counted');
+  const there = () => listed({ video: stream(96) });
+  h.player.tracks = [{ id: 7, active: false }];
+  assert.equal(there(), null, 'no active track');
+  h.player.tracks = [{ id: 9, active: true }];
+  assert.equal(there(), null, 'no variant with that id');
+  h.player.tracks = [{ id: 7, active: true }];
+  h.player.manifest = null;
+  assert.equal(h.supply.listedEnd(), null, 'no manifest');
+  assert.equal(h.warned().length, 0, 'what is not there is no failure');
+});
+
+test('the supply reads the variant that is playing, not the first of the manifest', async t => {
+  const h = await supplyOf(t);
+  const variant = (id, videoEnd, audioNext) => ({ id, video: { segmentIndex: references([0, videoEnd]) },
+    audio: { segmentIndex: references([0, audioNext], [audioNext, 100]) } });
+  h.player.tracks = [{ id: 2, active: false }, { id: 3, active: true }];
+  h.player.manifest = { variants: [variant(2, 80, 30), variant(3, 40, 90)] };
+  h.player.buffered = { video: [{ start: 0, end: 80 }], audio: [{ start: 0, end: 30 }] };
+  h.video.currentTime = 20;
+  assert.equal(h.supply.listedEnd(), 40);
+  assert.equal(h.supply.audioEnd(10), 30);
+});
+
+test('a read of the supply that throws answers that it cannot say, and is reported once until a load starts over', async t => {
+  const h = await supplyOf(t);
+  h.video.buffered = { length: 1, start() { throw new Error('buffered'); } };
+  h.player.tracksError = new Error('tracks');
+  const ask = () => [h.supply.ahead(), h.supply.audioEnd(10), h.supply.listedEnd()];
+  const said = () => h.warned().map(c => [c.arguments[0], c.arguments[1].message]);
+  const once = [['[buffered ahead failed]', 'buffered'], ['[audio end failed]', 'tracks'], ['[listed end failed]', 'tracks']];
+  for (let i = 0; i < 3; i++) assert.deepEqual(ask(), [0, null, null]);
+  assert.deepEqual(said(), once);
+  h.supply.unloaded();
+  ask(); ask();
+  assert.deepEqual(said(), [...once, ...once]);
+});
+
+test('a load that starts over lets playback report a failing read again', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 99.5; lists(h, 96);
+  h.player.getBufferedInfo = () => { throw new Error('buffered info'); };
+  const said = () => console.warn.mock.calls.filter(c => c.arguments[0] === '[listed end failed]').length;
+  await h.clock.advance(9000);
+  assert.deepEqual([h.player.unloads, said()], [1, 1]);
+  h.video.currentTime = 99.5;
+  await h.clock.advance(30000);
+  assert.deepEqual([h.player.unloads, said()], [2, 2]);
 });
 
 // The spinner and the network. The playhead is what tells whether playback
