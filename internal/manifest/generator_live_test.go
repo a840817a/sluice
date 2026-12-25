@@ -32,6 +32,26 @@ func TestBuildTimelineDoesNotCollapseGaps(t *testing.T) {
 	}
 }
 
+// A run is segments of one length, each starting where the one before it ends.
+func TestTimelineRuns(t *testing.T) {
+	seg := func(start, end int64) index.SegmentState {
+		return index.SegmentState{StartPTS: start, EndPTS: end, Timescale: 1}
+	}
+	got := timelineRuns([]index.SegmentState{seg(0, 2), seg(2, 4), seg(4, 7), seg(7, 10), seg(12, 15), seg(14, 17)})
+	want := []timelineRun{
+		{first: 0, length: 2, count: 2},
+		{first: 4, length: 3, count: 2},  // another length
+		{first: 12, length: 3, count: 1}, // after a gap
+		{first: 14, length: 3, count: 1}, // before the last one ends
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("timelineRuns = %+v, want %+v", got, want)
+	}
+	if got := timelineRuns(nil); len(got) != 0 {
+		t.Fatalf("timelineRuns of nothing = %+v", got)
+	}
+}
+
 func TestProjectPublishedSegmentsAppliesWindowAndSafeEdge(t *testing.T) {
 	cfg := GeneratorConfig{
 		Window: index.Window{Depth: 4 * time.Second, SafeEdge: 2 * time.Second},

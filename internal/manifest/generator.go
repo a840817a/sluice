@@ -601,36 +601,43 @@ func templatePaths(cfg GeneratorConfig, periodID, asID, repID string) (media, in
 	return media, init
 }
 
-// buildTimeline converts a list of published SegmentState entries to a SegmentTimeline,
-// collapsing consecutive equal-duration entries with the r (repeat) attribute.
+// timelineRun is an S element of a SegmentTimeline: count segments of length
+// ticks each, the first starting at first, in the Representation's timescale.
+type timelineRun struct {
+	first, length uint64
+	count         int64
+}
+
+// timelineRuns reads segs in order. A segment joins the run before it when it
+// is as long as that run's segments and starts where the run ends; any other
+// segment starts a run.
+func timelineRuns(segs []index.SegmentState) []timelineRun {
+	var runs []timelineRun
+	for _, seg := range segs {
+		length, start := uint64(seg.EndPTS-seg.StartPTS), uint64(seg.StartPTS)
+		if n := len(runs); n > 0 && runs[n-1].length == length && runs[n-1].first+uint64(runs[n-1].count)*runs[n-1].length == start {
+			runs[n-1].count++
+			continue
+		}
+		runs = append(runs, timelineRun{first: start, length: length, count: 1})
+	}
+	return runs
+}
+
+// buildTimeline is the SegmentTimeline of segs: one S for each of their runs
+// (timelineRuns), with r where a run holds more than one segment. nil for no
+// segments.
 func buildTimeline(segs []index.SegmentState) *gompeg.SegmentTimeline {
 	if len(segs) == 0 {
 		return nil
 	}
 	timeline := &gompeg.SegmentTimeline{}
-	var cur *gompeg.SegmentTimelineS
-
-	for _, seg := range segs {
-		dur := uint64(seg.EndPTS - seg.StartPTS)
-		pts := uint64(seg.StartPTS)
-
-		if cur == nil {
-			cur = &gompeg.SegmentTimelineS{T: &pts, D: dur}
-		} else if cur.D == dur && nextTimelinePTS(cur) == pts {
-			// Extend the repeat count
-			if cur.R == nil {
-				r := int64(1)
-				cur.R = &r
-			} else {
-				*cur.R++
-			}
-		} else {
-			timeline.S = append(timeline.S, cur)
-			cur = &gompeg.SegmentTimelineS{T: &pts, D: dur}
+	for _, run := range timelineRuns(segs) {
+		s := &gompeg.SegmentTimelineS{T: &run.first, D: run.length}
+		if more := run.count - 1; more > 0 {
+			s.R = &more
 		}
-	}
-	if cur != nil {
-		timeline.S = append(timeline.S, cur)
+		timeline.S = append(timeline.S, s)
 	}
 	return timeline
 }
@@ -744,17 +751,6 @@ func contentProtectionAllowed(schemeIDURI string, cfg GeneratorConfig) bool {
 		// rather than silently dropped.
 		return true
 	}
-}
-
-func nextTimelinePTS(s *gompeg.SegmentTimelineS) uint64 {
-	if s == nil || s.T == nil {
-		return 0
-	}
-	repeats := uint64(1)
-	if s.R != nil && *s.R > 0 {
-		repeats += uint64(*s.R)
-	}
-	return *s.T + repeats*s.D
 }
 
 // accessibilityElement spells a as an Accessibility element, attributes

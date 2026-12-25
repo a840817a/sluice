@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"encoding/xml"
+	"slices"
 	"testing"
 
 	"github.com/a840817a/sluice/internal/index"
@@ -133,5 +134,49 @@ func TestLocalMPDWithOriginOffsetsThatDiffer(t *testing.T) {
 				t.Errorf("Period duration = %q, want %s\n%s", got.duration, tc.wantDuration, data)
 			}
 		})
+	}
+}
+
+// GenerateLocalMPD and buildTimeline each write one S for every run that
+// timelineRuns gives of the segments they are handed. Here both are handed
+// the same four: three that follow each other are one S with r, and the gap
+// in time before the fourth starts another.
+func TestLocalMPDAndBuildTimelineWriteTheSameRuns(t *testing.T) {
+	origin := offsetsOrigin("", "")
+	v := video("p0", "v0", []span{{1, 3, 0}, {4, 4, 2 * 90000}})
+	snap := publish(t, index.PublishImmediately, v)
+	p, err := imdp.Parse([]byte(origin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := GenerateLocalMPD(p, snap, "/data/ch1", LocalDRM{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type s struct {
+		T uint64 `xml:"t,attr"`
+		D uint64 `xml:"d,attr"`
+		R int64  `xml:"r,attr"`
+	}
+	var doc struct {
+		S []s `xml:"Period>AdaptationSet>Representation>SegmentList>SegmentTimeline>S"`
+	}
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := []s{{T: 0, D: 180000, R: 2}, {T: 4 * 180000, D: 180000}}
+	if !slices.Equal(doc.S, want) {
+		t.Errorf("local.mpd SegmentTimeline = %+v, want %+v\n%s", doc.S, want, data)
+	}
+	var served []s
+	for _, e := range buildTimeline(snap.Published("p0", "0", "v0")).S {
+		one := s{T: *e.T, D: e.D}
+		if e.R != nil {
+			one.R = *e.R
+		}
+		served = append(served, one)
+	}
+	if !slices.Equal(served, want) {
+		t.Errorf("served SegmentTimeline = %+v, want %+v", served, want)
 	}
 }

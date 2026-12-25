@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,6 +86,68 @@ func TestVODAndLocalMPDShareThePeriodAnchor(t *testing.T) {
 			}
 			if got := seconds(t, local.duration); got != tc.length {
 				t.Errorf("local.mpd Period duration = %v s, want %v", got, tc.length)
+			}
+		})
+	}
+}
+
+// GenerateLocalMPD takes a presentationTimeOffset from ptsAt and a Period's
+// length from lengthOf. It once worked both out again in seconds: the two
+// cases below then gave an offset two ticks before the first segment's start,
+// and a Period about ten microseconds longer than the served VOD manifest's
+// mediaPresentationDuration.
+func TestLocalMPDCountsInTicksAsTheServedManifestDoes(t *testing.T) {
+	fine := track{periodID: "p0", asID: "0", repID: "v0", mediaType: index.MediaVideo,
+		timescale: 10000000, dur: 20000000, base: 37197203756961458, spans: nos(1, 3)}
+	fineOrigin := `<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT6S">
+  <Period id="p0">
+    <AdaptationSet mimeType="video/mp4" contentType="video">
+      <Representation id="v0" bandwidth="800000" codecs="avc1.64001f">
+        <SegmentTemplate timescale="10000000" duration="20000000" startNumber="1" initialization="v0/init.mp4" media="v0/$Number$.m4s"/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`
+	// The video starts one of its ticks in, which is no whole tick of the
+	// audio; the audio starts a second in and ends the Period.
+	early, late := video("p0", "v0", nos(1, 3)), audio("p0", "a0", nos(1, 3))
+	early.base, late.base = 1, 48000
+
+	for _, tc := range []struct {
+		name    string
+		origin  string
+		tracks  []track
+		offsets map[string]uint64
+	}{
+		{"a first segment far into a stream of ten million ticks a second", fineOrigin, []track{fine},
+			map[string]uint64{"v0": 37197203756961458}},
+		{"a Period that starts between two ticks of the track that ends it", offsetsOrigin("", ""), []track{early, late},
+			map[string]uint64{"v0": 1, "a0": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := publish(t, index.PublishImmediately, tc.tracks...)
+			served := serve(t, tc.origin, snap, holeConfig(ModeVOD))
+			p, err := imdp.Parse([]byte(tc.origin))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := GenerateLocalMPD(p, snap, "/data/ch1", LocalDRM{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := readLocalPeriod(t, data)
+			for id, want := range tc.offsets {
+				if got := served.reps["p0/"+id].pto; got != want {
+					t.Errorf("%s: served presentationTimeOffset = %d, want %d", id, got, want)
+				}
+				if got := local.offsets[id]; got != want {
+					t.Errorf("%s: local.mpd presentationTimeOffset = %d, want %d", id, got, want)
+				}
+			}
+			// local.mpd writes a Period's duration to a millionth of a second.
+			if got, want := seconds(t, local.duration), seconds(t, served.duration); math.Abs(got-want) > 1e-6 {
+				t.Errorf("local.mpd Period duration = %v s, the served manifest lasts %v s", got, want)
 			}
 		})
 	}
