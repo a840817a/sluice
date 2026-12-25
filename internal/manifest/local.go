@@ -253,27 +253,17 @@ func buildLocalSegmentList(segs []index.SegmentState, channelDir string) (localS
 		sl.Init = &localInit{SourceURL: rel}
 	}
 
-	timeline := &localTimeline{}
-	var cur *localS
 	for _, seg := range segs {
 		rel, err := relativeToChannel(seg.Path, channelDir)
 		if err != nil {
 			return sl, err
 		}
 		sl.URLs = append(sl.URLs, localSegURL{Media: rel})
-
-		d := uint64(seg.EndPTS - seg.StartPTS)
-		t := uint64(seg.StartPTS)
-		switch {
-		case cur == nil:
-			timeline.S = append(timeline.S, localS{T: t, D: d})
-			cur = &timeline.S[len(timeline.S)-1]
-		case cur.D == d && cur.T+uint64(cur.R+1)*cur.D == t:
-			cur.R++
-		default:
-			timeline.S = append(timeline.S, localS{T: t, D: d})
-			cur = &timeline.S[len(timeline.S)-1]
-		}
+	}
+	// One S for each run of segs (timelineRuns).
+	timeline := &localTimeline{}
+	for _, run := range timelineRuns(segs) {
+		timeline.S = append(timeline.S, localS{T: run.first, D: run.length, R: run.count - 1})
 	}
 	if len(timeline.S) > 0 {
 		sl.Timeline = timeline
