@@ -1651,6 +1651,156 @@ test('standstill counts from the look that first saw the place, and waits longer
   s.reloading(); s.reset(); assert.equal(stuckAfter(), 8000);
 });
 
+// supply.mjs: what there is to play around the playhead, on its own.
+const supplyModule = import('./static/player/supply.mjs');
+// Segments from [start, end] pairs, as a segmentIndex gives them.
+const references = (...pairs) => pairs.map(([start, end]) => ({ getStartTime: () => start, getEndTime: () => end }));
+// The supply of a fake player that plays variant 7 of a video of 100 s, and
+// what console.warn was told.
+async function supplyOf(t) {
+  const { createSupply } = await supplyModule;
+  const warn = t.mock.method(console, 'warn', () => {});
+  const player = new Player(), video = new Video();
+  player.tracks = [{ id: 7, active: true }];
+  player.audioTracks = [audioTrack('es'), audioTrack('en')];
+  return { player, video, warned: () => warn.mock.calls, supply: createSupply({ player, video }) };
+}
+
+test('the supply says how many seconds are buffered ahead of the playhead', async t => {
+  const h = await supplyOf(t);
+  h.video.currentTime = 10;
+  for (const [what, ranges, want] of [
+    ['nothing buffered', [], 0],
+    ['around the playhead', [[0, 25]], 15],
+    ['a range that starts just ahead of it', [[10.0999, 15]], 5],
+    ['a range that starts further ahead', [[10.1001, 15]], 0],
+    ['a range that ends at it', [[0, 10]], 0],
+    ['a range behind it', [[0, 9.999]], 0],
+    ['the second range', [[0, 4], [8, 14]], 4],
+  ]) {
+    h.video.buffered = timeRanges(...ranges);
+    assert.equal(h.supply.ahead(), want, what);
+  }
+  assert.equal(h.warned().length, 0);
+});
+
+test('the supply says where the playing audio runs out', async t => {
+  const h = await supplyOf(t);
+  const audio = (segments, buffered = [{ start: 0, end: 10 }]) => {
+    h.player.manifest = { variants: [{ id: 8, audio: { segmentIndex: references([0, 100]) } }, { id: 7, audio: { segmentIndex: segments } }] };
+    h.player.buffered = { audio: buffered, video: [] };
+    return h.supply.audioEnd(10);
+  };
+  h.video.currentTime = 4;
+  for (const [what, segments, want] of [
+    ['no segment further on', references([0, 10]), 10],
+    ['the next one ten seconds further on', references([0, 10], [20, 100]), null],
+    ['the next one further than that', references([0, 10], [20.001, 100]), 10],
+    ['a next segment that starts just before the end of what is buffered', references([0, 10], [9.901, 100]), null],
+    ['one that starts earlier than that is not the next', references([0, 10], [9.899, 100]), 10],
+  ]) assert.equal(audio(segments), want, what);
+  assert.equal(audio(references([0, 10]), [{ start: 5, end: 30 }, { start: 0, end: 10 }]), 10, 'what starts ahead of the playhead is not counted');
+  // Beyond the end of an HLS audio nothing is buffered, and the segments say where it ends.
+  h.video.currentTime = 50;
+  assert.equal(audio(references([0, 2], [2, 10]), []), 10);
+  assert.equal(audio(references([0, 2], [2, 45], [51, 100]), []), null);
+  assert.equal(audio(references(), []), null);
+  h.video.currentTime = 4;
+  const there = () => audio(references([0, 10]));
+  h.player.audioTracks = [audioTrack('es')];
+  assert.equal(there(), null, 'the only audio');
+  h.player.audioTracks = [audioTrack('es'), audioTrack('en')];
+  h.player.tracks = [{ id: 7, active: false }];
+  assert.equal(there(), null, 'no active track');
+  h.player.tracks = [{ id: 9, active: true }];
+  assert.equal(there(), null, 'no variant with that id');
+  h.player.tracks = [{ id: 7, active: true }];
+  h.player.buffered = { audio: [{ start: 0, end: 10 }], video: [] };
+  for (const [what, manifest] of [
+    ['no manifest', null],
+    ['no audio in the variant', { variants: [{ id: 7 }] }],
+    ['a stream without segmentIndex', { variants: [{ id: 7, audio: {} }] }],
+  ]) {
+    h.player.manifest = manifest;
+    assert.equal(h.supply.audioEnd(10), null, what);
+  }
+  assert.equal(h.warned().length, 0, 'what is not there is no failure');
+});
+
+test('the supply says where the list ends once all of it is buffered or behind the playhead', async t => {
+  const h = await supplyOf(t);
+  const stream = end => ({ segmentIndex: references([0, 50], [50, end]) });
+  const listed = variant => {
+    h.player.manifest = { variants: [{ id: 7, ...variant }] };
+    h.player.buffered = { video: [{ start: 0, end: 96 }], audio: [{ start: 0, end: 96 }] };
+    return h.supply.listedEnd();
+  };
+  h.video.currentTime = 94;
+  assert.equal(listed({ video: stream(96), audio: stream(116) }), 96, 'the video');
+  assert.equal(listed({ video: stream(116), audio: stream(96) }), 96, 'the audio');
+  assert.equal(listed({ video: stream(96.5), audio: stream(116) }), 96.5, 'half a second is not more');
+  assert.equal(listed({ video: stream(96.501), audio: stream(116) }), null, 'more than that is');
+  assert.equal(listed({ audio: stream(96) }), 96, 'a variant without video');
+  assert.equal(listed({ video: { segmentIndex: [] }, audio: stream(96) }), 96, 'a stream that lists nothing');
+  assert.equal(listed({ video: {}, audio: stream(96) }), null, 'a stream without segmentIndex');
+  // A playhead beyond the list, with nothing of it buffered there.
+  h.video.currentTime = 99;
+  h.player.manifest = { variants: [{ id: 7, video: stream(99.4) }] };
+  h.player.buffered = { video: [], audio: [] };
+  assert.equal(h.supply.listedEnd(), 99.4);
+  h.player.buffered = { video: [{ start: 99.5, end: 200 }], audio: [] };
+  assert.equal(h.supply.listedEnd(), 99.4, 'what starts ahead of the playhead is not counted');
+  h.video.currentTime = 94;
+  const there = () => listed({ video: stream(96) });
+  h.player.tracks = [{ id: 7, active: false }];
+  assert.equal(there(), null, 'no active track');
+  h.player.tracks = [{ id: 9, active: true }];
+  assert.equal(there(), null, 'no variant with that id');
+  h.player.tracks = [{ id: 7, active: true }];
+  h.player.manifest = null;
+  assert.equal(h.supply.listedEnd(), null, 'no manifest');
+  assert.equal(h.warned().length, 0, 'what is not there is no failure');
+});
+
+test('the supply reads the variant that is playing, not the first of the manifest', async t => {
+  const h = await supplyOf(t);
+  const variant = (id, videoEnd, audioNext) => ({ id, video: { segmentIndex: references([0, videoEnd]) },
+    audio: { segmentIndex: references([0, audioNext], [audioNext, 100]) } });
+  h.player.tracks = [{ id: 2, active: false }, { id: 3, active: true }];
+  h.player.manifest = { variants: [variant(2, 80, 30), variant(3, 40, 90)] };
+  h.player.buffered = { video: [{ start: 0, end: 80 }], audio: [{ start: 0, end: 30 }] };
+  h.video.currentTime = 20;
+  assert.equal(h.supply.listedEnd(), 40);
+  assert.equal(h.supply.audioEnd(10), 30);
+});
+
+test('a read of the supply that throws answers that it cannot say, and is reported once until a load starts over', async t => {
+  const h = await supplyOf(t);
+  h.video.buffered = { length: 1, start() { throw new Error('buffered'); } };
+  h.player.tracksError = new Error('tracks');
+  const ask = () => [h.supply.ahead(), h.supply.audioEnd(10), h.supply.listedEnd()];
+  const said = () => h.warned().map(c => [c.arguments[0], c.arguments[1].message]);
+  const once = [['[buffered ahead failed]', 'buffered'], ['[audio end failed]', 'tracks'], ['[listed end failed]', 'tracks']];
+  for (let i = 0; i < 3; i++) assert.deepEqual(ask(), [0, null, null]);
+  assert.deepEqual(said(), once);
+  h.supply.unloaded();
+  ask(); ask();
+  assert.deepEqual(said(), [...once, ...once]);
+});
+
+test('a load that starts over lets playback report a failing read again', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 99.5; lists(h, 96);
+  h.player.getBufferedInfo = () => { throw new Error('buffered info'); };
+  const said = () => console.warn.mock.calls.filter(c => c.arguments[0] === '[listed end failed]').length;
+  await h.clock.advance(9000);
+  assert.deepEqual([h.player.unloads, said()], [1, 1]);
+  h.video.currentTime = 99.5;
+  await h.clock.advance(30000);
+  assert.deepEqual([h.player.unloads, said()], [2, 2]);
+});
+
 // The spinner and the network. The playhead is what tells whether playback
 // plays: the video says 'playing' and 'canplay' while Shaka holds its rate at 0.
 test('the spinner shows once the playhead has stood for a second, whatever the video reports, and goes when it moves', async t => {

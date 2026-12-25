@@ -6,6 +6,7 @@ import { createTrackPreference } from './trackpref.mjs';
 import { atLiveEdge } from './timeline.mjs';
 import { createStandstill } from './standstill.mjs';
 import { createLinkWatch } from './linkwatch.mjs';
+import { createSupply } from './supply.mjs';
 import { t } from './i18n.mjs';
 
 const LIVE_STREAMING_CFG = {
@@ -154,6 +155,7 @@ export function createPlayback({ player, video, source, onEvent,
     video, held: () => context.dragging(), now: () => clock.now(), onPlaysOn: () => { toEdge = false; },
   });
   const link = createLinkWatch({ now: () => clock.now() });
+  const supply = createSupply({ player, video });
   // Where the playhead was when the spinner's watch last saw it move, and when.
   let stoodAt = null;
   let stoodSince = 0;
@@ -196,6 +198,7 @@ export function createPlayback({ player, video, source, onEvent,
   function unloading() {
     loaded = false;
     link.reset();
+    supply.unloaded();
     cancelTimeout(streamRetryTimer); streamRetryTimer = null;
     streamRetries = 0;
     tracks.unloaded();
@@ -317,22 +320,12 @@ export function createPlayback({ player, video, source, onEvent,
     if (waiting || context.dragging()) return;
     if (time - stoodSince >= STILL_SHOWS_MS) markWaiting();
   }
-  // How much is buffered ahead of the playhead, in seconds.
-  function ahead() {
-    try {
-      const at = video.currentTime, ranges = video.buffered;
-      for (let i = 0; i < ranges.length; i++) {
-        if (ranges.start(i) <= at + 0.1 && ranges.end(i) >= at) return ranges.end(i) - at;
-      }
-    } catch (_) {}
-    return 0;
-  }
   // Whether playback that stands still only waits for the network: it has
   // less ahead than it plays on with, and a segment is on its way or got no
   // answer. The time it has stood counts from here.
   function waitsForLink() {
     const needs = live ? LIVE_STREAMING_CFG.rebufferingGoal : waitsFor;
-    if (ahead() >= needs || !link.owes()) return false;
+    if (supply.ahead() >= needs || !link.owes()) return false;
     standstill.restart();
     if (!waiting) markWaiting();
     return true;
@@ -387,27 +380,10 @@ export function createPlayback({ player, video, source, onEvent,
     standstill.reset();
     publishState();
   }
-  // Where the playing audio of a VOD runs out, or null: where what is buffered
-  // of it ends, when its next segment is far off or there is none. The end
-  // Shaka gives a segment counts only when nothing is buffered (beyond the end
-  // of an HLS audio): it stretches the last one of a DASH Period to its end.
+  // Where the playing audio of a VOD runs out, or null (see supply.mjs).
   function audioEnd() {
     if (live || !loaded || turnedVOD) return null;
-    try {
-      if (player.getAudioTracks().length < 2) return null;
-      const { id } = player.getVariantTracks().find(t => t.active);
-      const segments = player.getManifest().variants.find(v => v.id === id).audio.segmentIndex;
-      const at = video.currentTime;
-      let end = player.getBufferedInfo().audio.findLast(r => r.start <= at)?.end ?? null;
-      const buffered = end !== null;
-      let next = video.duration;
-      for (const segment of segments) {
-        const start = segment.getStartTime();
-        if (buffered ? start >= end - 0.1 : start > at) { next = start; break; }
-        if (!buffered) end = segment.getEndTime();
-      }
-      return end !== null && next - end > AUDIO_OVER_S ? end : null;
-    } catch (_) { return null; }
+    return supply.audioEnd(AUDIO_OVER_S);
   }
   // A VOD waits for 10 s ahead before it plays on, which an audio that runs
   // out sooner never has: it would stop that much before its end. Such a one
@@ -678,31 +654,13 @@ export function createPlayback({ player, video, source, onEvent,
     console.error('[shaka critical]', detail);
     scheduleRecovery(recoveryOptions(), t('playError'));
   }
-  // Where the end of what a live stream lists is, when all of it is buffered
-  // at the playhead or lies before it; null when there is more, and for a VOD.
-  function listedOut() {
-    if (!live) return null;
-    try {
-      const { id } = player.getVariantTracks().find(t => t.active);
-      const variant = player.getManifest().variants.find(v => v.id === id);
-      const buffered = player.getBufferedInfo();
-      for (const type of ['video', 'audio']) {
-        if (!variant[type]) continue;
-        let end = null;
-        for (const segment of variant[type].segmentIndex) end = segment.getEndTime();
-        const has = buffered[type].findLast(r => r.start <= video.currentTime)?.end ?? 0;
-        if (end !== null && end <= Math.max(has, video.currentTime) + 0.5) return end;
-      }
-    } catch (_) {}
-    return null;
-  }
   // Whether playback that stands still has only to wait: the source of a live
   // stream has stopped. A reload would play the last seconds again and stop
   // at the same place, and Shaka plays on by itself once there is more. Not
   // so when more came and playback still stands where it was: it is beyond
   // what the source makes.
   function waitsForSource() {
-    const end = listedOut(), at = video.currentTime;
+    const end = live ? supply.listedEnd() : null, at = video.currentTime;
     if (end === null || (ranOut?.at === at && ranOut.end < end)) return false;
     ranOut = { at, end };
     standstill.restart();
