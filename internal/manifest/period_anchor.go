@@ -154,17 +154,3 @@ func lengthOf(lists []servedList) float64 {
 	}
 	return longest
 }
-
-// latestEnd is where the last of the media of the lists measured ends on the
-// Period's timeline. From earliestStart to it is how long local.mpd says a
-// Period lasts: what lengthOf says, less its rounding to ticks, which with
-// text of 1000 ticks a second is up to half a millisecond.
-func latestEnd(lists []servedList) float64 {
-	end := math.Inf(-1)
-	for _, list := range measured(lists) {
-		for _, seg := range list.segs {
-			end = max(end, seg.EndSec()-list.offset)
-		}
-	}
-	return end
-}

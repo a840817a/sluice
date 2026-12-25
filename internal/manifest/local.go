@@ -15,7 +15,6 @@ package manifest
 import (
 	"encoding/xml"
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/a840817a/sluice/internal/index"
@@ -142,9 +141,19 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 	for _, origPeriod := range orig.Periods {
 		// Rebase all tracks together, never each representation separately: doing
 		// so would erase intentional A/V or subtitle offsets. The Period is
-		// anchored by the served manifest's rules (period_anchor.go).
+		// anchored by the served manifest's rules (period_anchor.go): lists
+		// holds every Representation of the Period, and the anchor, each
+		// presentationTimeOffset and the Period's length are read from it.
+		//
+		// listed is the AdaptationSets this manifest lists, each with its
+		// Representations that have segments on disk. A Representation with
+		// nothing on disk is left out entirely rather than named with an empty
+		// list: a reader should not be offered a rendition it cannot play.
 		var lists []servedList
+		var listed []outlineSet
+		place := map[*imdp.ParsedRepresentation]int{} // of a listed Representation in lists
 		for _, as := range origPeriod.AdaptationSets {
+			set := outlineSet{as: as}
 			for _, rep := range as.Representations {
 				segs := snap.Published(origPeriod.ID, as.ID, rep.ID)
 				for _, seg := range segs {
@@ -152,11 +161,18 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 						return nil, fmt.Errorf("local manifest: invalid segment timing")
 					}
 				}
+				if len(segs) > 0 {
+					place[rep] = len(lists)
+					set.reps = append(set.reps, rep)
+				}
 				lists = append(lists, servedList{
 					segs:    segs,
 					follows: as.Follows(rep),
 					offset:  orig.Addressing("", origPeriod, as, rep).Timing().OffsetSeconds(),
 				})
+			}
+			if len(set.reps) > 0 {
+				listed = append(listed, set)
 			}
 		}
 		setFloor(lists)
@@ -164,13 +180,12 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 		if !ok {
 			continue
 		}
-		span := latestEnd(lists) - begin
+		span := lengthOf(lists)
 		lp := localPeriod{ID: origPeriod.ID, Start: fmt.Sprintf("PT%.6fS", maxEndSec), Duration: fmt.Sprintf("PT%.6fS", span)}
 		// The Period's AudioChannelConfiguration elements are judged over the
 		// Representations this manifest lists, which are only those with
 		// segments on disk, as a static served manifest does: a dynamic one
 		// also names one that has none yet.
-		listed := publishedOutline(origPeriod, snap)
 		rules := descriptorRules{cfg: drmCfg, channelConfigurations: servesChannelConfigurations(listed)}
 		for _, set := range listed {
 			origAS := set.as
@@ -183,13 +198,14 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 				las.ContentType = string(origAS.MediaType)
 			}
 			for _, origRep := range set.reps {
-				sl, _, err := buildLocalSegmentList(snap.Published(origPeriod.ID, origAS.ID, origRep.ID), channelDir)
+				list := lists[place[origRep]]
+				sl, err := buildLocalSegmentList(list.segs, channelDir)
 				if err != nil {
 					return nil, err
 				}
-				// Never below zero: begin is at or after the floor.
-				offsetTicks := (orig.Addressing("", origPeriod, origAS, origRep).Timing().OffsetSeconds() + begin) * float64(sl.Timescale)
-				sl.PresentationTimeOffset = uint64(math.Max(0, math.Round(offsetTicks)))
+				// ptsAt is what the served manifest writes its own from; a value
+				// below zero is written as 0.
+				sl.PresentationTimeOffset = uint64(max(0, list.ptsAt(begin)))
 				las.Reps = append(las.Reps, localRep{
 					ID:          origRep.ID,
 					MimeType:    origRep.MimeType,
@@ -225,35 +241,14 @@ func GenerateLocalMPD(orig *imdp.ParsedMPD, snap index.Snapshot, channelDir stri
 	return append([]byte(xml.Header), append(out, '\n')...), nil
 }
 
-// publishedOutline is the AdaptationSets of period that this manifest lists,
-// each with its Representations that have segments on disk. A Representation
-// with nothing on disk is left out entirely rather than named with an empty
-// list: a reader should not be offered a rendition it cannot play.
-func publishedOutline(period *imdp.ParsedPeriod, snap index.Snapshot) []outlineSet {
-	var out []outlineSet
-	for _, as := range period.AdaptationSets {
-		set := outlineSet{as: as}
-		for _, rep := range as.Representations {
-			if len(snap.Published(period.ID, as.ID, rep.ID)) > 0 {
-				set.reps = append(set.reps, rep)
-			}
-		}
-		if len(set.reps) > 0 {
-			out = append(out, set)
-		}
-	}
-	return out
-}
-
-// buildLocalSegmentList renders one representation's segments, returning the
-// list and the presentation time its last segment ends at.
-func buildLocalSegmentList(segs []index.SegmentState, channelDir string) (localSegmentList, float64, error) {
+// buildLocalSegmentList renders one representation's segments.
+func buildLocalSegmentList(segs []index.SegmentState, channelDir string) (localSegmentList, error) {
 	sl := localSegmentList{Timescale: segs[0].Timescale}
 
 	if init := segs[0].InitPath; init != "" {
 		rel, err := relativeToChannel(init, channelDir)
 		if err != nil {
-			return sl, 0, err
+			return sl, err
 		}
 		sl.Init = &localInit{SourceURL: rel}
 	}
@@ -263,7 +258,7 @@ func buildLocalSegmentList(segs []index.SegmentState, channelDir string) (localS
 	for _, seg := range segs {
 		rel, err := relativeToChannel(seg.Path, channelDir)
 		if err != nil {
-			return sl, 0, err
+			return sl, err
 		}
 		sl.URLs = append(sl.URLs, localSegURL{Media: rel})
 
@@ -284,8 +279,7 @@ func buildLocalSegmentList(segs []index.SegmentState, channelDir string) (localS
 		sl.Timeline = timeline
 	}
 
-	last := segs[len(segs)-1]
-	return sl, last.EndSec(), nil
+	return sl, nil
 }
 
 // relativeToChannel is store.RelativeToChannel, with the manifest's prefix on
