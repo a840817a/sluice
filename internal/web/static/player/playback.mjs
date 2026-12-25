@@ -33,13 +33,8 @@ const AUDIO_OVER_S = VOD_STREAMING_CFG.rebufferingGoal;
 // What a VOD waits to have ahead on such an audio. Not 0: that turns Shaka's
 // buffering control off, and one already holding playback never lets go.
 const AUDIO_OVER_REBUFFER_S = 0.5;
-// How long the playhead stands at such an end before the viewer is told.
-const AUDIO_OVER_AFTER_MS = 2000;
 // The sentences are looked up where they are used (see i18n.mjs), not here.
 const AV_RESYNC_DEFER_MS = 400;
-// The spinner shows once the playhead has stood this long though it is meant
-// to play, whatever the video and Shaka report.
-const STILL_SHOWS_MS = 1000;
 // Shaka's request type for media and init segments.
 const SHAKA_SEGMENT = 1;
 // How long after a segment got no answer the stream is asked for again: the
@@ -121,8 +116,8 @@ export function createPlayback({ player, video, source, onEvent,
   let resyncNudgeTimer = null;
   let resyncPending = false;
   let initialResyncCleanup = null;
-  // What the video and Shaka report, for the spinner. Whether playback is
-  // stuck is standstill's to say.
+  // What the video and Shaka report, for the spinner. Why the playhead stands
+  // and what to do about it is standstill's to say.
   let waiting = false;
   let mediaWaiting = false;
   let buffering = false;
@@ -131,9 +126,6 @@ export function createPlayback({ player, video, source, onEvent,
   // there, so it is reloaded next, still at the edge, however far behind the
   // playhead has fallen since.
   let toEdge = false;
-  // ranOut: where the playhead stood when the live stream listed nothing
-  // more, and where that list ended.
-  let ranOut = null;
   // loaded is false from the start of an unload to the end of the next load
   // (unloading, loadEnded): Shaka answers isLive() with false then, which says
   // nothing of the channel, and every load starts the tracks over, so no
@@ -151,14 +143,11 @@ export function createPlayback({ player, video, source, onEvent,
   // force for a VOD.
   let audioOver = false;
   let waitsFor = VOD_STREAMING_CFG.rebufferingGoal;
-  const standstill = createStandstill({
-    video, held: () => context.dragging(), now: () => clock.now(), onPlaysOn: () => { toEdge = false; },
-  });
   const link = createLinkWatch({ now: () => clock.now() });
   const supply = createSupply({ player, video });
-  // Where the playhead was when the spinner's watch last saw it move, and when.
-  let stoodAt = null;
-  let stoodSince = 0;
+  const standstill = createStandstill({
+    video, link, supply, held: () => context.dragging(), now: () => clock.now(), onPlaysOn: () => { toEdge = false; },
+  });
   let streamRetryTimer = null;
   let streamRetries = 0;
   const timeouts = new Set();
@@ -306,30 +295,13 @@ export function createPlayback({ player, video, source, onEvent,
     emit('error', { message, detail, retry });
   }
   function markWaiting() {
-    standstill.look();
+    standstill.noticed();
     if (!video.paused && !context.dragging() && !reconnecting) waiting = true;
     publishState();
   }
   // That the video can play does not end the wait: Shaka holds the rate at 0
   // until it has enough ahead. The spinner goes when the playhead moves.
   function playbackReady() { scheduleResyncNudge(); }
-  // The playhead stands though playback is meant to play: the spinner says so.
-  function watchPlayhead() {
-    const at = video.currentTime, time = clock.now();
-    if (video.paused || video.ended || at !== stoodAt) { stoodAt = at; stoodSince = time; return; }
-    if (waiting || context.dragging()) return;
-    if (time - stoodSince >= STILL_SHOWS_MS) markWaiting();
-  }
-  // Whether playback that stands still only waits for the network: it has
-  // less ahead than it plays on with, and a segment is on its way or got no
-  // answer. The time it has stood counts from here.
-  function waitsForLink() {
-    const needs = live ? LIVE_STREAMING_CFG.rebufferingGoal : waitsFor;
-    if (supply.ahead() >= needs || !link.owes()) return false;
-    standstill.restart();
-    if (!waiting) markWaiting();
-    return true;
-  }
   // A segment got no answer after Shaka's own attempts, and Shaka asks for no
   // more until it is told to. What is loaded and buffered stays, and the
   // stream is asked for again for as long as it takes: nothing is given up.
@@ -388,15 +360,12 @@ export function createPlayback({ player, video, source, onEvent,
   // A VOD waits for 10 s ahead before it plays on, which an audio that runs
   // out sooner never has: it would stop that much before its end. Such a one
   // is played with what there is, and at its end the viewer is told.
-  function watchAudioEnd() {
-    const end = audioEnd();
+  function setGoal(end) {
     const goal = end === null ? VOD_STREAMING_CFG.rebufferingGoal : AUDIO_OVER_REBUFFER_S;
     if (!live && loaded && goal !== waitsFor) {
       waitsFor = goal;
       player.configure({ streaming: { rebufferingGoal: goal } });
     }
-    const over = end !== null && video.currentTime >= end - 1 && standstill.look() >= AUDIO_OVER_AFTER_MS;
-    if (over !== audioOver) { audioOver = over; publishState(); }
   }
   function leaveAudioEnd() {
     if (!audioOver) return;
@@ -654,22 +623,7 @@ export function createPlayback({ player, video, source, onEvent,
     console.error('[shaka critical]', detail);
     scheduleRecovery(recoveryOptions(), t('playError'));
   }
-  // Whether playback that stands still has only to wait: the source of a live
-  // stream has stopped. A reload would play the last seconds again and stop
-  // at the same place, and Shaka plays on by itself once there is more. Not
-  // so when more came and playback still stands where it was: it is beyond
-  // what the source makes.
-  function waitsForSource() {
-    const end = live ? supply.listedEnd() : null, at = video.currentTime;
-    if (end === null || (ranOut?.at === at && ranOut.end < end)) return false;
-    ranOut = { at, end };
-    standstill.restart();
-    markWaiting();
-    return true;
-  }
   function recoverStall() {
-    // At its very end a VOD has nothing more to bring.
-    if (!live && video.duration - video.currentTime < 0.5) return;
     const opts = recoveryOptions();
     if (opts.seekToLiveEdge && !toEdge) {
       toEdge = true;
@@ -743,19 +697,24 @@ export function createPlayback({ player, video, source, onEvent,
       if (live) scheduleInitialResync();
       every(syncMode, 5000);
       every(() => {
-        watchAudioEnd();
-        // A reload brings no more of an audio that is over, and there is
-        // nothing to judge while one is under way, due, or given up on.
-        if (audioOver || !loaded || recoveryTimer !== null) return;
-        // Each look at a playhead that stands asks the network first: the time
-        // that makes it stuck is time the network did not explain.
-        if (standstill.look() > 0 && waitsForLink()) return;
-        // While it waits, each look counts from here: what is listed next is
-        // given its time to arrive.
-        const stuck = standstill.isStuck(), waits = ranOut?.at === video.currentTime;
-        if ((stuck || waits) && !waitsForSource() && stuck) recoverStall();
+        // open is false while no stream is loaded (one is being loaded, or
+        // the last reload failed) or a reload is due: judge then answers for
+        // the end of an audio alone.
+        const end = audioEnd();
+        setGoal(end);
+        const verdict = standstill.judge({
+          live, open: loaded && recoveryTimer === null, audioEnd: end,
+          needs: live ? LIVE_STREAMING_CFG.rebufferingGoal : waitsFor,
+        });
+        const over = verdict === 'audioOver';
+        if (over !== audioOver) { audioOver = over; publishState(); }
+        switch (verdict) {
+          case 'link': if (!waiting) markWaiting(); break;
+          case 'source': markWaiting(); break;
+          case 'stuck': recoverStall(); break;
+        }
       }, 2000);
-      every(watchPlayhead, 500);
+      every(() => { if (standstill.shows() && !waiting) markWaiting(); }, 500);
       const autoplay = await play(true);
       checkAlive();
       if (!autoplay.ok && !autoplay.blocked) {

@@ -1,8 +1,8 @@
 // What there is to play around the playhead: what is buffered ahead of it,
 // and what Shaka and the stream say of the rest. Each question is answered
 // from the player and the video as they are now. A read that throws is
-// answered as "cannot be said" and reported on the console, once per question
-// until unloaded() is called.
+// answered as when there is nothing to say (0 for ahead, null for the others)
+// and reported on the console, once per question until unloaded() is called.
 
 export function createSupply({ player, video }) {
   const reported = new Set(); // the questions whose read has thrown
@@ -31,11 +31,13 @@ export function createSupply({ player, video }) {
       }
       return 0;
     }),
-    // Where the playing audio runs out, or null: where what is buffered of it
-    // ends, when its next segment is more than shortBy seconds further on or
-    // there is none and the video goes on that much longer. The end Shaka
-    // gives a segment counts only when nothing is buffered (beyond the end of
-    // an HLS audio): it stretches the last one of a DASH Period to its end.
+    // Where the playing audio runs out: where what is buffered of it ends, when
+    // its next segment starts more than shortBy seconds later, or there is
+    // none and the video lasts that much longer. null otherwise, and with
+    // fewer than two audio tracks or no playing variant with an audio index.
+    // The end Shaka gives a segment is taken when no buffered audio range
+    // starts at or before the playhead (beyond the end of an HLS audio): Shaka
+    // stretches the last segment of a DASH Period to the Period's end.
     audioEnd: shortBy => answer('audio end', null, () => {
       if (player.getAudioTracks().length < 2) return null;
       const segments = playing()?.audio?.segmentIndex;
@@ -51,8 +53,11 @@ export function createSupply({ player, video }) {
       }
       return end !== null && next - end > shortBy ? end : null;
     }),
-    // Where the end of what the stream lists is, when all of it is buffered at
-    // the playhead or lies before it; null when there is more.
+    // Looks at the video, then the audio, of the playing variant, and gives
+    // the end of the first one's list that ends no more than 0.5 s after the
+    // later of the playhead and the end of the buffered range that starts at
+    // or before it. null when neither list does, when no variant is playing,
+    // and when a stream this comes to has no index.
     listedEnd: () => answer('listed end', null, () => {
       const variant = playing();
       if (!variant) return null;
