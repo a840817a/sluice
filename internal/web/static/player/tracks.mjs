@@ -10,29 +10,16 @@
 // the viewer chose.
 
 import { t, language as interfaceLanguage } from './i18n.mjs';
+import { ROLES } from './roles.mjs';
 
 // The words below are looked up where they are used, in the interface
 // language (i18n.mjs), never when this module loads.
-// The word the interface has for a role the origin names, by the origin's key.
-const ROLE_WORD_KEYS = { caption: 'roleCaption', captions: 'roleCaption', commentary: 'roleCommentary',
-  description: 'roleDescription', dub: 'roleDub' };
-// What a label says when it already names a role in words the viewer reads:
-// these English stems, in every interface language, and the words the
-// interface language's catalogue has for the role (its terms...). A label in
-// another language is followed by the role, so the viewer learns it. A role
-// the table lacks is its own term.
-const ROLE_STEMS = {
-  caption: ['caption'],
-  commentary: ['commentary'],
-  description: ['description', 'descriptive', 'described'],
-  dub: ['dub'],
-  forced: ['forced'],
+// The row of roles.mjs for an origin's role or kind, if there is one.
+const rowOf = value => {
+  const key = value.trim().toLowerCase();
+  return ROLES.find(row => row.from.includes(key));
 };
-const roleTerms = group => [...ROLE_STEMS[group], ...t(`terms${group[0].toUpperCase()}${group.slice(1)}`).split('|').filter(Boolean).map(term => term.toLowerCase())];
-const FORCED_ROLES = new Set(['forced', 'forced-subtitle', 'forced_subtitle']);
-// Roles that add nothing to a track's name. Forced is said by its own word.
-const TEXT_QUIET_ROLES = new Set(['', 'subtitle', 'subtitles', 'main', ...FORCED_ROLES]);
-const AUDIO_QUIET_ROLES = new Set(['', 'main', 'alternate']);
+const rolesAndKind = track => [...(Array.isArray(track.roles) ? track.roles : []), track.kind];
 
 // A language tag as BCP 47 writes it: HLS playlists come back as zh-HANT.
 function canonical(language) {
@@ -89,40 +76,45 @@ function restatements(language) {
   return out;
 }
 
-// Whether a label already says the role `key`. "cc" counts only as a word.
-function mentions(label, key) {
+// Whether a label already says the role the origin's `value` means. For a row
+// with a word it looks for the row's stems, for t(row.word), for the row's also
+// of the interface language and, as whole words, for the row's whole; else for
+// the value.
+function mentions(label, value) {
   const text = label.toLowerCase();
-  const group = key === 'captions' ? 'caption' : FORCED_ROLES.has(key) ? 'forced' : key;
-  return (Object.hasOwn(ROLE_STEMS, group) ? roleTerms(group) : [key]).some(term => text.includes(term)) || group === 'caption' && /\bcc\b/.test(text);
+  const row = rowOf(value);
+  if (!row?.word) return text.includes(value.trim().toLowerCase());
+  const terms = [...(row.stems || []), t(row.word), ...(row.also?.[interfaceLanguage()] || [])];
+  return terms.some(term => text.includes(term.toLowerCase()))
+    || (row.whole || []).some(word => new RegExp(`\\b${word}\\b`).test(text));
 }
 
-// The words the origin's roles add, but not for a role the label says already.
-function wordsOf(track, quiet, label) {
+// The words the origin's roles add to a name in the list `list` ('text' or
+// 'audio'), but not for a role the label says already.
+function wordsOf(track, list, label) {
   const words = [];
-  const values = [...(Array.isArray(track.roles) ? track.roles : []), track.kind];
-  for (const raw of values) {
+  for (const raw of rolesAndKind(track)) {
     if (typeof raw !== 'string') continue;
     const value = raw.trim();
-    const key = value.toLowerCase();
-    if (quiet.has(key) || mentions(label, key)) continue;
-    const word = Object.hasOwn(ROLE_WORD_KEYS, key) ? t(ROLE_WORD_KEYS[key]) : value;
+    const row = rowOf(value);
+    if (!value || row?.quiet?.includes(list) || mentions(label, value)) continue;
+    const word = row?.word ? t(row.word) : value;
     if (!words.includes(word)) words.push(word);
   }
   return words;
 }
 function isForced(track) {
   if (track.forced === true) return true;
-  const values = [...(Array.isArray(track.roles) ? track.roles : []), track.kind];
-  return values.some(v => typeof v === 'string' && FORCED_ROLES.has(v.trim().toLowerCase()));
+  return rolesAndKind(track).some(v => typeof v === 'string' && rowOf(v)?.role === 'forced');
 }
 
 // What a track's name says: its language and what the origin adds to it.
-function describe(track, quiet) {
+function describe(track, list) {
   const additions = [];
   let label = typeof track.label === 'string' ? track.label.trim() : '';
   if (label && !unusable(track.language) && restatements(track.language).has(label.toLowerCase())) label = '';
   if (label) additions.push(label);
-  for (const word of wordsOf(track, quiet, label)) if (!additions.includes(word)) additions.push(word);
+  for (const word of wordsOf(track, list, label)) if (!additions.includes(word)) additions.push(word);
   return { language: languageName(track.language), label, additions };
 }
 const written = ({ language, additions }) => t('trackName', language, additions);
@@ -142,7 +134,7 @@ function numbered(names) {
 // One name per subtitle track, in order.
 export function trackNames(tracks) {
   return numbered(tracks.map(track => {
-    const parts = describe(track, TEXT_QUIET_ROLES);
+    const parts = describe(track, 'text');
     if (isForced(track) && !mentions(parts.label, 'forced')) parts.additions.push(t('roleForced'));
     return written(parts);
   }));
@@ -166,7 +158,7 @@ function codecDetail(track) {
 // tells the tracks apart, if Shaka reports it: the channel layout, then the
 // codec family. Only what is still the same is numbered.
 export function audioNames(tracks) {
-  const parts = tracks.map(track => describe(track, AUDIO_QUIET_ROLES));
+  const parts = tracks.map(track => describe(track, 'audio'));
   for (const detail of [channelDetail, codecDetail]) {
     const groups = new Map();
     parts.forEach((part, i) => {
@@ -216,7 +208,7 @@ export function wantOf(track) {
   let role = '';
   if (isForced(track)) role = 'forced';
   else {
-    const values = [...(Array.isArray(track.roles) ? track.roles : []), track.kind];
+    const values = rolesAndKind(track);
     role = (values.find(v => typeof v === 'string' && v.trim()) || '').trim().toLowerCase();
   }
   return { language: languageOf(track), role };

@@ -153,6 +153,8 @@ Quality preference rules are tested through `createQuality` in
 Track preference rules are tested the same way through `createTrackPreference`
 in `static/player/trackpref.mjs` (`prefHarness`); what playback adds (when a
 load ends, the order with quality, the events) goes through `createPlayback`.
+A track role's row is in `static/player/roles.mjs`; a new role needs a row there
+and, for the row's `word`, that key in the three catalogues.
 The hand-check stub below must serve every `.mjs` under `/player-assets/player/`
 and `/player-assets/shared/`.
 It serves the page as it is on disk, so the page loads its files by their

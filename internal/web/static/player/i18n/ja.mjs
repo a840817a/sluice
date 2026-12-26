@@ -84,13 +84,6 @@ export default {
   roleDescription: '音声解説',
   roleDub: '吹き替え',
   roleForced: '強制',
-  // Words a track's own label may use to say a role already, "|" between them;
-  // the English stems are always recognised as well.
-  termsCaption: 'クローズドキャプション|キャプション',
-  termsCommentary: 'コメンタリー|解説|解說|解说',
-  termsDescription: '音声解説|音声ガイド|解説',
-  termsDub: '吹き替え|吹替',
-  termsForced: '強制',
   channelsMono: 'モノラル',
   channelsStereo: 'ステレオ',
   channels51: '5.1ch',
