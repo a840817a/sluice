@@ -3,7 +3,7 @@
 // The page receives events, not recovery flags, and never schedules media work.
 import { createQuality } from './quality.mjs';
 import { createTrackPreference } from './trackpref.mjs';
-import { atLiveEdge } from './timeline.mjs';
+import { atLiveEdge, timeDisplay } from './timeline.mjs';
 import { createStandstill } from './standstill.mjs';
 import { createLinkWatch } from './linkwatch.mjs';
 import { createSupply } from './supply.mjs';
@@ -111,6 +111,16 @@ export function createPlayback({ player, video, source, onEvent,
   let sourceInfo = null;
   let recoveryTimer = null;
   let recoveryAttempts = 0;
+  // wantsPlay: reconnect reads it after its load, to call play() or to emit
+  // 'pause'. readWantsPlay sets it from the element; play(), toggle(),
+  // goLive() and watchFromStart() set it. The listeners playback.mjs puts on
+  // the element's play and pause events do not write it.
+  let wantsPlay = true;
+  // reloadHolds: reconnect sets it when it starts, before its unload, and
+  // clears it after a load, before that play() or 'pause'; finishLive, fail
+  // and dispose clear it too. A reconnect that throws before that leaves it
+  // set. While it is set, face() reads wantsPlay in place of video.paused.
+  let reloadHolds = false;
   let progressTimer = null;
   let resyncTimer = null;
   let resyncNudgeTimer = null;
@@ -143,6 +153,7 @@ export function createPlayback({ player, video, source, onEvent,
   // force for a VOD.
   let audioOver = false;
   let waitsFor = VOD_STREAMING_CFG.rebufferingGoal;
+  let publishedFace = null; // the face of the last state published
   const link = createLinkWatch({ now: () => clock.now() });
   const supply = createSupply({ player, video });
   const standstill = createStandstill({
@@ -161,9 +172,17 @@ export function createPlayback({ player, video, source, onEvent,
   function emit(type, detail = {}) {
     if (!disposed) onEvent({ type, ...detail });
   }
+  // What the play control offers: 'replay' when the video has ended or
+  // liveEnded is set, and live is not; else, while reloadHolds is set, 'pause'
+  // when wantsPlay is true and 'play' when not; else 'play' when the video is
+  // paused and 'pause' when not.
+  function face() {
+    if ((video.ended || liveEnded) && !live) return 'replay';
+    return (reloadHolds ? !wantsPlay : video.paused) ? 'play' : 'pause';
+  }
   function state() {
     return {
-      live, ready, liveEnded,
+      live, ready, liveEnded, face: face(),
       audioOver: !disposed && audioOver && !video.paused,
       busy: !disposed && !failed && !!(mediaWaiting || buffering || waiting)
         && !video.paused && !video.ended && !context.dragging(),
@@ -173,7 +192,13 @@ export function createPlayback({ player, video, source, onEvent,
       retrying: !disposed && retryingLoad,
     };
   }
-  function publishState() { emit('state', { state: state() }); }
+  function publishState() {
+    const now = state();
+    publishedFace = now.face;
+    emit('state', { state: now });
+  }
+  // Publishes the state when face() differs from the face last published.
+  function publishFace() { if (face() !== publishedFace) publishState(); }
   function publishTracks() {
     const view = tracks.view();
     if (view) emit('tracks', { view });
@@ -289,6 +314,7 @@ export function createPlayback({ player, video, source, onEvent,
   function clearBusy() { buffering = false; clearWaiting(); }
   function fail(message, detail = '', retry = true) {
     failed = true;
+    reloadHolds = false;
     buffering = false;
     clearWaiting();
     resetRecovery();
@@ -333,6 +359,7 @@ export function createPlayback({ player, video, source, onEvent,
   function finishLive() {
     if (liveEnded || disposed) return;
     liveEnded = true;
+    reloadHolds = false;
     resetRecovery();
     if (!video.paused) video.pause();
     clearBusy();
@@ -419,7 +446,7 @@ export function createPlayback({ player, video, source, onEvent,
     return { live, start, end, position: video.currentTime, bufferedEnd };
   }
   function recoveryOptions() {
-    const base = { showAutoplayHint: true, resumePlayback: !video.paused && !video.ended };
+    const base = { showAutoplayHint: true };
     if (!playerIsLive()) return { ...base, preserveTime: video.currentTime };
     try {
       const sr = player.seekRange();
@@ -494,6 +521,7 @@ export function createPlayback({ player, video, source, onEvent,
 
   async function play(showHint = true) {
     if (disposed) return { ok: false, blocked: false };
+    wantsPlay = true;
     try {
       await video.play();
       checkAlive();
@@ -520,11 +548,58 @@ export function createPlayback({ player, video, source, onEvent,
       return { ok: false, blocked, err };
     }
   }
+  // A press on the play control. While reloadHolds is set and the face is not
+  // 'replay', it sets wantsPlay to whether the face is 'play' and returns
+  // 'played' or 'paused' by it. Otherwise: on the face 'pause' it pauses the
+  // video and returns 'paused'; when liveEnded is set it calls watchFromStart
+  // and returns 'none'; else it calls play(true), after rewind() on the face
+  // 'replay', and returns 'played' when that play was ok and 'none' when not.
+  async function toggle() {
+    const pressed = face();
+    if (reloadHolds && pressed !== 'replay') {
+      setWantsPlay(pressed === 'play');
+      return wantsPlay ? 'played' : 'paused';
+    }
+    if (pressed === 'pause') { wantsPlay = false; video.pause(); return 'paused'; }
+    if (liveEnded) { watchFromStart(); return 'none'; }
+    if (pressed === 'replay') rewind();
+    return (await play(true)).ok ? 'played' : 'none';
+  }
+  function setWantsPlay(plays) { wantsPlay = plays; publishFace(); }
+  // Seeks to the timeline's start, or to 0 without a timeline. A throw of the
+  // seek is logged.
+  function rewind() {
+    const tl = timeline();
+    try {
+      seek(tl ? tl.start : 0);
+    } catch (err) {
+      console.warn('[replay seek failed]', err);
+    }
+  }
+  // A press on the Live button. It returns 'none' without a live timeline,
+  // when timeDisplay does not call the position behind and the face is
+  // 'pause', or when the seek throws. When behind, it seeks to the timeline's
+  // end. Then, on the face 'pause', it returns 'moved'; while reloadHolds is
+  // set it sets wantsPlay and returns 'played'; else it calls play(true) and
+  // returns 'played' when that play was ok and 'moved' when not.
+  async function goLive() {
+    const tl = timeline();
+    if (!tl || !tl.live) return 'none';
+    const { behind } = timeDisplay(tl);
+    if (!behind && face() === 'pause') return 'none';
+    try {
+      if (behind) seek(tl.end);
+    } catch (_) { return 'none'; }
+    if (face() === 'pause') return 'moved';
+    if (reloadHolds) { setWantsPlay(true); return 'played'; }
+    return (await play(true)).ok ? 'played' : 'moved';
+  }
   async function reconnect(opts) {
     if (reconnecting || disposed) return false;
-    const { preserveTime = null, seekToLiveEdge = false, showAutoplayHint = false, resumePlayback = true } = opts;
+    const { preserveTime = null, seekToLiveEdge = false, showAutoplayHint = false } = opts;
     const wasLive = live;
     reconnecting = true;
+    reloadHolds = true;
     const mine = ++reloads;
     unloading();
     failed = false;
@@ -533,6 +608,7 @@ export function createPlayback({ player, video, source, onEvent,
     try {
       try { await player.unload(); } catch (_) {}
       checkAlive();
+      publishFace(); // face() reads video.ended and video.paused after the unload
       // The source is read again: a live channel that became protected
       // reports its DRM systems only from then on.
       sourceInfo = await source();
@@ -564,18 +640,22 @@ export function createPlayback({ player, video, source, onEvent,
       }
       if (live) scheduleInitialResync();
       clearWaiting();
-      if (resumePlayback) {
+      if (wantsPlay) {
         // Where there is nothing to play yet, play() is only settled once
         // there is, or by the next reload.
         reconnecting = false;
         publishState();
+        reloadHolds = false;
         const starts = play(showAutoplayHint);
         markWaiting();
         const autoplay = await starts;
         checkAlive();
         if (mine !== reloads) return true;
         if (!autoplay.ok && !autoplay.blocked) return false;
-      } else emit('pause');
+      } else {
+        reloadHolds = false;
+        emit('pause');
+      }
       resetRecovery();
       return true;
     } catch (err) {
@@ -586,7 +666,16 @@ export function createPlayback({ player, video, source, onEvent,
       publishState();
     }
   }
-  function scheduleRecovery(opts = recoveryOptions(), message = t('stallRecovery'), immediate = false) {
+  function readWantsPlay() { wantsPlay = !video.paused && !video.ended; }
+  // Calls readWantsPlay and scheduleRecovery, unless reconnecting is set or
+  // recoveryTimer is pending. The retry after a failed reconnect calls
+  // scheduleRecovery itself, without readWantsPlay.
+  function recover(opts, message, immediate = false) {
+    if (reconnecting || recoveryTimer !== null) return;
+    readWantsPlay();
+    scheduleRecovery(opts, message, immediate);
+  }
+  function scheduleRecovery(opts, message = t('stallRecovery'), immediate = false) {
     if (disposed || reconnecting || recoveryTimer !== null || endsLive()) return;
     const attempt = recoveryAttempts + 1;
     if (attempt > 6) { fail(t('gaveUp')); return; }
@@ -600,9 +689,9 @@ export function createPlayback({ player, video, source, onEvent,
       recoveryTimer = null;
       // The channel can have turned VOD during the delay.
       if (endsLive()) return;
-      // The first unload pauses the element itself. Read user intent before
-      // that unload, then retain it for every retry of this recovery attempt.
-      if (attempt === 1) opts = { ...opts, resumePlayback: !video.paused && !video.ended };
+      // Attempt 1 calls readWantsPlay here, before its unload, which pauses the
+      // element. recover() calls it too, before it schedules.
+      if (attempt === 1) readWantsPlay();
       const ok = await reconnect(opts);
       if (!ok) scheduleRecovery(opts, message);
     }, delay);
@@ -621,7 +710,7 @@ export function createPlayback({ player, video, source, onEvent,
     if (starting) return;
     if (detail.severity !== 2) { console.warn('[shaka recoverable]', detail); return; }
     console.error('[shaka critical]', detail);
-    scheduleRecovery(recoveryOptions(), t('playError'));
+    recover(recoveryOptions(), t('playError'));
   }
   function recoverStall() {
     const opts = recoveryOptions();
@@ -631,7 +720,7 @@ export function createPlayback({ player, video, source, onEvent,
     }
     standstill.reloading();
     resetRecovery(); // the last load succeeded
-    scheduleRecovery(opts, t('stallRecovery'), true);
+    recover(opts, t('stallRecovery'), true);
   }
   // Whether there was an edge to go to.
   function jumpToLiveEdge() {
@@ -671,12 +760,14 @@ export function createPlayback({ player, video, source, onEvent,
     listen(video, 'waiting', () => { mediaWaiting = true; markWaiting(); });
     listen(video, 'stalled', () => { mediaWaiting = true; markWaiting(); });
     for (const type of ['playing', 'canplay', 'seeked']) listen(video, type, playbackReady);
+    for (const type of ['seeking', 'seeked']) listen(video, type, publishFace);
     listen(video, 'play', () => { leaveLiveEnd(); publishState(); emit('play'); });
     listen(video, 'pause', () => { clearBusy(); emit('pause'); });
     listen(video, 'ended', () => { clearBusy(); endsLive(); });
     listen(video, 'timeupdate', () => {
       if (!video.paused && !video.seeking && video.currentTime > lastPlaybackTime + 0.05) clearBusy();
       lastPlaybackTime = video.currentTime;
+      publishFace();
       emit('progress');
     });
   }
@@ -718,7 +809,7 @@ export function createPlayback({ player, video, source, onEvent,
       const autoplay = await play(true);
       checkAlive();
       if (!autoplay.ok && !autoplay.blocked) {
-        scheduleRecovery(recoveryOptions(), t('startFailed'));
+        recover(recoveryOptions(), t('startFailed'));
         return;
       }
       resetRecovery();
@@ -746,8 +837,10 @@ export function createPlayback({ player, video, source, onEvent,
     liveEnded = false;
     standstill.reset();
     const opts = { showAutoplayHint: true };
-    // This load is the first attempt: a retry keeps opts, and with them that
-    // the viewer asked to play.
+    // recoveryAttempts is set to 1 below, so the retry scheduled after a
+    // failed reconnect is attempt 2, for which scheduleRecovery does not call
+    // readWantsPlay.
+    wantsPlay = true;
     clearRecovery();
     recoveryAttempts = 1;
     if (!await reconnect(opts)) scheduleRecovery(opts);
@@ -756,6 +849,7 @@ export function createPlayback({ player, video, source, onEvent,
   function dispose() {
     if (disposed) return;
     disposed = true;
+    reloadHolds = false;
     clearInitialResync();
     for (const id of timeouts) clock.clearTimeout(id);
     for (const id of intervals) clock.clearInterval(id);
@@ -791,5 +885,5 @@ export function createPlayback({ player, video, source, onEvent,
     publishTracks();
     emit('toast', { message, duration: 1200 });
   }
-  return { start, play, watchFromStart, seek, timeline, chooseQuality, chooseText, chooseAudio, toggleText, visibilityChanged, dispose };
+  return { start, play, toggle, goLive, watchFromStart, seek, timeline, chooseQuality, chooseText, chooseAudio, toggleText, visibilityChanged, dispose };
 }
