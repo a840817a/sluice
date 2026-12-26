@@ -4522,6 +4522,105 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   assert.deepEqual(said, ['', 'gateway 已連線', '', 'gateway 已連線'], 'the next loss and recovery are announced again');
 });
 
+// Runs main.js on a page that keeps one element per id, with a poller that
+// records its options and counts its calls.
+function wiredPage(replaced = {}) {
+  const els = {}, calls = { start: 0, now: 0 };
+  const node = () => Object.assign(fakeEl(), { querySelector: () => null });
+  const el = id => (els[id] ||= node());
+  const document = Object.assign(fakeEl(), {
+    getElementById: el, querySelector: node, querySelectorAll: () => [], documentElement: {}, createElement: fakeEl,
+  });
+  let opts = null;
+  loadMain(document, pageGlobals(), {
+    ...replaced,
+    './dashboard.mjs': { createPoller: o => { opts = o; return { start: () => { calls.start++; }, now: () => { calls.now++; } }; } },
+  });
+  return { document, el, calls, opts };
+}
+
+test('an Export list that fails still lets the poll draw the channels, with the Exports given as null', async () => {
+  const drawn = [], lists = [];
+  const channels = { c: { config: {}, status: { running: false } } };
+  const { opts } = wiredPage({
+    './api.js': {
+      listChannels: async () => channels,
+      listExports: async () => { throw new Error('HTTP 500'); },
+      getDisk: async () => diskAnswer([]),
+    },
+    './items.js': { renderItems: (...a) => drawn.push(a) },
+    './exports.js': { renderExports: (...a) => lists.push(a) },
+  });
+  const got = await opts.fetch({});
+  assert.equal(got.channels, channels);
+  assert.equal(got.exports, null);
+  opts.render(got);
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0][1], channels);
+  assert.equal(drawn[0][2], null);
+  assert.equal(lists.length, 1);
+  assert.equal(lists[0][0], null);
+  assert.equal(lists[0][1], channels);
+});
+
+test('the poller is started once, is told whether the page is hidden at the time it asks, and shows the gateway\'s health', () => {
+  const { document, el, calls, opts } = wiredPage();
+  assert.equal(calls.start, 1);
+  document.hidden = true;
+  assert.equal(opts.isHidden(), true);
+  document.hidden = false;
+  assert.equal(opts.isHidden(), false);
+
+  const shown = () => [el('gwStatus').dataset.state, el('gwText').textContent];
+  opts.onHealth(false);
+  assert.deepEqual(shown(), ['err', i18nNs.t('gwDown')]);
+  opts.onHealth(true);
+  assert.deepEqual(shown(), ['ok', i18nNs.t('gwOk')]);
+});
+
+test('start-up initialises the dialog once, the toast\'s close button clears the message, and a page that comes into view polls at once', () => {
+  let dialogs = 0, cleared = 0;
+  const { document, el, calls } = wiredPage({
+    './dialog.js': { initDialog: () => { dialogs++; } },
+    './toast.js': { clearMsg: () => { cleared++; } },
+  });
+  assert.equal(dialogs, 1);
+
+  assert.equal(cleared, 0);
+  el('msgClose').dispatch('click', {});
+  assert.equal(cleared, 1);
+
+  document.hidden = true;
+  document.dispatch('visibilitychange', {});
+  assert.equal(calls.now, 0);
+  document.hidden = false;
+  document.dispatch('visibilitychange', {});
+  assert.equal(calls.now, 1);
+});
+
+test('a button that names an Export acts on that Export, in a channel or in the page\'s Export list; one that names none acts on its channel', () => {
+  const acted = [];
+  const { el } = wiredPage({
+    './exports.js': {
+      cancelExport: id => acted.push(['cancelExport', id]),
+      deleteExport: id => acted.push(['deleteExport', id]),
+      openExport: id => acted.push(['openExport', id]),
+    },
+  });
+  const channel = { dataset: { channelId: 'c1' } };
+  const click = (list, dataset, inside) => {
+    const btn = { dataset, closest: sel => (sel === '[data-channel-id]' ? inside : null) };
+    el(list).dispatch('click', { target: { closest: sel => (sel === '[data-action]' ? btn : null) } });
+  };
+  click('channelList', { action: 'export-cancel', exportId: 'e1' }, channel);
+  click('orphanExports', { action: 'export-cancel', exportId: 'e2' }, null);
+  click('orphanExports', { action: 'export-delete', exportId: 'e3' }, null);
+  click('channelList', { action: 'export' }, channel);
+  assert.deepEqual(acted, [['cancelExport', 'e1'], ['cancelExport', 'e2'], ['deleteExport', 'e3'], ['openExport', 'c1']]);
+  click('orphanExports', { action: 'export' }, null);
+  assert.equal(acted.length, 4);
+});
+
 test('only a message, a notice and the status region are live: no element whose text follows a poll is', () => {
   const html = pageHTML();
   // The toast is the one aria-live; the low-space notice and the announcement
