@@ -32,8 +32,10 @@ type GatewayOptions struct {
 type Gateway struct {
 	Manager *ch.Manager
 	Store   *ch.Store
-	// Handler is the router; main wraps it in an *http.Server.
-	Handler http.Handler
+	// HTTPServer is newHTTPServer(cfg.Server.Addr, router): the address, the
+	// router as its Handler and the time limits of timelimits.go. main calls
+	// its ListenAndServe or ListenAndServeTLS, and its Shutdown.
+	HTTPServer *http.Server
 }
 
 // NewGateway builds the gateway from cfg: it opens the channel store, wires the
@@ -77,8 +79,8 @@ func NewGateway(ctx context.Context, cfg config.Config, opts GatewayOptions) (*G
 	handler := NewRouter(cfg, srv, adminSrv, opts.UI)
 
 	return &Gateway{
-		Manager: manager,
-		Store:   chStore,
-		Handler: handler,
+		Manager:    manager,
+		Store:      chStore,
+		HTTPServer: newHTTPServer(cfg.Server.Addr, handler),
 	}, nil
 }
