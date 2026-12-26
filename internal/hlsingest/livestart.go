@@ -159,40 +159,23 @@ func (w *Watcher) liveStartsAt(snap index.Snapshot, periodIDs []string, now time
 
 // awaitsTrackLocked reports whether periodID is still to wait for its audio
 // or its video, of those the source has: until snap has each published from
-// where the later of the two starts. Before that a manifest lists one of them
-// alone, though the other may have a segment further on. Caller holds w.mu.
+// their Common start (index.CommonStartOf, which the live manifest's
+// startTogether asks too). Before that a manifest lists one of them alone,
+// though the other may have a segment further on. Caller holds w.mu.
 func (w *Watcher) awaitsTrackLocked(snap index.Snapshot, periodID string, now time.Time) bool {
 	for _, edge := range w.liveEdges[periodID] {
 		if now.Sub(edge.since) >= liveStartWait {
 			return false
 		}
 	}
-	published := make(map[string][]index.SegmentState) // by AdaptationSet
+	// By AdaptationSet: the video's variants, and the audio renditions.
+	published := make(map[string][][]index.SegmentState)
 	for _, v := range w.variants {
 		if v.kind != renditionSubtitle {
-			published[v.asID] = append(published[v.asID], slices.DeleteFunc(snap.Published(periodID, v.asID, v.RepID), untimed)...)
+			published[v.asID] = append(published[v.asID], slices.DeleteFunc(snap.Published(periodID, v.asID, v.RepID), untimed))
 		}
 	}
-	var together float64
-	for _, segs := range published {
-		first := math.Inf(1) // with none published, nowhere
-		for _, s := range segs {
-			first = min(first, s.StartSec())
-		}
-		together = max(together, first)
-	}
-	for _, segs := range published {
-		if !slices.ContainsFunc(segs, func(s index.SegmentState) bool { return startsFrom(s, together) }) {
-			return true
-		}
-	}
-	return false
-}
-
-// startsFrom reports whether s belongs to what starts at media second start:
-// at least half of it lies after that, as the manifest has it.
-func startsFrom(s index.SegmentState, start float64) bool {
-	return 2*(s.EndSec()-start) >= s.EndSec()-s.StartSec()
+	return !index.CommonStartOf(slices.Collect(maps.Values(published))...).Reached()
 }
 
 func untimed(s index.SegmentState) bool { return s.Timescale == 0 }
@@ -225,7 +208,7 @@ func (w *Watcher) measurePeriodLocked(periodID string) (hlsdesc.LiveStart, bool)
 	media := together
 	for _, edge := range w.liveEdges[periodID] {
 		for _, s := range w.timedSegments(periodID, edge.v) {
-			if startsFrom(s, together) {
+			if s.MostlyFrom(together) {
 				media = min(media, s.StartSec())
 			}
 		}

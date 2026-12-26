@@ -62,10 +62,10 @@ func (ps *PeriodState) publishFinished() int {
 					segs = segs[:n]
 				}
 			case tr.mediaType == MediaVideo, tr.mediaType == MediaAudio:
-				for len(segs) > 0 && 2*(segs[0].EndSec()-start) < segs[0].EndSec()-segs[0].StartSec() {
+				for len(segs) > 0 && !segs[0].MostlyFrom(start) {
 					segs = segs[1:]
 				}
-				for n := len(segs) - 1; n >= 0 && 2*(end-segs[n].StartSec()) < segs[n].EndSec()-segs[n].StartSec(); n-- {
+				for n := len(segs) - 1; n >= 0 && !segs[n].MostlyUntil(end); n-- {
 					segs = segs[:n]
 				}
 				left[tr.mediaType] = left[tr.mediaType] || len(segs) > 0
