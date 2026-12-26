@@ -7,7 +7,7 @@ import { positionFraction, bufferFraction, timeAt, labelAt, timeDisplay } from '
 import { createSurfaceTaps } from './taps.mjs';
 import { createShortcuts } from './keys.mjs';
 import { fitInViewport } from './menufit.mjs';
-import { fullscreenRefused, muteMessage, seekToMessage, seekMessage, playFace, canAct, keyActs,
+import { fullscreenRefused, muteMessage, seekToMessage, seekMessage, faceName, canAct, keyActs,
   NEEDS_PLAYER_BUTTONS } from './controls.mjs';
 // The language is chosen before anything is drawn: the markup carries keys,
 // and this writes the words of the chosen language into it.
@@ -156,7 +156,7 @@ async function playbackSource() {
 }
 
 let playback = null;
-let playbackState = { live: false, ready: false, busy: false, loading: false, retrying: false };
+let playbackState = { live: false, ready: false, liveEnded: false, audioOver: false, face: 'play', busy: false, loading: false, retrying: false };
 
 // Whether the controls that need the player can act: not before the first load
 // has finished, and not after a fatal error. The buttons are disabled for as
@@ -192,7 +192,7 @@ function renderPlaybackEvent(event) {
         btnLive.style.display = isLive ? '' : 'none';
         refreshMediaSessionActions();
       }
-      if (previous.live !== isLive || !!previous.liveEnded !== !!playbackState.liveEnded) refreshPlayIcon();
+      if (previous.face !== playbackState.face) refreshPlayIcon();
       if (!!previous.liveEnded !== !!playbackState.liveEnded) renderLiveEnded();
       if (previous.ready !== playbackState.ready) refreshAvailability();
       // The audio ran out: the sentence stands alone, nothing is on its way.
@@ -220,20 +220,17 @@ function renderPlaybackEvent(event) {
       volWrap.classList.remove('popup');
       break;
     case 'progress':
-      // The position left the end (or reached it) without an event of its own.
-      if ((playFace(currentPlayState()).icon === 'replay') !== replayShown) refreshPlayIcon();
       refreshProgress();
       refreshProgressTooltip();
       break;
     case 'play':
-      refreshPlayIcon();
+      hideStartOverlayIfPlaying();
       // Controls a pause left showing start their 3 seconds when the video
       // plays, whoever resumed it: the play button and the system's media
       // controls call nothing else here. Hidden controls stay hidden.
       if (!overlay.classList.contains('hidden')) showControls(false);
       break;
     case 'pause':
-      refreshPlayIcon();
       showControls(true);
       break;
     case 'autoplay':
@@ -245,7 +242,7 @@ function renderPlaybackEvent(event) {
           showControls(true);
           setStartOverlayVisible(true);
         }
-        refreshPlayIcon();
+        hideStartOverlayIfPlaying();
       }
       break;
     case 'toast':
@@ -302,10 +299,8 @@ async function init() {
     tracks: { storage: browserStorage(), key: TRACKS_KEY },
   });
   video.addEventListener('volumechange', refreshVolumeUI);
-  // The end shows the replay button and keeps the controls up; a seek away
-  // from it takes the button back.
-  video.addEventListener('ended', () => { refreshPlayIcon(); showControls(true); });
-  for (const type of ['seeking', 'seeked']) video.addEventListener(type, refreshPlayIcon);
+  // At the end: showControls(true), which starts no timer to hide them.
+  video.addEventListener('ended', () => showControls(true));
   document.addEventListener('visibilitychange', () => playback.visibilityChanged());
   video.addEventListener('enterpictureinpicture', handleEnterPip);
   video.addEventListener('leavepictureinpicture', handleLeavePip);
@@ -384,18 +379,10 @@ wrap.addEventListener('touchstart', () => showControls(false), { passive: true }
 
 // ── Play / Pause ──────────────────────────────────────────────────────────
 async function togglePlay() {
-  // At the end the button is a replay, whatever `paused` says.
-  if (!acting) return;
-  if (video.paused || replayShown) {
-    if (!playback) return;
-    if (playbackState.liveEnded) { playback.watchFromStart(); return; }
-    if (replayShown) rewind();
-    const result = await playback.play(true);
-    if (result.ok) showCenterIcon('play');
-  } else {
-    video.pause();
-    showCenterIcon('pause');
-  }
+  if (!acting || !playback) return;
+  const did = await playback.toggle();
+  if (did === 'played') showCenterIcon('play');
+  if (did === 'paused') showCenterIcon('pause');
 }
 
 // A control's name is what it does now: a screen reader says it, and the
@@ -405,29 +392,14 @@ function nameControl(button, name, keys = '') {
   button.title = keys ? t('keyHint', name, keys) : name;
 }
 
-// A finite stream at its end offers a replay: it starts from the beginning.
-function rewind() {
-  const tl = playback.timeline();
-  try {
-    playback.seek(tl ? tl.start : 0);
-  } catch (err) {
-    console.warn('[replay seek failed]', err);
-  }
-}
-
-function currentPlayState() {
-  return { paused: video.paused, ended: video.ended || !!playbackState.liveEnded, live: isLive };
-}
-
-let replayShown = false;
+// Draws the play button from the face playback gives it.
 function refreshPlayIcon() {
-  const face = playFace(currentPlayState());
-  replayShown = face.icon === 'replay';
-  icoPlay.style.display   = face.icon === 'play' ? '' : 'none';
-  icoPause.style.display  = face.icon === 'pause' ? '' : 'none';
-  icoReplay.style.display = replayShown ? '' : 'none';
-  nameControl(btnPlay, face.name, 'Space / K');
-  if (!video.paused) setStartOverlayVisible(false);
+  const { face } = playbackState;
+  icoPlay.style.display   = face === 'play' ? '' : 'none';
+  icoPause.style.display  = face === 'pause' ? '' : 'none';
+  icoReplay.style.display = face === 'replay' ? '' : 'none';
+  nameControl(btnPlay, faceName(face), 'Space / K');
+  hideStartOverlayIfPlaying();
 }
 
 btnPlay.addEventListener('click', togglePlay);
@@ -524,23 +496,18 @@ function setStartOverlayVisible(visible) {
   startOverlay.setAttribute('aria-hidden', String(!visible));
 }
 
+function hideStartOverlayIfPlaying() {
+  if (!video.paused) setStartOverlayVisible(false);
+}
+
 btnBack.addEventListener('click', () => seek(-10));
 btnFwd.addEventListener('click',  () => seek(+10));
 
 btnLive.addEventListener('click', async () => {
-  // While playing at the live edge the button is only an indicator. A paused
-  // viewer who asks for live gets it playing, from the edge.
-  const behind = btnLive.classList.contains('behind');
-  if (!playback || !(behind || video.paused)) return;
-  const tl = playback.timeline();
-  if (!tl || !tl.live) return;
-  try {
-    if (behind) playback.seek(tl.end);
-    showControls(false);
-  } catch (_) { return; }
-  if (!video.paused) return;
-  const result = await playback.play(true);
-  if (result.ok) showCenterIcon('play');
+  if (!playback) return;
+  const did = await playback.goLive();
+  if (did !== 'none') showControls(false);
+  if (did === 'played') showCenterIcon('play');
 });
 
 // ── Progress ──────────────────────────────────────────────────────────────

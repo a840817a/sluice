@@ -19,14 +19,10 @@ export function seekMessage(total) {
     : { text: t('seekForward', total), side: +1 };
 }
 
-// What the play button is and says: a finite stream that played to its end
-// offers a replay, a paused video play, a playing one pause. A live stream has
-// no end to reach, so it never offers one. icon is the id suffix of the icon
-// shown (ico-play, ico-pause, ico-replay).
-export function playFace({ paused, ended, live }) {
-  if (ended && !live) return { name: t('replay'), icon: 'replay' };
-  return paused ? { name: t('play'), icon: 'play' } : { name: t('pause'), icon: 'pause' };
-}
+// What the play button says for the face playback's state gives it. The face
+// is also the id suffix of the icon shown (ico-play, ico-pause, ico-replay).
+const FACE_NAMES = { play: () => t('play'), pause: () => t('pause'), replay: () => t('replay') };
+export const faceName = face => FACE_NAMES[face]();
 
 // Whether the controls that need a player to act can: from the page's load
 // until the first load has finished they cannot, and after a fatal error they

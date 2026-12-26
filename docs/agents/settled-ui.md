@@ -127,6 +127,8 @@ the Japanese. These terms are fixed:
   the role follows. Chinese and Japanese each read the other's form of 解說.
 - The Live button of a paused live channel also starts playback, from the edge.
   While playing at the edge it does nothing.
+- While the stream reloads, the play control says what the reload will end in,
+  and a press changes that: the last press decides whether it plays.
 - An ended VOD turns the play button into 重播. The colours over the video stay
   apart from the admin page's.
 

@@ -198,7 +198,8 @@ class Player extends Events {
     if (this.playlists) this.loadPlaylists();
     this.video.currentTime = start ?? 0;
   }
-  async unload() { this.unloads++; this.video.pause(); for (const t of this.textTracks) t.active = false; }
+  // An unload leaves the video paused and dispatches no pause event, as in Chrome.
+  async unload() { this.unloads++; this.video.paused = true; for (const t of this.textTracks) t.active = false; }
   async destroy() { this.destroys++; }
 }
 async function harness(t, { live = false, source, onEvent, tracks, quality } = {}) {
@@ -809,7 +810,9 @@ test('a VOD that a reload found is an ordinary VOD once the viewer plays it', as
     h.player.emit('error', { severity: 2 });
     await h.clock.advance(1000);
     assert.equal(h.state().liveEnded, true, 'the end is said first');
-    h.playback.seek(30); await h.playback.play(); await playOn(h, 10);
+    h.playback.seek(30);
+    assert.equal(h.state().face, 'play', 'the video is paused');
+    await h.playback.play(); await playOn(h, 10);
     assert.deepEqual([h.state().liveEnded, h.player.unloads], [false, 1]);
     return h;
   };
@@ -877,6 +880,452 @@ test('going back or playing on takes the end away, a seek forward does not, and 
   assert.equal(h.state().liveEnded, false, 'also when resumed at once');
   await h.clock.advance(4500);
   assert.equal(h.state().liveEnded, true, 'eight, not longer each time');
+});
+
+// ── The play control and the Live button ────────────────────────────────────
+const refusal = name => async () => { throw Object.assign(new Error('refused'), { name }); };
+// A VOD that played to its end, as a browser reports it.
+async function endedVOD(t, { paused = true } = {}) {
+  const h = await harness(t);
+  await h.playback.start();
+  Object.assign(h.video, { currentTime: 100, ended: true, paused });
+  h.video.emit('ended');
+  return h;
+}
+
+test('a press on the play control pauses a playing video and plays a paused one where it is', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 42;
+  assert.equal(await h.playback.toggle(), 'paused');
+  assert.deepEqual([h.video.paused, h.video.played.length], [true, 1]);
+  assert.equal(await h.playback.toggle(), 'played');
+  assert.deepEqual([h.video.paused, h.video.played.length, h.video.played[1].time], [false, 2, 42]);
+});
+
+test('a press on the play control that the browser refuses did nothing, and one it allows muted played', async t => {
+  for (const name of ['NotAllowedError', 'NotSupportedError']) {
+    const h = await harness(t);
+    await h.playback.start(); h.video.pause();
+    h.video.playHandler = refusal(name);
+    assert.equal(await h.playback.toggle(), 'none', name);
+    assert.equal(h.video.paused, true, name);
+  }
+  const h = await harness(t);
+  await h.playback.start(); h.video.pause();
+  h.video.playHandler = async () => { if (!h.video.muted) await refusal('NotAllowedError')(); };
+  assert.equal(await h.playback.toggle(), 'played');
+  assert.deepEqual([h.video.paused, h.video.muted], [false, true]);
+});
+
+test('a press on the play control at the end of a finite stream plays it from the beginning, also when the video does not say it is paused', async t => {
+  for (const paused of [true, false]) {
+    const h = await endedVOD(t, { paused });
+    let pauses = 0;
+    h.video.addEventListener('pause', () => pauses++);
+    assert.equal(await h.playback.toggle(), 'played');
+    assert.deepEqual([h.video.played.length, h.video.played[1].time, h.video.currentTime, pauses], [2, 0, 0, 0]);
+  }
+  // A seek the video refuses is logged, and it plays from where it is.
+  const h = await endedVOD(t);
+  Object.defineProperty(h.video, 'currentTime', { get: () => 100, set() { throw new Error('refused'); } });
+  assert.equal(await h.playback.toggle(), 'played');
+  assert.equal(h.video.played[1].time, 100);
+  assert.deepEqual(console.warn.mock.calls.map(c => c.arguments[0]), ['[replay seek failed]']);
+});
+
+test('a replay press that the browser allows only muted plays from the beginning, muted', async t => {
+  const h = await endedVOD(t);
+  h.video.playHandler = async () => { if (!h.video.muted) await refusal('NotAllowedError')(); };
+  assert.equal(await h.playback.toggle(), 'played');
+  assert.deepEqual([h.video.currentTime, h.video.muted, h.video.paused], [0, true, false]);
+  assert.deepEqual(h.video.played.at(-1), { time: 0, muted: true });
+});
+
+test('a press on the replay face while a reload is still unloading rewinds and plays the element', async t => {
+  const h = await endedVOD(t), gate = deferred();
+  const unload = h.player.unload.bind(h.player);
+  h.player.unload = async () => { await gate.promise; await unload(); h.video.ended = false; };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.state().loading, h.state().face, h.player.unloads, h.player.loads.length], [true, 'replay', 0, 1]);
+  assert.equal(await h.playback.toggle(), 'played');
+  assert.deepEqual([h.video.currentTime, h.video.paused, h.video.played.length, h.video.played[1].time], [0, false, 2, 0]);
+  gate.resolve(); await settle();
+  assert.deepEqual([h.player.loads.length, h.state().loading, h.video.paused], [2, false, false]);
+});
+
+test('a press on the play control after the live stream ended loads the VOD and plays it from its start', async t => {
+  const h = await turnedSession(t);
+  await h.clock.advance(12000);
+  assert.deepEqual([h.state().liveEnded, h.state().face], [true, 'replay']);
+  assert.equal(await h.playback.toggle(), 'none');
+  await settle();
+  assert.deepEqual([h.player.unloads, h.player.loads.length, h.player.loads[1].start], [1, 2, undefined]);
+  assert.deepEqual([h.video.paused, h.video.currentTime, h.state().liveEnded, h.state().face], [false, 0, false, 'pause']);
+  assert.equal(h.video.played.at(-1).time, 0);
+});
+
+// A stream playing at 42 s, or paused there, with a reload under way whose
+// load waits for reload.resolve(). calls has the plays and pauses the element
+// is asked for from then on, faces the face of each state since the error. Its
+// play() stops the video being paused in the call itself, as a browser does.
+async function reloading(t, { paused = false, live = false } = {}) {
+  const h = await harness(t, { live });
+  await h.playback.start(); h.video.currentTime = 42;
+  if (paused) h.video.pause();
+  h.reload = deferred();
+  h.player.loadHandler = () => h.reload.promise;
+  const from = h.events.length;
+  h.faces = () => h.events.slice(from).filter(e => e.type === 'state').map(e => e.state.face);
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.loads.length, h.state().loading, h.video.paused], [2, true, true]);
+  h.calls = [];
+  for (const name of ['play', 'pause']) {
+    const original = h.video[name];
+    h.video[name] = () => {
+      h.calls.push(name);
+      if (name === 'play') h.video.paused = false;
+      return original.call(h.video);
+    };
+  }
+  h.end = async () => { h.reload.resolve(); await settle(); };
+  return h;
+}
+
+test('the play control keeps its face through a reload nobody presses it in', async t => {
+  for (const [paused, face] of [[false, 'pause'], [true, 'play']]) {
+    const h = await reloading(t, { paused });
+    assert.equal(h.faces().length > 0, true);
+    await h.end();
+    assert.deepEqual([...new Set(h.faces())], [face]);
+    assert.deepEqual([h.video.paused, h.state().loading, h.video.currentTime], [paused, false, 42]);
+    assert.deepEqual(h.calls, paused ? [] : ['play']);
+  }
+});
+
+test('each press on the play control while a reload loads flips what the load ends in, shows it at once and leaves the element alone', async t => {
+  for (const paused of [false, true]) {
+    for (const presses of [1, 2]) {
+      const h = await reloading(t, { paused });
+      let plays = !paused;
+      for (let i = 0; i < presses; i++) {
+        plays = !plays;
+        const before = h.faces().length;
+        assert.equal(await h.playback.toggle(), plays ? 'played' : 'paused');
+        assert.deepEqual(h.faces().slice(before), [plays ? 'pause' : 'play']);
+      }
+      assert.deepEqual(h.calls, []);
+      await h.end();
+      const name = `paused ${paused}, ${presses} presses`;
+      assert.deepEqual([h.video.paused, h.calls], [!plays, plays ? ['play'] : []], name);
+      assert.deepEqual([h.state().loading, h.state().face], [false, plays ? 'pause' : 'play'], name);
+      // The load has ended: a press is the element's again.
+      assert.equal(await h.playback.toggle(), plays ? 'paused' : 'played', name);
+      assert.equal(h.calls.at(-1), plays ? 'pause' : 'play', name);
+    }
+  }
+});
+
+test('the Live button while a paused live channel reloads makes the load end playing, and does nothing while the reload is to play', async t => {
+  const h = await reloading(t, { paused: true, live: true });
+  h.player.range = { start: 0, end: 0 }; // what Shaka gives with nothing loaded
+  h.video.currentTime = 0;
+  assert.equal(await h.playback.goLive(), 'played');
+  assert.deepEqual([h.calls, h.state().face], [[], 'pause']);
+  assert.equal(await h.playback.goLive(), 'none');
+  h.player.range = { start: 10, end: 100 };
+  await h.end();
+  assert.deepEqual([h.calls, h.video.paused], [['play'], false]);
+});
+
+test('the Live button of a channel behind the edge seeks during a reload, and plays by the reload when that was to stay paused', async t => {
+  for (const [paused, did] of [[false, 'moved'], [true, 'played']]) {
+    const h = await reloading(t, { paused, live: true });
+    h.video.currentTime = 42;
+    assert.equal(await h.playback.goLive(), did);
+    assert.deepEqual([h.video.currentTime, h.calls, h.state().face], [99.5, [], 'pause']);
+    await h.end();
+    assert.deepEqual([h.calls, h.video.paused], [['play'], false]);
+  }
+});
+
+test('a disposed reload leaves the face to the element', async t => {
+  const h = await reloading(t);
+  assert.equal(h.state().face, 'pause');
+  await h.playback.dispose();
+  assert.equal(h.state().face, 'play');
+});
+
+test('a pause pressed while the play a reload started is pending is kept by the retry that follows', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 42;
+  let abort;
+  h.video.playHandler = () => { h.video.paused = false; return new Promise((_, reject) => { abort = reject; }); };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.loads.length, h.state().loading, h.state().face], [2, false, 'pause']);
+  h.video.playHandler = async () => {};
+  assert.equal(await h.playback.toggle(), 'paused');
+  abort(Object.assign(new Error('interrupted'), { name: 'AbortError' })); // what a pause does to it
+  await h.clock.advance(5000);
+  assert.deepEqual([h.player.loads.length, h.video.paused, h.video.played.length], [3, true, 1]);
+});
+
+test('a recovery that gives up hands the play control back to the element', async t => {
+  const h = await harness(t);
+  await h.playback.start();
+  h.player.loadHandler = async () => { throw new Error('offline'); };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(100000);
+  assert.equal(h.state().face, 'pause', 'between two reloads');
+  await h.clock.advance(100000);
+  assert.equal(h.events.findLast(e => e.type === 'error').retry, true);
+  assert.deepEqual([h.video.paused, h.state().face], [true, 'play']);
+  assert.equal(await h.playback.toggle(), 'played');
+  assert.deepEqual([h.video.paused, h.state().face], [false, 'pause']);
+});
+
+test('the VOD that follows an ended live stream loads under a pause button, also when the video was at its end', async t => {
+  const h = await turnedSession(t);
+  h.video.paused = true; h.video.ended = true; h.video.emit('ended');
+  assert.equal(h.state().face, 'replay');
+  const unload = h.player.unload.bind(h.player), reload = deferred();
+  h.player.unload = async () => { await unload(); h.video.ended = false; };
+  h.player.loadHandler = () => reload.promise;
+  await h.playback.toggle(); await settle();
+  assert.deepEqual([h.state().loading, h.state().face], [true, 'pause']);
+  reload.resolve(); await settle();
+  assert.deepEqual([h.video.paused, h.state().face], [false, 'pause']);
+});
+
+// In a browser the load itself pauses the element, so what plays afterwards is
+// what the reload started.
+test('a load that pauses the element still ends playing after a press for it: play, Live, or a play the page asks for', async t => {
+  const presses = {
+    'the play control': h => h.playback.toggle(), 'the Live button': h => h.playback.goLive(), play: h => h.playback.play(false),
+  };
+  for (const [name, press] of Object.entries(presses)) {
+    const h = await reloading(t, { paused: true, live: name === 'the Live button' });
+    await press(h);
+    h.video.pause();
+    const { length } = h.video.played;
+    h.reload.resolve(); await settle();
+    assert.deepEqual([h.video.paused, h.video.played.length], [false, length + 1], name);
+  }
+});
+
+test('the last press holds through the retries of a reload, and an error meanwhile does not undo it', async t => {
+  for (const [name, paused, presses, plays] of [
+    ['none, playing', false, 0, true], ['none, paused', true, 0, false], ['play', true, 1, true], ['play, pause', true, 2, false],
+    ['pause', false, 1, false], ['pause, play', false, 2, true],
+  ]) {
+    const h = await harness(t);
+    await h.playback.start(); h.video.currentTime = 42;
+    if (paused) h.video.pause();
+    h.player.loadHandler = async attempt => { if (attempt <= 6) throw new Error('offline'); };
+    h.player.emit('error', { severity: 2 });
+    await h.clock.advance(1000);
+    for (let i = 0; i < presses; i++) await h.playback.toggle();
+    h.player.emit('error', { severity: 2 });
+    await h.clock.advance(17000); // The rest of the load's retries and the second reload.
+    assert.deepEqual([h.player.unloads, h.player.loads.length, h.video.paused], [2, 7, !plays], name);
+  }
+  // Between two reloads: the first has failed, the second waits for its delay.
+  const h = await harness(t);
+  await h.playback.start();
+  h.player.loadHandler = async attempt => { if (attempt <= 6) throw new Error('offline'); };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(16500);
+  assert.deepEqual([h.player.unloads, h.player.loads.length, h.state().face], [1, 6, 'pause']);
+  assert.equal(await h.playback.toggle(), 'paused');
+  await h.clock.advance(1500);
+  assert.deepEqual([h.player.loads.length, h.video.paused], [7, true]);
+});
+
+test('a reload reads from the element whether it plays, whatever was pressed in an earlier one', async t => {
+  const h = await reloading(t);
+  await h.playback.toggle();
+  await h.end();
+  assert.equal(h.video.paused, true);
+  await h.video.play(); // by the system's controls
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.loads.length, h.video.paused], [3, false]);
+  h.video.pause();
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.loads.length, h.video.paused], [4, true]);
+});
+
+test('a pause pressed while the VOD of an ended live stream loads is kept', async t => {
+  const h = await turnedSession(t);
+  await h.clock.advance(12000);
+  h.video.pause();
+  const reload = deferred();
+  h.player.loadHandler = () => reload.promise;
+  h.playback.watchFromStart(); await settle();
+  assert.equal(await h.playback.toggle(), 'paused');
+  reload.resolve(); await settle();
+  assert.deepEqual([h.player.loads.length, h.state().loading, h.video.paused], [2, false, true]);
+});
+
+test('a VOD found by the reload of a paused live stream plays when the viewer asks for it from its start', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); h.video.pause();
+  h.player.loadHandler = async () => { h.player.live = false; };
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(1000);
+  assert.deepEqual([h.state().liveEnded, h.video.paused, h.video.played.length], [true, true, 1]);
+  await h.playback.toggle(); await settle();
+  assert.deepEqual([h.state().liveEnded, h.video.paused, h.video.currentTime, h.video.played.length], [false, false, 0, 2]);
+});
+
+test('a second recovery that starts while the play of the first is pending reads the element again', async t => {
+  const h = await harness(t);
+  await h.playback.start(); h.video.currentTime = 42;
+  h.player.emit('error', { severity: 2 });
+  h.video.playHandler = () => new Promise(() => {});
+  await h.clock.advance(1000);
+  assert.deepEqual([h.player.loads.length, h.state().loading, h.video.paused], [2, false, true]);
+  h.video.playHandler = async () => {};
+  h.player.emit('error', { severity: 2 });
+  await h.clock.advance(2000);
+  assert.deepEqual([h.player.loads.length, h.video.paused], [3, true]);
+});
+
+// A live session whose seek range is 300 to 400, playing `at` seconds into it.
+async function liveSession(t, at) {
+  const h = await harness(t, { live: true });
+  h.player.range = { start: 300, end: 400 };
+  await h.playback.start();
+  h.video.currentTime = 300 + at;
+  // The position, whether it is paused, and how often it was started.
+  h.at = () => [h.video.currentTime, h.video.paused, h.video.played.length];
+  return h;
+}
+
+test('the Live button goes to the edge when behind it, plays a paused channel, and does nothing while playing at the edge', async t => {
+  const playing = await liveSession(t, 60);
+  assert.equal(await playing.playback.goLive(), 'moved');
+  assert.deepEqual(playing.at(), [399.5, false, 1]);
+  const paused = await liveSession(t, 60);
+  paused.video.pause();
+  assert.equal(await paused.playback.goLive(), 'played');
+  assert.deepEqual(paused.at(), [399.5, false, 2]);
+  assert.equal(paused.video.played[1].time, 399.5, 'the seek comes first');
+  // Paused a moment ago, still at the edge: there is nowhere to seek, and it plays.
+  const edge = await liveSession(t, 95);
+  edge.video.pause();
+  assert.equal(await edge.playback.goLive(), 'played');
+  assert.deepEqual(edge.at(), [395, false, 2]);
+  const states = edge.events.length;
+  assert.equal(await edge.playback.goLive(), 'none');
+  assert.deepEqual([edge.at(), edge.events.length], [[395, false, 2], states]);
+  // Behind is what the button shows: more than ten seconds.
+  const { timeDisplay } = await timelineModule;
+  for (const [at, did] of [[90, 'none'], [89.5, 'moved']]) {
+    const h = await liveSession(t, at);
+    assert.equal(timeDisplay(h.playback.timeline()).behind, did === 'moved');
+    assert.equal(await h.playback.goLive(), did);
+  }
+});
+
+test('the Live button does not play when the seek is refused, and says it moved when only the play is', async t => {
+  const noSeek = await liveSession(t, 60);
+  noSeek.video.pause();
+  Object.defineProperty(noSeek.video, 'currentTime', { get: () => 360, set() { throw new Error('refused'); } });
+  assert.equal(await noSeek.playback.goLive(), 'none');
+  assert.deepEqual(noSeek.at(), [360, true, 1]);
+  const noPlay = await liveSession(t, 60);
+  noPlay.video.pause(); noPlay.video.playHandler = refusal('NotAllowedError');
+  assert.equal(await noPlay.playback.goLive(), 'moved');
+  assert.deepEqual(noPlay.at(), [399.5, true, 1]);
+  // One the browser allows muted plays, as for the play control.
+  noPlay.video.playHandler = async () => { if (!noPlay.video.muted) await refusal('NotAllowedError')(); };
+  assert.equal(await noPlay.playback.goLive(), 'played');
+  assert.deepEqual([noPlay.at(), noPlay.video.muted], [[399.5, false, 2], true]);
+});
+
+test('the Live button of a finite stream, of a channel that became one, or without a seek range does nothing', async t => {
+  const vod = await harness(t);
+  await vod.playback.start(); vod.video.currentTime = 20; vod.video.pause();
+  assert.equal(await vod.playback.goLive(), 'none');
+  assert.deepEqual([vod.video.currentTime, vod.video.paused], [20, true]);
+  const turned = await liveSession(t, 60);
+  turned.video.pause(); turned.player.live = false;
+  await turned.clock.advance(5000);
+  assert.equal(await turned.playback.goLive(), 'none');
+  assert.deepEqual(turned.at(), [360, true, 1]);
+  const unread = await liveSession(t, 60);
+  unread.video.pause(); unread.player.seekRange = () => { throw new Error('no range'); };
+  assert.equal(await unread.playback.goLive(), 'none');
+  assert.deepEqual(unread.at(), [360, true, 1]);
+});
+
+test('the face of the play control: pause while playing, play while paused, replay at the end of a finite stream until the position leaves it', async t => {
+  const h = await harness(t), { video } = h;
+  const face = () => h.state().face;
+  h.playback.start(); await Promise.resolve();
+  assert.equal(face(), 'play', 'before anything is loaded');
+  await settle();
+  assert.equal(face(), 'pause');
+  video.pause();
+  assert.equal(face(), 'play');
+  await video.play();
+  assert.equal(face(), 'pause');
+  // At the end it is a replay, whatever `paused` says.
+  Object.assign(video, { currentTime: 100, ended: true });
+  video.emit('ended');
+  assert.equal(face(), 'replay');
+  video.pause();
+  assert.equal(face(), 'replay');
+  // Each of these events alone tells of a position that left the end or reached it.
+  for (const type of ['seeking', 'seeked', 'timeupdate']) {
+    video.ended = false; video.emit(type);
+    assert.equal(face(), 'play', `${type} away from the end`);
+    video.ended = true; video.emit(type);
+    assert.equal(face(), 'replay', `${type} to the end`);
+  }
+  // A stream that turns out to be live loses it.
+  h.player.live = true;
+  await h.clock.advance(5000);
+  assert.deepEqual([h.state().live, face()], [true, 'play']);
+});
+
+test('a live stream at ended offers no replay, and one that ended does until the viewer goes back', async t => {
+  const live = await harness(t, { live: true });
+  await live.playback.start();
+  assert.equal(live.state().face, 'pause', 'playing');
+  live.video.pause();
+  assert.equal(live.state().face, 'play', 'paused');
+  await live.video.play();
+  live.video.ended = true; live.video.emit('ended');
+  assert.equal(live.state().face, 'pause');
+  live.video.pause();
+  assert.equal(live.state().face, 'play');
+  const h = await turnedSession(t);
+  await h.clock.advance(12000);
+  assert.deepEqual([h.state().liveEnded, h.video.ended, h.state().face], [true, false, 'replay']);
+  h.playback.seek(40);
+  assert.deepEqual([h.state().liveEnded, h.state().face], [false, 'play']);
+});
+
+test('an event of the video that leaves the face as it was publishes no state by itself', async t => {
+  const h = await harness(t);
+  await h.playback.start();
+  const states = () => h.events.filter(e => e.type === 'state').length;
+  for (const paused of [false, true]) {
+    if (paused) h.video.pause();
+    const before = states();
+    for (const type of ['timeupdate', 'seeking', 'seeked', 'timeupdate']) h.video.emit(type);
+    assert.equal(states(), before, `paused ${paused}`);
+  }
+  // One that changes it publishes one, before the progress that goes with it.
+  h.video.ended = true;
+  const before = h.events.length;
+  h.video.emit('timeupdate'); h.video.emit('timeupdate');
+  assert.deepEqual(h.events.slice(before).map(e => e.type), ['state', 'progress', 'progress']);
 });
 
 // A VOD of 100 s playing es, whose segments end at 10 s, beside an en that has
@@ -1234,6 +1683,12 @@ async function pageHarness(t, {
   // The fake playback: it records what the page asks of it, and the test
   // sends it events through the page's own onEvent.
   let options = null, playbackLive = false;
+  const did = { toggle: 'none', goLive: 'none' };
+  const leaves = result => {
+    if (result === 'played') video.paused = false;
+    if (result === 'paused') video.pause();
+    return result;
+  };
   const playbackFake = {
     SourceUnavailable,
     createPlayback(o) {
@@ -1251,6 +1706,9 @@ async function pageHarness(t, {
         },
         async start() { calls.push(['start']); },
         async play(hint) { calls.push(['play', hint]); if (!refusePlay) video.paused = false; return { ok: !refusePlay }; },
+        // They return what the test set in did, and leave the video as that says.
+        async toggle() { calls.push(['toggle']); return leaves(did.toggle); },
+        async goLive() { calls.push(['goLive']); return leaves(did.goLive); },
         async watchFromStart() { calls.push(['watchFromStart']); },
         seek(to) { calls.push(['seek', to]); video.currentTime = to; },
         chooseQuality(height) { calls.push(['chooseQuality', height]); },
@@ -1263,11 +1721,12 @@ async function pageHarness(t, {
     },
   };
   const playback = {
-    calls,
+    calls, did,
     get options() { return options; },
     emit: event => { if (event.type === 'state') playbackLive = event.state.live; options.onEvent(event); },
     seeks: () => calls.filter(c => c[0] === 'seek').map(c => c[1]),
     plays: () => calls.filter(c => c[0] === 'play'),
+    toggles: () => calls.filter(c => c[0] === 'toggle'),
   };
 
   const health$ = deferred(), fetched = [];
@@ -1334,7 +1793,10 @@ function watchWrites(el, prop) {
   Object.defineProperty(el, prop, { get: () => value, set(v) { writes.push(v); value = v; }, configurable: true });
   return writes;
 }
-const LOADING = { live: false, ready: false, busy: false, loading: false, retrying: false };
+const LOADING = { live: false, ready: false, face: 'play', busy: false, loading: false, retrying: false };
+// How often the page asked for a play or a pause: a press on the play control
+// goes to toggle, and a page that played or paused by itself counts too.
+const presses = pg => pg.playback.toggles().length + pg.playback.plays().length + pg.video.pauses;
 
 // The control-row regression remains separate from playback's lifecycle seam.
 test('pointer release applies its final position before a queued frame', async t => {
@@ -1468,7 +1930,7 @@ async function tapTheSurface(t, { hint, muted = hint, paused = false, reveal = f
   await pg.clock.advance(5000);
   let at = 100;
   const seeks = pg.playback.seeks().map(to => { const delta = to - at; at = to; return delta; });
-  return { toggles: pg.playback.plays().length + video.pauses, seeks, toasts, muted: video.muted, unmutedInGesture, tapRun };
+  return { toggles: presses(pg), seeks, toasts, muted: video.muted, unmutedInGesture, tapRun };
 }
 
 test('a surface click with the unmute hint up unmutes instead of pausing', async t => {
@@ -1582,7 +2044,7 @@ test('a touch that reveals the controls keeps the bars out of its way until it t
     pg.inert = () => pg.el('overlay').classList.contains('tap-run');
     pg.down = pointerType => pg.fire('wrap', 'pointerdown', { pointerType });
     pg.tap = () => pg.fire('video', 'click', { clientX: 900 });
-    pg.toggles = () => pg.playback.plays().length + pg.video.pauses;
+    pg.toggles = () => presses(pg);
     return pg;
   };
   // A mouse reveals nothing special: its click is an ordinary tap that toggles.
@@ -2535,7 +2997,7 @@ async function keyboardPage(t, { live = false, tabbed = false, muted = false } =
   video.currentTime = 50; video.duration = 200; video.volume = 0.5; video.muted = muted;
   pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live } });
   if (tabbed) pg.fire(wrap, 'keydown', keydown('Tab'));
-  const toggles = () => pg.playback.plays().length + video.pauses;
+  const toggles = () => presses(pg);
   const pips = () => pg.playback.calls.filter(c => c[0] === 'requestPictureInPicture').length;
   pg.press = (key, { target = wrap, repeat = false, prevented = false, ...mods } = {}) => {
     overlay.classList.add('hidden');
@@ -2812,10 +3274,9 @@ test('each control is named for what it does now, with its shortcut in the toolt
   const pg = await pageHarness(t, { pip: true });
   const { video, document: doc } = pg;
   const [btnPlay, btnMute, btnFs, btnPip, btnLive] = ['btn-play', 'btn-mute', 'btn-fs', 'btn-pip', 'btn-live'].map(pg.el);
-  video.paused = true;
-  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['播放', '播放（Space / K）']);
-  video.paused = false;
-  pg.playback.emit({ type: 'play' }); assert.deepEqual(named(btnPlay), ['暫停', '暫停（Space / K）']);
+  const face = name => pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, face: name } });
+  face('pause'); assert.deepEqual(named(btnPlay), ['暫停', '暫停（Space / K）']);
+  face('play'); assert.deepEqual(named(btnPlay), ['播放', '播放（Space / K）']);
   pg.fire(video, 'volumechange'); assert.deepEqual(named(btnMute), ['靜音', '靜音（M）']);
   video.muted = true; assert.deepEqual(named(btnMute), ['取消靜音', '取消靜音（M）']);
   // Volume zero shows the muted icon, so the name goes with it.
@@ -3387,6 +3848,7 @@ async function resumedLook(t, run) {
   pg.playback.emit({ type: 'pause' });
   assert.deepEqual(pg.look(), SHOWN);
   await pg.clock.advance(10000);
+  pg.playback.did.toggle = 'played';
   run(pg);
   await pg.clock.advance(400);
   assert.equal(pg.video.paused, false);
@@ -3540,16 +4002,15 @@ test('a click on the video with the quality menu or the volume popup open closes
     await pg.clock.advance(5000);
     return pg;
   };
-  const toggles = pg => pg.playback.plays().length + pg.video.pauses;
   const menu = await outcome(pg => pg.fire('qual-btn', 'click'));
   assert.equal(menu.el('qual-menu').classList.contains('open'), false);
-  assert.deepEqual([toggles(menu), menu.playback.seeks()], [0, []]);
+  assert.deepEqual([presses(menu), menu.playback.seeks()], [0, []]);
   const popup = await outcome(async pg => { pg.fire('btn-mute', 'touchstart'); await pg.clock.advance(500); });
   assert.equal(popup.el('vol-wrap').classList.contains('popup'), false);
-  assert.deepEqual([toggles(popup), popup.playback.seeks()], [0, []]);
+  assert.deepEqual([presses(popup), popup.playback.seeks()], [0, []]);
   // With nothing open the same click is a tap, so the checks above can fail.
   const plain = await outcome(() => {});
-  assert.equal(toggles(plain), 1);
+  assert.equal(presses(plain), 1);
 });
 
 // playback.timeline() through the real createPlayback on the fake Shaka.
@@ -3598,6 +4059,14 @@ test('playback.timeline is null when it cannot say: the seek range throws, or pl
   assert.equal(h.playback.timeline(), null);
 });
 
+// The icon shown over the centre of the video: 'play', 'pause' or null.
+const CENTRE_PATHS = { play: 'M8 5v14l11-7z', pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z' };
+function centreIcon(pg) {
+  const toast = pg.el('seek-toast');
+  if (!toast.classList.contains('show') || !toast.classList.contains('icon')) return null;
+  return Object.keys(CENTRE_PATHS).find(k => toast.innerHTML.includes(CENTRE_PATHS[k]));
+}
+
 // A live channel whose seek range is 300 to 400 seconds, the video `at` seconds into it.
 async function livePage(t, at, more) {
   const pg = await pageHarness(t, more);
@@ -3608,71 +4077,30 @@ async function livePage(t, at, more) {
   return pg;
 }
 
-test('the Live button seeks to the end of the seek range and shows the controls when behind, and does nothing while playing at the live edge', async t => {
-  const behind = await livePage(t, 60);
-  assert.equal(behind.el('btn-live').style.display, '');
-  behind.el('overlay').classList.add('hidden');
-  behind.fire('btn-live', 'click');
-  assert.deepEqual(behind.playback.seeks(), [400]);
-  assert.equal(behind.el('overlay').classList.contains('hidden'), false);
-  const edge = await livePage(t, 95);
-  edge.video.paused = false;
-  edge.el('overlay').classList.add('hidden');
-  edge.fire('btn-live', 'click');
-  assert.deepEqual([edge.playback.seeks(), edge.playback.plays()], [[], []]);
-  assert.equal(edge.el('overlay').classList.contains('hidden'), true);
-  // A seek playback cannot make leaves the page as it was.
-  const refused = await livePage(t, 60);
-  Object.defineProperty(refused.video, 'currentTime', { get: () => 360, set() { throw new Error('refused'); } });
-  refused.el('overlay').classList.add('hidden');
-  refused.fire('btn-live', 'click');
-  assert.equal(refused.el('overlay').classList.contains('hidden'), true);
+test('the Live button asks playback to go live, shows the controls when that did something, and leaves the page alone when it did not', async t => {
+  const press = async (did, more = {}) => {
+    const pg = await livePage(t, 60);
+    Object.assign(pg.video, more);
+    pg.el('overlay').classList.add('hidden');
+    pg.playback.did.goLive = did;
+    pg.fire('btn-live', 'click');
+    await settle();
+    assert.deepEqual(pg.playback.calls, [['start'], ['goLive']], did);
+    return pg;
+  };
+  const seen = pg => [!pg.el('overlay').classList.contains('hidden'), centreIcon(pg)];
+  const moved = await press('moved', { paused: false });
+  assert.equal(moved.el('btn-live').style.display, '');
+  assert.deepEqual(seen(moved), [true, null]);
+  assert.deepEqual(seen(await press('played')), [true, 'play']);
+  assert.deepEqual(seen(await press('none')), [false, null]);
   // On VOD the button is not displayed.
   const vod = await pageHarness(t);
   assert.equal(vod.el('btn-live').style.display, 'none');
-  behind.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: false } });
-  assert.equal(behind.el('btn-live').style.display, 'none');
-  // The hidden button of a channel that became VOD seeks nowhere, whatever it last showed.
-  assert.equal(behind.el('btn-live').classList.contains('behind'), true);
-  behind.fire('btn-live', 'click');
-  assert.deepEqual(behind.playback.seeks(), [400]);
-});
-
-test('the Live button of a paused channel also plays: after the seek when behind, without one at the edge, and not when the seek is refused', async t => {
-  const order = pg => pg.playback.calls.filter(c => c[0] === 'seek' || c[0] === 'play');
-  const behind = await livePage(t, 60);
-  behind.video.paused = true;
-  behind.fire('btn-live', 'click');
-  await settle();
-  assert.deepEqual(order(behind), [['seek', 400], ['play', true]]);
-  assert.equal(behind.video.paused, false);
-  // Paused a moment ago, still at the edge: there is nowhere to seek, and it plays.
-  const edge = await livePage(t, 95);
-  edge.video.paused = true;
-  edge.el('overlay').classList.add('hidden');
-  edge.fire('btn-live', 'click');
-  await settle();
-  assert.deepEqual(order(edge), [['play', true]]);
-  assert.equal(edge.el('overlay').classList.contains('hidden'), false);
-  // Behind and playing, it only seeks.
-  const playing = await livePage(t, 60);
-  playing.video.paused = false;
-  playing.fire('btn-live', 'click');
-  await settle();
-  assert.deepEqual(order(playing), [['seek', 400]]);
-  // A seek playback cannot make leaves the channel paused.
-  const refused = await livePage(t, 60);
-  refused.video.paused = true;
-  Object.defineProperty(refused.video, 'currentTime', { get: () => 360, set() { throw new Error('refused'); } });
-  refused.fire('btn-live', 'click');
-  await settle();
-  assert.deepEqual([refused.playback.plays(), refused.video.paused], [[], true]);
-  // A channel that became VOD is not started by its hidden button.
-  behind.video.paused = true;
-  behind.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: false } });
-  behind.fire('btn-live', 'click');
-  await settle();
-  assert.deepEqual(order(behind), [['seek', 400], ['play', true]]);
+  moved.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: false } });
+  assert.equal(moved.el('btn-live').style.display, 'none');
+  // It keeps the look it last had; what a press then does is playback's to say.
+  assert.equal(moved.el('btn-live').classList.contains('behind'), true);
 });
 
 test("a live channel's progress tooltip says LIVE near the edge and how far behind beyond it", async t => {
@@ -5308,7 +5736,7 @@ test('the tracks menu moves its focus with the arrow keys and wraps, and Escape 
   p.fire('trk-btn', 'click');
   const space = p.fire(rowsOf(p)[1], 'keydown', keydown(' '));
   assert.equal(space.defaultPrevented, false);
-  assert.deepEqual(p.playback.calls.filter(c => c[0] === 'play' || c[0] === 'toggleText'), []);
+  assert.deepEqual(p.playback.calls.filter(c => ['toggle', 'play', 'toggleText'].includes(c[0])), []);
 });
 
 test('the quality menu and the tracks menu are never open together, and a click anywhere else closes either', async t => {
@@ -5356,7 +5784,7 @@ test('an open tracks menu keeps the controls, closing it starts the 3 seconds ag
   pg.fire(pg.video, 'click', { clientX: 900 });
   await pg.clock.advance(5000);
   assert.equal(isOpen(pg, 'trk-menu'), false);
-  assert.deepEqual([pg.playback.plays().length + pg.video.pauses, pg.playback.seeks()], [0, []]);
+  assert.deepEqual([presses(pg), pg.playback.seeks()], [0, []]);
 });
 
 test('tracks that go away close an open menu and take the button with them; the same ones coming back keep the focus in the menu', async t => {
@@ -5698,7 +6126,9 @@ test('a seek message is on the side it refers to, centred in that half; the othe
   assert.equal(key('m').side, 0);
   assert.deepEqual(key('5'), { text: '跳到 50%', up: true, side: 0 });
   key('ArrowRight');
+  pg.playback.did.toggle = 'played';
   pg.fire('btn-play', 'click'); await pg.settle();
+  assert.equal(pg.el('seek-toast').classList.contains('icon'), true);
   assert.equal(toastOf(pg).side, 0, 'the play and pause icon is in the centre');
 });
 
@@ -5713,28 +6143,22 @@ test('the message line is placed by its side class: 25% and 75% of the video, ce
 
 
 // ── The ended state ─────────────────────────────────────────────────────────
-test('the play button is a replay button for a finite stream at its end, and never for a live one', async () => {
-  const { playFace } = await controlsModule;
-  const table = [
-    // paused, ended, live → name, icon
-    [true, false, false, '播放', 'play'], [false, false, false, '暫停', 'pause'],
-    [true, true, false, '重播', 'replay'], [false, true, false, '重播', 'replay'],
-    [true, true, true, '播放', 'play'], [false, true, true, '暫停', 'pause'],
-    [true, false, true, '播放', 'play'], [false, false, true, '暫停', 'pause'],
-  ];
-  for (const [paused, ended, live, name, icon] of table) {
-    assert.deepEqual(playFace({ paused, ended, live }), { name, icon }, JSON.stringify({ paused, ended, live }));
-  }
+test('the play button is named for its face', async () => {
+  const { faceName } = await controlsModule;
+  assert.deepEqual(['play', 'pause', 'replay'].map(faceName), ['播放', '暫停', '重播']);
 });
 
 // A page whose video has just played to its end, as a browser reports it: the
-// position at the end, paused, `ended`, then the pause and ended events.
-async function endedPage(t, { live = false } = {}) {
-  const pg = await keyboardPage(t, { live });
+// position at the end, paused, `ended`, then the pause and ended events, with
+// the states playback publishes for them.
+async function endedPage(t) {
+  const pg = await keyboardPage(t);
   const video = pg.video;
+  pg.show = face => pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, face } });
   video.paused = false; video.currentTime = 50;
-  pg.playback.emit({ type: 'play' });
+  pg.show('pause'); pg.playback.emit({ type: 'play' });
   video.currentTime = video.duration; video.paused = true; video.ended = true;
+  pg.show('replay');
   pg.fire(video, 'timeupdate'); pg.playback.emit({ type: 'pause' }); pg.fire(video, 'ended');
   pg.face = () => ({
     name: pg.el('btn-play').getAttribute('aria-label'), title: pg.el('btn-play').title,
@@ -5749,14 +6173,13 @@ test('at the end of a finite stream the play button says 重播 with a replay ic
   assert.equal(pg.el('overlay').classList.contains('hidden'), false);
   await pg.clock.advance(10000);
   assert.equal(pg.el('overlay').classList.contains('hidden'), false, 'the controls stay');
-  // The ended event alone is enough: it shows the replay and the controls.
+  // The ended event alone is enough to show the controls.
   const alone = await keyboardPage(t);
   alone.video.paused = false; alone.video.currentTime = 50;
   alone.playback.emit({ type: 'play' });
   alone.el('overlay').classList.add('hidden');
   alone.video.currentTime = alone.video.duration; alone.video.ended = true;
   alone.fire(alone.video, 'ended');
-  assert.equal(alone.el('btn-play').getAttribute('aria-label'), '重播');
   assert.equal(alone.el('overlay').classList.contains('hidden'), false);
   // Before the end the same page said 播放 / 暫停.
   const before = await keyboardPage(t);
@@ -5764,53 +6187,52 @@ test('at the end of a finite stream the play button says 重播 with a replay ic
   assert.equal(before.el('btn-play').getAttribute('aria-label'), '播放');
 });
 
-test('click, Space and K on the replay button start again from the beginning', async t => {
-  for (const how of ['click', ' ', 'k']) {
-    const pg = await endedPage(t);
-    pg.playback.calls.length = 0;
-    if (how === 'click') pg.fire('btn-play', 'click');
-    else pg.press(how);
-    await pg.settle();
-    assert.deepEqual(pg.playback.seeks(), [0], `${how}: back to the start first`);
-    assert.deepEqual(pg.playback.plays(), [['play', true]], how);
-    const order = pg.playback.calls.map(c => c[0]);
-    assert.ok(order.indexOf('seek') < order.indexOf('play'), `${how}: seek, then play`);
+test('the button, Space, K and a tap on the picture ask playback to toggle, and the page shows what that did', async t => {
+  const ways = {
+    click: pg => pg.fire('btn-play', 'click'), space: pg => pg.press(' '), k: pg => pg.press('k'),
+    tap: pg => { pg.el('wrap').clientWidth = 1000; pg.fire(pg.video, 'click', { clientX: 500 }); },
+  };
+  for (const [name, act] of Object.entries(ways)) {
+    for (const [did, icon] of [['played', 'play'], ['paused', 'pause'], ['none', null]]) {
+      const pg = await endedPage(t);
+      pg.playback.calls.length = 0;
+      pg.playback.did.toggle = did;
+      act(pg);
+      await pg.clock.advance(400); // a tap waits to see that it is no double tap
+      assert.deepEqual([pg.playback.calls, centreIcon(pg)], [[['toggle']], icon], `${name}, ${did}`);
+    }
   }
-  // A browser that leaves `paused` false at the end still replays, not pauses.
-  const odd = await endedPage(t);
-  odd.video.paused = false; odd.fire(odd.video, 'ended');
-  odd.playback.calls.length = 0;
-  odd.fire('btn-play', 'click'); await odd.settle();
-  assert.deepEqual([odd.playback.seeks(), odd.video.pauses], [[0], 0]);
-  // A tap on the picture replays too.
-  const pg = await endedPage(t);
-  pg.el('wrap').clientWidth = 1000;
-  pg.fire(pg.video, 'click', { clientX: 500 });
-  await pg.clock.advance(1000);
-  assert.deepEqual(pg.playback.seeks(), [0]);
 });
 
-test('the replay state ends as soon as the position leaves the end, and never holds for a live stream', async t => {
+test('the play button is drawn from the face of the state, whatever the video says by itself', async t => {
   const pg = await endedPage(t), video = pg.video;
-  // A seek back: the browser clears ended with the seek.
-  video.currentTime = 20; video.ended = false;
-  pg.fire(video, 'seeking');
-  assert.deepEqual(pg.face().icons, ['play']);
-  assert.equal(pg.face().name, '播放');
-  // Back at the end it is the replay again, noticed by the next progress event, too.
-  video.currentTime = video.duration; video.ended = true;
-  pg.playback.emit({ type: 'progress' });
+  // A seek back.
+  video.currentTime = 20; video.ended = false; pg.show('play');
+  assert.deepEqual(pg.face(), { name: '播放', title: '播放（Space / K）', icons: ['play'] });
+  pg.show('replay');
   assert.equal(pg.face().name, '重播');
-  // Replaying: playing clears it.
-  video.ended = false; video.paused = false; pg.playback.emit({ type: 'play' });
+  pg.show('pause');
   assert.deepEqual(pg.face(), { name: '暫停', title: '暫停（Space / K）', icons: ['pause'] });
-  // Live: a stream that reports ended is not a replay.
-  const live = await endedPage(t, { live: true });
-  assert.deepEqual(live.face(), { name: '播放', title: '播放（Space / K）', icons: ['play'] });
-  // A stream that turns out to be live loses it.
-  const turned = await endedPage(t);
-  turned.playback.emit({ type: 'state', state: { ...LOADING, ready: true, live: true } });
-  assert.equal(turned.face().name, '播放');
+  // The video is paused all along, and none of its events or playback's others redraws the button.
+  for (const type of ['seeking', 'seeked', 'ended']) pg.fire(video, type);
+  for (const type of ['progress', 'play', 'pause']) pg.playback.emit({ type });
+  assert.equal(pg.face().name, '暫停');
+});
+
+test('the start overlay of a blocked autoplay goes when the video plays', async t => {
+  const shown = pg => [pg.el('start-overlay').classList.contains('show'), pg.el('start-overlay').getAttribute('aria-hidden')];
+  const blocked = { type: 'autoplay', started: false, blocked: true };
+  const state = face => ({ type: 'state', state: { ...LOADING, ready: true, face } });
+  for (const [name, event] of [['play', { type: 'play' }], ['the face', state('pause')], ['a start that failed', { ...blocked, blocked: false }]]) {
+    const pg = await pageHarness(t);
+    pg.playback.emit(blocked);
+    assert.deepEqual(shown(pg), [true, 'false'], name);
+    pg.playback.emit(event.type === 'state' ? state('replay') : event);
+    assert.deepEqual(shown(pg), [true, 'false'], `${name}: still paused`);
+    pg.video.paused = false;
+    pg.playback.emit(event);
+    assert.deepEqual(shown(pg), [false, 'true'], name);
+  }
 });
 
 test('the iPhone fullscreen path leaves an ended video ended: no resume, replay offered', async t => {
@@ -5844,7 +6266,7 @@ test('a page whose audio ran out says to choose another, without a spinner that 
 // ── A live stream that ended ────────────────────────────────────────────────
 async function liveEndedPage(t) {
   const pg = await keyboardPage(t, { live: true });
-  const state = liveEnded => ({ type: 'state', state: { ...LOADING, ready: true, liveEnded } });
+  const state = liveEnded => ({ type: 'state', state: { ...LOADING, ready: true, liveEnded, face: liveEnded ? 'replay' : 'play' } });
   pg.el('overlay').classList.add('hidden');
   pg.video.paused = true;
   pg.playback.emit(state(true));
@@ -5865,14 +6287,14 @@ test('a live stream that ended says so over the controls, and offers to watch fr
   // same specificity allows only to the later rule.
   assert.ok(PLAYER_HTML.indexOf('#wrap.live-ended #pip-placeholder { display: none; }') > PLAYER_HTML.indexOf('#wrap.pip #pip-placeholder { display: flex; }'));
   const writes = watchWrites(pg.el('live-ended-msg'), 'textContent');
-  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, liveEnded: true } });
+  pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, liveEnded: true, face: 'replay' } });
   assert.deepEqual(writes, [], 'the sentence is not read out twice');
   pg.leave();
   assert.deepEqual(pg.shown(), [false, '']);
   assert.equal(pg.el('btn-play').getAttribute('aria-label'), '播放');
 });
 
-test('the button, the play control, its keys and a tap on the picture all load the VOD from its start', async t => {
+test('after the live stream ended the button asks for the VOD from its start, and the play control, its keys and a tap on the picture toggle', async t => {
   const ways = {
     button: pg => pg.fire('btn-watch-start', 'click', { clientX: 500 }), play: pg => pg.fire('btn-play', 'click'),
     space: pg => pg.press(' '), k: pg => pg.press('k'),
@@ -5882,7 +6304,7 @@ test('the button, the play control, its keys and a tap on the picture all load t
     const pg = await liveEndedPage(t);
     act(pg);
     await pg.clock.advance(1000);
-    assert.deepEqual(pg.playback.calls, [['watchFromStart']], name);
+    assert.deepEqual(pg.playback.calls, [[name === 'button' ? 'watchFromStart' : 'toggle']], name);
   }
 });
 
@@ -5995,7 +6417,7 @@ test('keys follow the same rule: a key that does nothing shows nothing', async t
   await pg.clock.advance(100);
   pg.fire('wrap', 'pointerdown', { pointerType: 'mouse' }); pg.fire(pg.video, 'click', { clientX: 900 });
   await pg.clock.advance(1000);
-  assert.deepEqual(pg.playback.calls.filter(c => c[0] === 'seek' || c[0] === 'play'), []);
+  assert.deepEqual(pg.playback.calls.filter(c => ['seek', 'play', 'toggle'].includes(c[0])), []);
   // Able again: the same keys act.
   pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true } });
   assert.deepEqual(pg.press('ArrowRight').did.filter(d => d !== 'controls shown'), ['seek 10']);
@@ -6130,8 +6552,7 @@ for (const [code, words] of Object.entries({
     const pg = await pageHarness(t, { search: `?lang=${code}`, languages: ['zh-Hant'] });
     assert.equal(pg.document.documentElement.lang, code);
     assert.deepEqual(named(pg.el('btn-play')), words.play);
-    pg.video.paused = false;
-    pg.playback.emit({ type: 'play' });
+    pg.playback.emit({ type: 'state', state: { ...LOADING, ready: true, face: 'pause' } });
     assert.deepEqual(named(pg.el('btn-play')), words.pause);
     assert.equal(pg.el('trk-btn').getAttribute('aria-label'), words.tracks);
     assert.equal(pg.el('unmute-hint').children.find(c => c.tag === 'span').textContent, words.hint);

@@ -167,7 +167,9 @@ the real `taps.mjs`, `keys.mjs`, `timeline.mjs`, `menufit.mjs` and
 `controls.mjs`, and a clock the test moves.
 The fake's `timeline()` reports only numbers the test set (the fake Shaka's
 `range`, the video, the live flag of the last state event); the bar's rules are
-`timeline.mjs`'s and have their own table test. Start-up is the
+`timeline.mjs`'s and have their own table test. Its `toggle()` and `goLive()`
+return what the test set in `pg.playback.did`; what a press on the play control
+or the Live button does is tested through `createPlayback`. Start-up is the
 page's own: the health fetch is answered and `DOMContentLoaded` is dispatched.
 Send DOM events with `fire` and read the DOM. Do not cut functions out of
 `page.js` or compare its text; a test that needs a page function by name means
