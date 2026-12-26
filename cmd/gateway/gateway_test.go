@@ -208,7 +208,7 @@ func TestNewGatewayRouterServesUIAndHealth(t *testing.T) {
 	serve := func(path string) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
-		gw.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		gw.HTTPServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		return w
 	}
 
@@ -240,7 +240,7 @@ func TestNewGatewayRouterServesUIAndHealth(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/admin/", nil)
 	req.SetBasicAuth("", "")
 	aw := httptest.NewRecorder()
-	gw.Handler.ServeHTTP(aw, req)
+	gw.HTTPServer.Handler.ServeHTTP(aw, req)
 	if aw.Code != http.StatusOK {
 		t.Errorf("GET /admin/: got %d %q, want 200 — is UI.Admin wired?",
 			aw.Code, truncateForLog(aw.Body.String(), 200))

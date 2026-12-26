@@ -118,12 +118,8 @@ func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string)
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", mediaCacheControl)
-	http.ServeContent(whileTaken(w, clientIdleLimit), r, stat.Name(), stat.ModTime(), f)
+	http.ServeContent(whileTaken(w, responseLimit), r, stat.Name(), stat.ModTime(), f)
 }
-
-// clientIdleLimit is how long a client may leave a write of a stored file
-// waiting before the gateway gives the connection up.
-const clientIdleLimit = 30 * time.Second
 
 // whileTaken returns w with the server's limit on a whole response replaced
 // by the same limit on each write. A segment is a few megabytes, and on a

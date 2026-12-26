@@ -33,6 +33,7 @@ type fixture struct {
 	cfg     config.Config
 	mgr     *ch.Manager
 	store   *ch.Store
+	server  *http.Server
 	router  http.Handler
 	cancel  func()
 	opts    []fixtureOption
@@ -116,7 +117,7 @@ func bootFixture(t *testing.T, opts []fixtureOption, seed bool) *fixture {
 		cancel()
 		t.Fatalf("NewGateway: %v", err)
 	}
-	f.mgr, f.store, f.router, f.cancel = gw.Manager, gw.Store, gw.Handler, cancel
+	f.mgr, f.store, f.server, f.router, f.cancel = gw.Manager, gw.Store, gw.HTTPServer, gw.HTTPServer.Handler, cancel
 	t.Cleanup(func() {
 		f.mgr.StopAll()
 		f.cancel()

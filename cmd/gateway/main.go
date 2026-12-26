@@ -193,13 +193,7 @@ func main() {
 	}
 
 	// --- HTTP server ---
-	httpServer := &http.Server{
-		Addr:         cfg.Server.Addr,
-		Handler:      gw.Handler,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
-	}
+	httpServer := gw.HTTPServer
 
 	go func() {
 		slog.Info("listening", "addr", cfg.Server.Addr)
