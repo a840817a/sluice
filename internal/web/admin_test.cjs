@@ -259,6 +259,49 @@ function domHarness(file, opts = {}) {
   return ctx;
 }
 
+// The specifiers of mainDefaults whose entries the test of the stand-ins does
+// not search for names main.js does not read.
+const MAIN_REAL = ['./i18n.mjs', '../../shared/lang.mjs', './channel-actions.mjs', './item-view.mjs', './dashboard.mjs'];
+// What loadMain gives main.js for each of its imports. A stand-in that throws
+// names itself.
+function mainDefaults() {
+  const noop = () => {};
+  const missing = name => () => { throw new Error(`${name} has no stand-in in this test`); };
+  return {
+    './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
+    './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
+    './api.js': { listChannels: missing('api.listChannels'), listExports: missing('api.listExports'), getDisk: missing('api.getDisk') },
+    './items.js': { channelFor: noop, fillError: noop, filterBy: noop, initColumns: noop, renderItems: noop, setBusy: noop },
+    './forms.js': {
+      configure: noop, initForms: noop, setHistoryDefault: noop,
+      openEdit: missing('forms.openEdit'), deleteChannel: missing('forms.deleteChannel'),
+    },
+    './exports.js': {
+      configure: noop, initExports: noop, renderExports: noop,
+      openExport: missing('exportsUI.openExport'), cancelExport: missing('exportsUI.cancelExport'), deleteExport: missing('exportsUI.deleteExport'),
+    },
+    './menu.js': { initMenus: noop },
+    './lang-switch.js': { initLanguageSwitch: noop },
+    './dialog.js': { confirmAction: noop, initDialog: noop },
+    './disk.js': { renderDisk: noop },
+    './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
+  };
+}
+// whole(ns) marks a replacement that loadMain passes to main.js as it is.
+const WHOLE = new WeakSet();
+const whole = ns => (WHOLE.add(ns), ns);
+// Runs main.js on document and globals. replaced is keyed by import specifier;
+// its names are merged over that specifier's stand-in. A replacement marked with
+// whole() is passed as it is.
+function loadMain(document, globals, replaced = {}) {
+  const imports = mainDefaults();
+  for (const [from, names] of Object.entries(replaced)) {
+    if (!Object.hasOwn(imports, from)) throw new Error(`main.js has no stand-in for ${from}`);
+    imports[from] = WHOLE.has(names) ? names : { ...imports[from], ...names };
+  }
+  harness('admin/js/main.js', { document, ...globals, imports });
+}
+
 // The page the overlays share: .shell, the toast, and the five .drawer-overlay
 // elements, with the document-level listeners overlay.js registers. The real
 // overlay.js runs on it; each user (forms.js, dialog.js, exports.js) is
@@ -4436,25 +4479,16 @@ test('the poll fetches the disk beside the channels, and a disk call that fails 
   // main.js writes the page's words in at start-up: the document has a root element and nothing with a key to fill.
   const document = { getElementById: node, querySelector: node, querySelectorAll: () => [], documentElement: {}, createElement: fakeEl, hidden: false, addEventListener() {} };
   const noop = () => {};
-  harness('admin/js/main.js', {
-    document, ...pageGlobals(),
-    imports: {
-      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs,
-      './api.js': {
-        listChannels: async signal => { seen.channels = signal; return { c: { config: {}, status: { running: false } } }; },
-        listExports: async () => [],
-        getDisk: signal => { seen.disk = signal; return diskCall(); },
-      },
-      './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, filterBy: noop, initColumns: noop, patchText: noop, renderItems: (...a) => drawn.push(a), setBusy: noop },
-      './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: noop }; } },
-      './forms.js': { configure: noop, initForms: noop },
-      './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop },
-      './dialog.js': { confirmAction: noop, initDialog: noop },
-      './disk.js': { renderDisk: d => disks.push(d) },
-      './toast.js': { announce: text => said.push(text), clearMsg: noop, clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
+  loadMain(document, pageGlobals(), {
+    './api.js': {
+      listChannels: async signal => { seen.channels = signal; return { c: { config: {}, status: { running: false } } }; },
+      listExports: async () => [],
+      getDisk: signal => { seen.disk = signal; return diskCall(); },
     },
+    './items.js': { renderItems: (...a) => drawn.push(a) },
+    './dashboard.mjs': { createPoller: o => { opts = o; return { start: noop, now: noop }; } },
+    './disk.js': { renderDisk: d => disks.push(d) },
+    './toast.js': { announce: text => said.push(text), clearMsgIf: text => cleared.push(text), showMsg: (...a) => shown.push(a) },
   });
   const signal = {};
   const good = await opts.fetch(signal);
@@ -4977,15 +5011,12 @@ function rowsPage({ api = {}, confirm = async () => true, timers = syncTimers } 
   const noop = () => {};
   let opts = null, polls = 0;
   const said = [];
-  harness('admin/js/main.js', {
-    document, ...pageGlobals(),
-    imports: {
-      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': api, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule, './items.js': items,
-      './dashboard.mjs': { ...dashboard, createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
-      './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: confirm, initDialog: noop }, './disk.js': { renderDisk: noop },
-      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: (...a) => said.push(a) },
-    },
+  loadMain(document, pageGlobals(), {
+    './api.js': whole(api),
+    './items.js': whole(items),
+    './dashboard.mjs': { createPoller: o => { opts = o; return { start: noop, now: () => { polls++; } }; } },
+    './dialog.js': { confirmAction: confirm },
+    './toast.js': { showMsg: (...a) => said.push(a) },
   });
   const poll = (channels, disk = null) => opts.render({ channels: plain(channels), exports: [], disk });
   const root = id => list.children.find(c => c.dataset.channelId === id);
@@ -5297,16 +5328,8 @@ test('a chip click paints the pressed chip and filters by it, and the search box
   const pills = ['all', 'live'].map(filter => Object.assign(fakeEl('button'), { dataset: { filter } }));
   const node = id => (nodes[id] ||= Object.assign(fakeEl(), { querySelectorAll: () => pills, value: '' }));
   const noop = () => {};
-  harness('admin/js/main.js', {
-    document: { addEventListener: noop, querySelectorAll: () => [], documentElement: {}, getElementById: node }, ...pageGlobals(),
-    imports: {
-      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, filterBy: part => calls.push(plain(part)), initColumns: noop, renderItems: noop, setBusy: noop },
-      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
-      './forms.js': { configure: noop, initForms: noop, setHistoryDefault: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
-      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
-    },
+  loadMain({ addEventListener: noop, querySelectorAll: () => [], documentElement: {}, getElementById: node }, pageGlobals(), {
+    './items.js': { filterBy: part => calls.push(plain(part)) },
   });
   node('filters').dispatch('click', { target: { closest: () => pills[1] } });
   assert.deepEqual(calls, [{ chip: 'live' }]);
@@ -5717,26 +5740,7 @@ test('every key the markup or the code names has a text', () => {
 });
 
 test('main.js writes the words into the page and into every template at start-up, and sets the language of the page', () => {
-  const noop = () => {};
-  const node = () => Object.assign(fakeEl(), { querySelector: () => null });
-  const filled = [];
-  const content = { querySelectorAll: () => [{ getAttributeNames: () => ['data-t'], getAttribute: () => 'cancel', set textContent(v) { filled.push(v); } }] };
-  const documentElement = {};
-  const document = {
-    getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener: noop, documentElement,
-    querySelectorAll: sel => (sel === 'template' ? [{ content }] : []), querySelectorAllCalls: 0,
-  };
-  harness('admin/js/main.js', {
-    document, ...pageGlobals(),
-    imports: {
-      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, filterBy: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
-      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
-      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
-      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
-    },
-  });
+  const { documentElement, document, filled } = bootMain(pageGlobals());
   assert.deepEqual(filled, [zhWords.cancel], 'the template content was filled once, in the default language');
   assert.equal(documentElement.lang, 'zh-Hant');
   assert.equal(document.title, zhWords.pageTitle);
@@ -6120,17 +6124,7 @@ function bootMain(globals) {
     getElementById: node, querySelector: node, createElement: fakeEl, hidden: false, addEventListener: noop, documentElement,
     querySelectorAll: sel => (sel === 'template' ? [{ content }] : []),
   };
-  harness('admin/js/main.js', {
-    document, ...globals,
-    imports: {
-      './i18n.mjs': i18nNs, '../../shared/lang.mjs': langNs, './api.js': {}, './channel-actions.mjs': channelActions, './item-view.mjs': itemViewModule,
-      './items.js': { channelFor: noop, fillError: noop, filterBy: noop, initColumns: noop, patchText: noop, renderItems: noop, setBusy: noop },
-      './dashboard.mjs': { ...dashboard, createPoller: () => ({ start: noop, now: noop }) },
-      './forms.js': { configure: noop, initForms: noop }, './exports.js': { configure: noop, initExports: noop, renderExports: noop },
-      './menu.js': { initMenus: noop }, './lang-switch.js': { initLanguageSwitch: noop }, './dialog.js': { confirmAction: noop, initDialog: noop }, './disk.js': { renderDisk: noop },
-      './toast.js': { announce: noop, clearMsg: noop, clearMsgIf: noop, showMsg: noop },
-    },
-  });
+  loadMain(document, globals);
   return { documentElement, document, filled };
 }
 
@@ -6176,6 +6170,41 @@ test('the language of the page is chosen before anything is drawn: main.js sets 
   assert.ok(at('setLanguage(languageForPage({ search: location.search, storage: browserStorage(), languages: navigator.languages }))') < at('fillTexts(document)'));
   assert.ok(at('fillTexts(document)') < at('const poller = createPoller'));
   assert.ok(at('document.documentElement.lang = language()') < at('document.title = t('));
+});
+
+// mainDefaults against main.js's source: the specifiers of its import lines, the
+// names those lines list and, for `* as x`, each `x.<name>` in the rest of the
+// source with its comment blocks and comment lines taken out.
+test('the stand-ins loadMain starts from match what main.js imports and reads, name for name', () => {
+  const src = fs.readFileSync(`${ADMIN_DIR}/js/main.js`, 'utf8');
+  const importLine = /^import ([^;]+?) from '([^']+)';\n/gm;
+  const code = src.replace(importLine, '').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+  const reads = new Map([...src.matchAll(importLine)].map(([, what, from]) => {
+    const star = what.match(/^\* as (\w+)$/);
+    const names = star ? [...code.matchAll(new RegExp(`\\b${star[1]}\\.(\\w+)`, 'g'))].map(m => m[1])
+      : what.replace(/[{}]/g, '').split(',').map(n => n.trim()).filter(Boolean);
+    return [from, new Set(names)];
+  }));
+  const defaults = mainDefaults();
+  const missing = [], extra = [];
+  for (const [from, names] of reads) {
+    if (!Object.hasOwn(defaults, from)) { missing.push(from); continue; }
+    for (const name of names) if (!(name in defaults[from])) missing.push(`${from} ${name}`);
+  }
+  for (const [from, standIn] of Object.entries(defaults)) {
+    if (!reads.has(from)) { extra.push(from); continue; }
+    if (MAIN_REAL.includes(from)) continue;
+    for (const name of Object.keys(standIn)) if (!reads.get(from).has(name)) extra.push(`${from} ${name}`);
+  }
+  assert.deepEqual(missing, [], `main.js reads these, mainDefaults lacks them: ${missing.join(', ')}`);
+  assert.deepEqual(extra, [], `mainDefaults holds these, main.js does not read them: ${extra.join(', ')}`);
+});
+
+test('loadMain refuses a specifier main.js does not import, and passes a whole() replacement as it is', () => {
+  assert.throws(() => loadMain({}, {}, { './item.js': {} }), /main\.js has no stand-in for \.\/item\.js/);
+  assert.throws(() => loadMain({}, {}, { './items.js': whole({}) }), /imports channelFor from \.\/items\.js, which the test does not give/);
+  const { document } = bootMain(pageGlobals());
+  assert.doesNotThrow(() => loadMain(document, pageGlobals(), { './items.js': {} }));
 });
 
 // The rows the page draws, in English and in Japanese, from the same data as the Chinese rows above.

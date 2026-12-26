@@ -138,3 +138,6 @@ the Japanese. These terms are fixed:
   `internal/web/domharness.cjs`. jsdom was rejected, to add no npm packages
   for it.
 - `page.js` stays one file.
+- The admin tests' two tables of sample sentences, `SENTENCES` (zh-Hant) and
+  `SAY` (English and Japanese), stay two tables: fewer than half of the
+  sentences take the same sample values in every language.

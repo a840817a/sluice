@@ -93,6 +93,16 @@ functions of the view, tested in tables (`'a row holds, for each state...'` and
 those after it). Opening, sorting and the column header run through
 `rowsPage()`: `items.js` and `main.js` on one fake document with the real
 templates, where a click target is `{ closest }` answering for `button` or `a`.
+A test loads `main.js` with `loadMain(document, globals, replaced)`. Its table
+`mainDefaults()` has an entry for each import of `main.js`. The test passes,
+keyed by import specifier, the names it replaces. A replacement wrapped in
+`whole()` is passed as it is, which is how `rowsPage()` passes the real
+`items.js` and its caller's `api`. `'the stand-ins loadMain starts from match
+what main.js imports and reads, name for name'` compares the table with
+`main.js`'s source: it fails for a specifier or a name `main.js` reads that
+the table lacks, for a specifier in the table that `main.js` does not import,
+and for a name that `main.js` does not read in an entry whose specifier is not
+listed in `MAIN_REAL`.
 The filter runs through `filteredList()`: `items.js` alone, driven by
 `renderItems`, `filterBy` and `sortBy`.
 The fake DOM has no layout, so what only CSS decides (the sentence that goes
