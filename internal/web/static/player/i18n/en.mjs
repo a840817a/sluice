@@ -84,13 +84,6 @@ export default {
   roleDescription: 'Audio description',
   roleDub: 'Dubbed',
   roleForced: 'Forced',
-  // Words a track's own label may use to say a role already, "|" between them;
-  // the English stems are always recognised as well.
-  termsCaption: 'closed caption',
-  termsCommentary: 'commentary',
-  termsDescription: 'audio description',
-  termsDub: 'dubbed',
-  termsForced: 'forced',
   channelsMono: 'Mono',
   channelsStereo: 'Stereo',
   channels51: '5.1 channels',

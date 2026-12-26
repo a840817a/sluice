@@ -6451,7 +6451,7 @@ const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
 test('the three catalogues have the same keys, and a key is a function in all three or in none, with the same parameters', async () => {
   const c = await loadCatalogues();
   const keys = Object.keys(c['zh-Hant']).sort();
-  assert.ok(keys.length > 80, 'the catalogue was read');
+  assert.ok(keys.length > 75, 'the catalogue was read');
   for (const code of ['en', 'ja']) assert.deepEqual(Object.keys(c[code]).sort(), keys, code);
   for (const key of keys) {
     const shapes = Object.values(c).map(cat => typeof cat[key] === 'function' ? cat[key].length : null);
@@ -6464,7 +6464,7 @@ test('the three catalogues have the same keys, and a key is a function in all th
 
 // Words that are the same word in Traditional Chinese and in Japanese, or
 // that carry only Latin letters, digits and full-width punctuation both use.
-const SAME_IN_JAPANESE = ['sectionText', 'roleForced', 'termsForced', 'volume', 'volumeToast', 'qualityAuto', 'qualityAutoNow',
+const SAME_IN_JAPANESE = ['sectionText', 'roleForced', 'volume', 'volumeToast', 'qualityAuto', 'qualityAutoNow',
   'keyHint', 'trackName', 'subtitlesState'];
 
 test('en has no Chinese or Japanese character, and ja repeats no Traditional Chinese text but a short list of the same words', async () => {
@@ -6512,7 +6512,7 @@ test('no Chinese is left in the markup or in the code outside the catalogues, an
   });
   walk(dir);
   assert.ok(files.length > 12 && files.some(f => f.endsWith('/i18n/en.mjs')), 'the player files were found');
-  const own = ['/i18n/zh-Hant.mjs', '/i18n/ja.mjs'];
+  const own = ['/i18n/zh-Hant.mjs', '/i18n/ja.mjs', '/roles.mjs'];
   const left = [...files.filter(f => !own.some(o => f.endsWith(o))), `${__dirname}/static/player.html`].filter(f => CJK.test(fs.readFileSync(f, 'utf8')));
   assert.deepEqual(left, []);
   const c = await loadCatalogues();
@@ -6538,6 +6538,114 @@ test('in Chinese a label that says the role in Japanese is followed by the role,
   const said = label => nameOf(textTrack(3, 'fr', { label, roles: ['subtitle', 'commentary'] }));
   assert.deepEqual([await said('コメンタリー'), await said('解説'), await said('解说'), await said('Commentary')],
     ['法文（コメンタリー、解說）', '法文（解説）', '法文（解说）', '法文（Commentary）']);
+});
+
+// ── The role table (roles.mjs) ──────────────────────────────────────────────
+
+test('the role table names catalogue keys, interface languages and lists that exist, and no spelling stands in two rows', async () => {
+  const { ROLES } = await import('./static/player/roles.mjs');
+  const c = await loadCatalogues();
+  const { LANGUAGES } = await i18nModule;
+  const spellings = new Set();
+  for (const row of ROLES) {
+    assert.ok(row.from.length, row.role);
+    for (const spelling of row.from) {
+      assert.ok(!spellings.has(spelling), `${spelling} is in two rows`);
+      spellings.add(spelling);
+    }
+    if (row.word !== undefined) for (const code of LANGUAGES) assert.ok(Object.hasOwn(c[code], row.word), `${code} lacks ${row.word}`);
+    for (const code of Object.keys(row.also || {})) assert.ok(LANGUAGES.includes(code), `${row.role}: ${code}`);
+    for (const list of row.quiet || []) assert.ok(['text', 'audio'].includes(list), `${row.role}: ${list}`);
+  }
+});
+
+// The subtitle names with and without the role, for one label. The strings the
+// tests below pass are written out here, not read from the table.
+const labelled = async (label, role) => ({
+  plain: await nameOf(textTrack(1, 'fr', { label, roles: [], kind: null })),
+  named: await nameOf(textTrack(1, 'fr', { label, roles: [role], kind: null })),
+});
+const useLanguage = async t => {
+  const i18n = await i18nModule;
+  t.after(() => i18n.setLanguage('zh-Hant'));
+  return i18n;
+};
+
+test('a label with one of the interface language\'s further strings for a role says the role in that language, and not in English', async t => {
+  const i18n = await useLanguage(t);
+  const { en } = await loadCatalogues();
+  for (const [code, role, key, label] of [
+    ['zh-Hant', 'commentary', 'roleCommentary', '解说'], ['zh-Hant', 'commentary', 'roleCommentary', '解説'],
+    ['zh-Hant', 'commentary', 'roleCommentary', '評論'],
+    ['ja', 'caption', 'roleCaption', 'キャプション'], ['ja', 'commentary', 'roleCommentary', '解説'],
+    ['ja', 'commentary', 'roleCommentary', '解說'], ['ja', 'commentary', 'roleCommentary', '解说'],
+    ['ja', 'description', 'roleDescription', '音声ガイド'], ['ja', 'description', 'roleDescription', '解説'],
+    ['ja', 'dub', 'roleDub', '吹替'],
+  ]) {
+    i18n.setLanguage(code);
+    const own = await labelled(label, role);
+    assert.equal(own.named, own.plain, `${code} ${role} ${label}`);
+    i18n.setLanguage('en');
+    assert.equal((await labelled(label, role)).named, `French (${label}, ${en[key]})`, `en ${role} ${label}`);
+  }
+});
+
+test('a label with an English stem of a role says it in each interface language, and CC says caption only as a word', async t => {
+  const i18n = await useLanguage(t);
+  const c = await loadCatalogues();
+  for (const code of i18n.LANGUAGES) {
+    i18n.setLanguage(code);
+    for (const [role, label] of [['caption', 'caption'], ['commentary', 'commentary'], ['description', 'description'],
+      ['description', 'descriptive'], ['description', 'described'], ['dub', 'dub'], ['forced', 'forced'], ['caption', 'CC']]) {
+      const { plain, named } = await labelled(label, role);
+      assert.equal(named, plain, `${code} ${role} ${label}`);
+    }
+    for (const label of ['accent', 'CCTV', 'ACC']) {
+      const { named } = await labelled(label, 'caption');
+      assert.ok(named.includes(c[code].roleCaption), `${code}: ${named}`);
+    }
+  }
+});
+
+test('the Chinese or Japanese interface\'s own word for a role, as a label, says the role', async t => {
+  const i18n = await useLanguage(t);
+  const c = await loadCatalogues();
+  for (const code of ['zh-Hant', 'ja']) {
+    i18n.setLanguage(code);
+    for (const [role, key] of [['caption', 'roleCaption'], ['commentary', 'roleCommentary'], ['description', 'roleDescription'],
+      ['dub', 'roleDub'], ['forced', 'roleForced']]) {
+      const { plain, named } = await labelled(c[code][key], role);
+      assert.equal(named, plain, `${code} ${role}`);
+    }
+  }
+});
+
+test('an audio track with a forced spelling and no label reads the language and the interface\'s forced word', async t => {
+  const i18n = await useLanguage(t);
+  for (const [code, name] of [['zh-Hant', '英文（強制）'], ['en', 'English (Forced)'], ['ja', '英語（強制）']]) {
+    i18n.setLanguage(code);
+    for (const role of ['forced', 'forced-subtitle', 'forced_subtitle']) {
+      assert.equal(await audioNameOf(audioTrack('en', { roles: [role] })), name, `${code} ${role}`);
+    }
+  }
+});
+
+test('a subtitle role on an audio track is shown as the origin wrote it', async () => {
+  for (const role of ['subtitle', 'Subtitles']) assert.equal(await audioNameOf(audioTrack('en', { roles: [role] })), `英文（${role}）`, role);
+});
+
+test('a forced spelling in capitals with spaces around it makes a subtitle track forced', async () => {
+  const { wantOf } = await tracksModule;
+  const track = textTrack(1, 'en', { roles: [' Forced-Subtitle '] });
+  assert.equal(await nameOf(track), '英文（強制）');
+  assert.deepEqual(wantOf(track), { language: 'en', role: 'forced' });
+});
+
+test('a Track preference keeps the origin\'s spelling of a caption role', async () => {
+  const { wantOf } = await tracksModule;
+  for (const role of ['caption', 'captions']) {
+    assert.deepEqual(wantOf(textTrack(1, 'en', { roles: [role] })), { language: 'en', role }, role);
+  }
 });
 
 for (const [code, words] of Object.entries({
