@@ -86,8 +86,10 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
 - An existing `local.mpd` changes only when its VOD is published again.
 - A channel configuration is served for a Period only when every served audio
   Representation has one: otherwise Shaka's default choice moves to another
-  track, such as a commentary. `CHANNELS` in the HLS master follows the same
-  all-or-none rule over every rendition listed, which is stricter than Shaka.
+  track, such as a commentary. `CHANNELS` in the HLS master of a DASH source
+  follows the same all-or-none rule over every rendition listed, which is
+  stricter than Shaka; an HLS source's renditions keep the `CHANNELS` they
+  were discovered with.
   `local.mpd` applies the rule to what it writes, so it can differ from the
   served manifest.
 - An HLS audio `NAME` from a DASH source is the first Label, trimmed, or the

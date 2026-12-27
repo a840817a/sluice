@@ -56,7 +56,7 @@ withheld segments again:
 
 | Channel | How it fetches them |
 |---|---|
-| Live | On its next poll |
+| Live | On its next poll, those its MPD still lists; the rest once it is VOD, as a VOD does |
 | Static ingesting | By enumerating its MPD once more |
 | VOD | Once for each recorded segment whose KIDs all have keys. The request is rebuilt from the record and the origin MPD that described its period (`origin.mpd`, or the period's saved copy), however long ago that MPD's live window closed |
 | Stopped | Not until its next start, which the key does not trigger: a static MPD is enumerated again, a live channel fetches what its MPD still lists, and once it is VOD it fetches the rest as above |
@@ -65,8 +65,8 @@ The VOD then serves them, its saved `manifest.mpd` and local playlists are rewri
 then do they leave `decrypt.json`. Nothing else is fetched: a segment the origin failed to
 serve while the channel ingested, or one it listed later, is never asked for, so the VOD grows
 by its withheld segments only. A recorded segment the origin fails to serve stays recorded
-(with no warning, since the key is held) and is tried once more at the next start of the VOD,
-or when a key that one of the channel's withheld segments needs is added.
+(with no warning, since the key is held) and is tried again at the next start of the VOD,
+and each time a content key is added to the channel.
 
 **What else takes a segment off the record:**
 

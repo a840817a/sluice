@@ -73,7 +73,7 @@ A segment's position within its representation, taken from the HLS media sequenc
 _Avoid_: Sequence, index
 
 **Committed, published**:
-A segment is committed once it is stored, and published once players are offered it. A DASH segment waits between the two until the audio and video beside it are there; one of an HLS source does not wait for the other tracks.
+A segment is committed once it is stored, and published once players are offered it. While a DASH Period's audio and video both hold committed segments, the barrier publishes a video segment together with committed audio that overlaps it in time; a segment of an AdaptationSet whose Representations all follow, and one of an HLS source, does not wait for the other tracks.
 _Avoid_: Ready, available
 
 **Hole**:
@@ -81,7 +81,7 @@ A gap in the segment numbers a Representation holds. A live DASH manifest waits 
 _Avoid_: Discontinuity (the origin's own mark), drop
 
 **Live window**:
-The newest stretch of a live channel's media that players are offered, as long as the gateway's window depth. In a DASH manifest it ends a safe-edge buffer short of the newest media. A trim takes neither.
+The newest stretch of a live channel's media that players are offered: as long as the gateway's window depth on a channel whose history is `window`, and otherwise 24 hours in a DASH manifest, with no limit of depth in an HLS playlist. In a DASH manifest it ends a safe-edge buffer short of the newest media. A trim takes neither.
 _Avoid_: DVR window, buffer
 
 **Timeline**:

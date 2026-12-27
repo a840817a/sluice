@@ -23,15 +23,15 @@ go test ./... -count=1 -json | grep '"Action":"pass"' \
 filter: package-level events have no test name and carry a timestamp, so
 without it every run reports phantom lost tests.
 
-To show a refactor leaves HTTP responses unchanged, tap the handlers rather
-than `NewRouter`: most httpapi tests build their own chi router, so a router
-hook sees a fraction of the requests. Insert a body-recording
+To show a refactor leaves HTTP responses unchanged, insert a body-recording
 `ResponseWriter` at the top of each handler in an old worktree
 (`git worktree add`) and in the new tree, run the httpapi tests twice in each,
 normalise timestamps, origin ports and `/key/` IDs, and compare the union of
 each side's runs. Polling tests capture ingest mid-way, so two runs of the
 same code differ by about ten records; only a difference outside that noise
-counts.
+counts. `newFixture` gives its tests the router `NewGateway` builds
+(`f.router`); `compress_test.go` and `middleware_test.go` each build a chi
+router of their own.
 
 A regex rename also rewrites alias declarations and embedded-field selectors,
 and a blind `ingest.` → `dashingest.` replace turns `hlsingest.` into
@@ -66,7 +66,8 @@ tests' `NOT_AN_EDITS`.
 
 `admin_test.cjs` imports the DOM-free modules (`format.mjs`, `item-view.mjs`,
 `channel-form.mjs`, `channel-actions.mjs`, `dashboard.mjs`,
-`export-drawer.mjs`) natively. The poll
+`export-drawer.mjs`, `track-names.mjs`, `i18n.mjs` and the shared
+`lang.mjs`) natively. The poll
 loop runs on a fake clock and a fetch the test controls, and the Export
 drawer on a `readSelection` the test edits. Code that touches the DOM runs
 through `domHarness(file, {document, imports})` (the harness and `fakeEl` live in
@@ -174,7 +175,8 @@ The page script is `static/player/page.js`. Page tests load all of it with
 `pageHarness` in `player_test.cjs`, which builds the fake document from
 `player.html`'s own `<body>` (an id the markup lacks throws), gives the page a
 fake playback (events go in through the `onEvent` it was given, and the calls it
-received are read back; one test uses the real `playback.mjs` on a fake Shaka),
+received are read back; a test that passes `real: true` gets the real
+`playback.mjs` on a fake Shaka),
 the real `taps.mjs`, `keys.mjs`, `timeline.mjs`, `menufit.mjs` and
 `controls.mjs`, and a clock the test moves.
 The fake's `timeline()` reports only numbers the test set (the fake Shaka's
@@ -390,7 +392,9 @@ with the one on `main` after a change that registers or passes a new type.
   one track alone gets an empty manifest: store more than 10 s of it, or
   both tracks (`TestServedAudioAndVideoStartTogether`). A track that starts
   later is not listed until the other holds a segment there too, or it
-  holds more than 10 s itself.
+  holds more than 10 s itself. Both waits end at once for a period when a
+  later period holds a segment of a Representation that does not follow:
+  the period then lists what is stored.
 - A change to what a manifest names needs a player run with two
   Representations in one AdaptationSet, one of them never stored. The unit
   tests of the empty SegmentTimeline used one Representation per set, and a

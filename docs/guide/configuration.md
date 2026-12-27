@@ -74,7 +74,7 @@ store:
   history_max_bytes: ""            # limited only (0 is accepted anywhere): size such as 500GiB; empty or 0 = no byte limit
 
 window:
-  depth: "120s"                    # Sliding window size (timeShiftBufferDepth)
+  depth: "120s"                    # Sliding window size (the timeShiftBufferDepth of a channel with history: window)
   safe_edge_buffer: "6s"           # Buffer behind live edge to prevent player race
 ```
 
