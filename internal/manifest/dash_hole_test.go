@@ -331,9 +331,8 @@ func TestServedCutOfHolesInDifferentPlaces(t *testing.T) {
 	live.lists(t, "p0/a0", 9)
 }
 
-// A hole in the audio cuts the video whichever way the index publishes. The
-// A/V barrier does not close the hole for the video: once the audio has no
-// segment waiting, it publishes the video that has no audio beside it.
+// A hole in the audio cuts the video, though the index publishes the video
+// that has no audio beside it.
 func TestServedCutOfAnAudioHole(t *testing.T) {
 	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
 	tracks := at(1000,
@@ -341,22 +340,15 @@ func TestServedCutOfAnAudioHole(t *testing.T) {
 		audio("p0", "a0", nos(1, 3, 7, 9)),
 		text("p0", "t0", nos(1, 9)))
 
-	for _, policy := range []struct {
-		name   string
-		policy index.PublishPolicy
-	}{{"barrier", index.PublishAVBarrier}, {"publish immediately", index.PublishImmediately}} {
-		t.Run(policy.name, func(t *testing.T) {
-			snap := commit(policy.policy, tracks...).Snapshot()
-			if v, a := len(snap.Published("p0", "0", "v0")), len(snap.Published("p0", "1", "a0")); v != 9 || a != 6 {
-				t.Fatalf("published %d video and %d audio segments, want 9 and 6", v, a)
-			}
-			vod := serve(t, origin, snap, holeConfig(ModeVOD))
-			live := serve(t, origin, snap, holeConfig(ModeLive))
-			for _, rep := range []string{"p0/v0", "p0/a0", "p0/t0"} {
-				vod.lists(t, rep, 1, 2, 3)
-				live.lists(t, rep, 7, 8, 9)
-			}
-		})
+	snap := publish(t, index.PublishImmediately, tracks...)
+	if v, a := len(snap.Published("p0", "0", "v0")), len(snap.Published("p0", "1", "a0")); v != 9 || a != 6 {
+		t.Fatalf("published %d video and %d audio segments, want 9 and 6", v, a)
+	}
+	vod := serve(t, origin, snap, holeConfig(ModeVOD))
+	live := serve(t, origin, snap, holeConfig(ModeLive))
+	for _, rep := range []string{"p0/v0", "p0/a0", "p0/t0"} {
+		vod.lists(t, rep, 1, 2, 3)
+		live.lists(t, rep, 7, 8, 9)
 	}
 }
 
@@ -371,7 +363,7 @@ func TestServedCutOfAnAudioHole(t *testing.T) {
 func TestServedLiveListGoesBackWhenAHoleFills(t *testing.T) {
 	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`))
 	list := func(audioNos []span) servedMPD {
-		snap := publish(t, index.PublishAVBarrier, at(1000,
+		snap := publish(t, index.PublishImmediately, at(1000,
 			video("p0", "v0", nos(1, 6)),
 			audio("p0", "a0", audioNos))...)
 		return serve(t, origin, snap, holeConfig(ModeLive))
@@ -399,12 +391,12 @@ func TestServedTextHoleDoesNotMoveTheCut(t *testing.T) {
 		audio("p0", "a0", nos(1, 9)),
 		text("p0", "t0", nos(1, 3, 7, 9)))
 
-	vod := serve(t, origin, publish(t, index.PublishAVBarrier, tracks...), holeConfig(ModeVOD))
+	vod := serve(t, origin, publish(t, index.PublishImmediately, tracks...), holeConfig(ModeVOD))
 	vod.lists(t, "p0/v0", nums(1, 9)...)
 	vod.lists(t, "p0/a0", nums(1, 9)...)
 	vod.lists(t, "p0/t0", 1, 2, 3)
 
-	live := serve(t, origin, publish(t, index.PublishAVBarrier, tracks...), holeConfig(ModeLive))
+	live := serve(t, origin, publish(t, index.PublishImmediately, tracks...), holeConfig(ModeLive))
 	live.lists(t, "p0/v0", nums(1, 9)...)
 	live.lists(t, "p0/a0", nums(1, 9)...)
 	live.lists(t, "p0/t0", 7, 8, 9)
@@ -427,7 +419,7 @@ func TestServedTextIsClippedToTheCut(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tracks := at(1000, video("p0", "v0", nos(1, 3, 7, 9)), audio("p0", "a0", nos(1, 3, 7, 9)), text("p0", "t0", tc.text))
-			snap := publish(t, index.PublishAVBarrier, tracks...)
+			snap := publish(t, index.PublishImmediately, tracks...)
 			vod := serve(t, origin, snap, holeConfig(ModeVOD))
 			vod.lists(t, "p0/t0", tc.vod...)
 			vod.lists(t, "p0/v0", 1, 2, 3) // the text does not move the cut
@@ -446,7 +438,7 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 	hole := nos(1, 3, 7, 9)
 
 	t.Run("never published", func(t *testing.T) {
-		snap := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", hole)...)...) // v1 has none
+		snap := publish(t, index.PublishImmediately, at(1000, goldenTracks("p0", hole)...)...) // v1 has none
 		for _, mode := range []Mode{ModeVOD, ModeLive} {
 			got := serve(t, origin, snap, holeConfig(mode))
 			got.lists(t, "p0/v1")
@@ -457,18 +449,18 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 	})
 	t.Run("published only after the cut", func(t *testing.T) {
 		tracks := append(goldenTracks("p0", hole), video("p0", "v1", nos(7, 9)))
-		snap := publish(t, index.PublishAVBarrier, at(1000, tracks...)...)
+		snap := publish(t, index.PublishImmediately, at(1000, tracks...)...)
 		serve(t, origin, snap, holeConfig(ModeVOD)).lists(t, "p0/v1")
 		serve(t, origin, snap, holeConfig(ModeLive)).lists(t, "p0/v1", 7, 8, 9)
 	})
 	t.Run("published only before the cut", func(t *testing.T) {
 		tracks := append(goldenTracks("p0", hole), video("p0", "v1", nos(1, 2)))
-		snap := publish(t, index.PublishAVBarrier, at(1000, tracks...)...)
+		snap := publish(t, index.PublishImmediately, at(1000, tracks...)...)
 		serve(t, origin, snap, holeConfig(ModeVOD)).lists(t, "p0/v1", 1, 2)
 		serve(t, origin, snap, holeConfig(ModeLive)).lists(t, "p0/v1")
 	})
 	t.Run("without a hole what was never published is left out too, beside a listed sibling", func(t *testing.T) {
-		snap := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 9))...)...)
+		snap := publish(t, index.PublishImmediately, at(1000, goldenTracks("p0", nos(1, 9))...)...)
 		for _, mode := range []Mode{ModeVOD, ModeLive} {
 			got := serve(t, origin, snap, holeConfig(mode))
 			if rep, ok := got.reps["p0/v1"]; ok || strings.Contains(got.raw, `id="v1"`) {
@@ -478,11 +470,9 @@ func TestServedCutLeavesOutWhatItEmpties(t *testing.T) {
 	})
 }
 
-// The tracks of a live channel are not stored in step, and nothing holds the
-// one that is ahead: the A/V barrier publishes a track's segments while the
-// other track has nothing committed, which is so at a start, before the
-// other's AdaptationSet is in the index, and later whenever all the other has
-// is published. The live window is measured for each Representation. So a
+// The tracks of a live channel are not stored in step, and the index
+// publishes each segment when it is committed, so one track can be ahead of
+// the other. The live window is measured for each Representation. So a
 // track can be listed past a hole in its numbers before the other has a
 // segment there. A cut there would leave the other track out, and a player
 // that loads such a manifest does not take the track up when it comes back.
@@ -571,8 +561,8 @@ func TestServedLiveCutWhileOneTrackIsAhead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// No AdaptationSet is in the index before its first commit, as in
-			// ingest, and nothing here needs every segment published.
-			ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+			// ingest.
+			ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 			for _, s := range tc.stored {
 				ci.Commit(s.Ref, s.State)
 			}
@@ -598,12 +588,12 @@ func TestServedLiveCutDoesNotWaitOnceALaterPeriodLists(t *testing.T) {
 	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`), goldenPeriod("p1", ` start="PT6S"`))
 	ahead := []track{video("p0", "v0", nos(1, 2)), audio("p0", "a0", nos(1, 1, 3, 3))}
 
-	got := serve(t, origin, publish(t, index.PublishAVBarrier, at(1000, ahead...)...), holeConfig(ModeLive))
+	got := serve(t, origin, publish(t, index.PublishImmediately, at(1000, ahead...)...), holeConfig(ModeLive))
 	got.lists(t, "p0/v0", 1, 2)
 	got.lists(t, "p0/a0", 1)
 
 	later := append(ahead, video("p1", "v0", nos(1, 1)), audio("p1", "a0", nos(1, 1)))
-	got = serve(t, origin, publish(t, index.PublishAVBarrier, at(1000, later...)...), holeConfig(ModeLive))
+	got = serve(t, origin, publish(t, index.PublishImmediately, at(1000, later...)...), holeConfig(ModeLive))
 	got.lists(t, "p0/v0")
 	if _, ok := got.reps["p0/v0"]; ok {
 		t.Errorf("p0/v0 is listed, want it left out:\n%s", got.raw)
@@ -640,7 +630,7 @@ func TestServedEndedLiveSourceListsAsLive(t *testing.T) {
 			tr.spans = nos(n, n)
 			return at(1000, tr)[0].segs()[0]
 		}
-		ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+		ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 		for _, s := range []indextest.Seg{
 			one(audio("p0", "a0", nil), 1), one(audio("p0", "a0", nil), 3), one(video("p0", "v0", nil), 1), one(video("p0", "v0", nil), 2),
 		} {
@@ -656,7 +646,7 @@ func TestServedEndedLiveSourceListsAsLive(t *testing.T) {
 // start, so a segment that arrives out of order is listed once it joins it.
 func TestServedStaticIngestingGrowsAsTheHoleFills(t *testing.T) {
 	origin := goldenOrigin("static", goldenPeriod("p0", ` start="PT0S"`))
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	tracksOf := func(spans []span) []indextest.Seg {
 		var segs []indextest.Seg
 		for _, tr := range at(1000, goldenTracks("p0", spans)...) {
@@ -679,8 +669,8 @@ func TestServedStaticIngestingGrowsAsTheHoleFills(t *testing.T) {
 // What the manifest announces about its length follows the cut.
 func TestServedDurationsFollowTheCut(t *testing.T) {
 	origin := goldenOrigin("static", goldenPeriod("p0", ` start="PT0S" duration="PT20S"`))
-	holed := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 3, 7, 9))...)...)
-	whole := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 9))...)...)
+	holed := publish(t, index.PublishImmediately, at(1000, goldenTracks("p0", nos(1, 3, 7, 9))...)...)
+	whole := publish(t, index.PublishImmediately, at(1000, goldenTracks("p0", nos(1, 9))...)...)
 
 	t.Run("vod measures the run", func(t *testing.T) {
 		if got := serve(t, origin, holed, holeConfig(ModeVOD)); got.duration != "PT6S" {
@@ -817,7 +807,7 @@ func TestServedPeriodsFormOneRun(t *testing.T) {
 			{"no hole", map[string][]span{"p0": whole, "p0.r1": whole, "p0.r2": whole}, []string{"p0", "p0.r1", "p0.r2"}, "", "PT24S"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				snap := publish(t, index.PublishAVBarrier, tracksOf(tc.spans)...)
+				snap := publish(t, index.PublishImmediately, tracksOf(tc.spans)...)
 				got := serve(t, origin, snap, holeConfig(ModeVOD))
 				got.wantPeriods(t, tc.periods...)
 				for _, id := range tc.periods {
@@ -848,7 +838,7 @@ func TestServedPeriodsFormOneRun(t *testing.T) {
 			{"no hole", map[string][]span{"p0": whole, "p0.r1": whole, "p0.r2": whole}, []string{"p0", "p0.r1", "p0.r2"}, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				snap := publish(t, index.PublishAVBarrier, tracksOf(tc.spans)...)
+				snap := publish(t, index.PublishImmediately, tracksOf(tc.spans)...)
 				got := serve(t, origin, snap, holeConfig(ModeLive))
 				got.wantPeriods(t, tc.periods...)
 				starts := map[string]string{"p0": "PT0S", "p0.r1": "PT8S", "p0.r2": "PT16S"}
@@ -872,7 +862,7 @@ func TestServedPeriodsFormOneRun(t *testing.T) {
 func TestServedPeriodShortAtItsEdgesIsNotCut(t *testing.T) {
 	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`), goldenPeriod("p0.r1", ` start="PT8S"`))
 	tracks := at(1000, append(goldenTracks("p0", nos(1, 4)), goldenTracks("p0.r1", nos(3, 6))...)...)
-	snap := publish(t, index.PublishAVBarrier, tracks...)
+	snap := publish(t, index.PublishImmediately, tracks...)
 	for _, mode := range []Mode{ModeVOD, ModeLive} {
 		got := serve(t, origin, snap, holeConfig(mode))
 		got.wantPeriods(t, "p0", "p0.r1")

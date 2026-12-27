@@ -28,8 +28,8 @@ func servedSegments(rt *channelRuntime) int {
 // whole of what is on disk, described by a VOD MPD, with what failed in
 // status and progress that never counts more stored than the total.
 func TestVODPathsServeWhatIsOnDisk(t *testing.T) {
-	// The clear fixture's video and audio, as the A/V barrier publishes
-	// them: the audio's fifth segment has no video beside it.
+	// The clear fixture's video and audio, as a VOD index publishes them:
+	// the audio's fifth segment has no video beside it.
 	const wantServed = 8
 	ctx := context.Background()
 	whole := func(d string) { seedClearPeriod(t, d, "ch", "p") }
@@ -221,13 +221,11 @@ func TestRestoredVODReportsPeriodsLeftOut(t *testing.T) {
 	}
 }
 
-// A DASH channel's index gates on the A/V barrier while it ingests, also when
-// it is rebuilt at a restart, and its VOD index publishes as a finished
-// recording: a second audio that stops after two segments cuts the rebuilt
-// live index there, and the VOD runs on to where the video ends. An HLS
-// channel publishes everything stored while it ingests, the fifth audio
-// segment included, which has no video beside it and which its VOD, of fMP4,
-// leaves out.
+// A channel's index publishes everything stored while it ingests, for a DASH
+// source as for an HLS one, also when it is rebuilt at a restart: the fifth
+// audio segment, which has no video beside it, and the video past the end of a
+// second audio that stops after two segments. Its VOD index publishes as a
+// finished recording, and leaves the fifth audio segment out.
 func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
 	gw := configForTest(t)
 	seedClearPeriod(t, gw.Store.DataDir, "ch", "p")
@@ -245,7 +243,7 @@ func TestIndexPublishesByTheChannelsSourceAndMode(t *testing.T) {
 		cfg  Config
 		want map[string]int
 	}{
-		{"DASH, ingesting", Config{}, map[string]int{"v": 2, "a": 2, "b": 2}},
+		{"DASH, ingesting", Config{}, map[string]int{"v": 4, "a": 5, "b": 2}},
 		{"DASH, VOD", Config{IsVOD: true}, map[string]int{"v": 4, "a": 4, "b": 2}},
 		{"HLS, ingesting", Config{SourceType: SourceHLS}, map[string]int{"v": 4, "a": 5, "b": 2}},
 		{"HLS, VOD", Config{SourceType: SourceHLS, IsVOD: true}, map[string]int{"v": 4, "a": 4, "b": 2}},

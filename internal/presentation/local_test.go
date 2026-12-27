@@ -18,10 +18,8 @@ import (
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
-// localPublished publishes one segment. These tests build their index with
-// PublishImmediately: they mix video, audio and text AdaptationSets that the
-// A/V barrier would hold or never publish, and the export reads only what is
-// published.
+// localPublished publishes one segment into an index built with
+// PublishImmediately. The export reads what is published.
 func localPublished(t *testing.T, ci *index.ChannelIndex, dir, pid, asid, id string, no uint64, start, end int64, scale uint32, init bool, key string) {
 	t.Helper()
 	path := filepath.Join(dir, pid, asid, id, fmt.Sprintf("%d.seg", no))

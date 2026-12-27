@@ -53,9 +53,8 @@ const (
 	defaultVariantBandwidth = 1_000_000
 
 	// hlsMediaType is the AdaptationSet media type used for HLS variants.
-	// Muxed TS variants carry audio and video together, and modelling them as a
-	// single video AdaptationSet keeps the index's A/V publish barrier in its
-	// single-track-type mode, where it publishes without cross-track gating.
+	// Muxed TS variants carry audio and video together, and are modelled as a
+	// single video AdaptationSet.
 	hlsMediaType = index.MediaVideo
 
 	// hlsASID is the single AdaptationSet ID used for HLS channels. Exported as

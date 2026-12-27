@@ -39,22 +39,21 @@ func publish(t *testing.T, ci *index.ChannelIndex, segs ...indextest.Seg) (faile
 	return ""
 }
 
-// Video commits under the A/V barrier while the period's audio has no segment
-// yet, so the video segment is held back and the fixture must say so rather
-// than hand the test an index that serves nothing.
+// A PublishFinished index publishes nothing on a commit, so the video segment
+// stays committed and the fixture must say so rather than hand the test an
+// index that serves nothing.
 func TestPublishFailsOnAHeldBackSegment(t *testing.T) {
 	video := index.RepRef{PeriodID: "p", ASID: "0", RepID: "v", MediaType: index.MediaVideo}
 	audio := index.RepRef{PeriodID: "p", ASID: "1", RepID: "a", MediaType: index.MediaAudio}
 	seg := index.SegmentState{SegNo: 7, EndPTS: 1, Timescale: 1}
 
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
-	ci.Period("p").AS("1").SetMediaType(index.MediaAudio)
+	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{})
 	got := publish(t, ci, indextest.Segs(video, seg)...)
 	if !strings.Contains(got, "[7]") {
 		t.Fatalf("Publish of a held-back segment reported %q, want a failure naming segment 7", got)
 	}
 
-	ci = index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci = index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	got = publish(t, ci, append(indextest.Segs(video, seg), indextest.Segs(audio, seg)...)...)
 	if got != "" {
 		t.Fatalf("Publish of a matched pair failed: %s", got)

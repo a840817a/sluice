@@ -64,11 +64,11 @@ var (
 		Help: "Total number of segment fetch attempts, by channel and status.",
 	}, []string{"channel", "status"})
 
-	// SegmentsPublished counts segments that passed the A/V barrier and were
-	// published, labelled by channel and media type.
+	// SegmentsPublished counts segments published, labelled by channel and
+	// media type.
 	SegmentsPublished = auto.NewCounterVec(prometheus.CounterOpts{
 		Name: "sluice_segments_published_total",
-		Help: "Total number of segments published through the A/V barrier.",
+		Help: "Total number of segments published.",
 	}, []string{"channel", "media_type"})
 
 	// BrokerDepth tracks the current task queue depth per channel.

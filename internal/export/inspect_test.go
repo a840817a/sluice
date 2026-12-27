@@ -29,8 +29,9 @@ func TestInspectDefaultSelectionAndUnpublishedSegments(t *testing.T) {
 	if p.Selection.VideoRep != "v" {
 		t.Fatalf("an empty selection must evaluate the default, got %+v", p.Selection)
 	}
-	// The audio's fifth segment never passes the A/V barrier. It is stored,
-	// so it is part of the export.
+	// The VOD index leaves the audio's fifth segment unpublished, since it
+	// lies past the end of the video. It is stored, so it is part of the
+	// export.
 	var want int64
 	for _, r := range []fixRep{videoRep, audioRep} {
 		files, _ := filepath.Glob(filepath.Join(loc(dir, "c", "p", r).Dir(), "*.m4s"))

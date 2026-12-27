@@ -51,7 +51,7 @@ func TestPlaylistReloadsAreCounted(t *testing.T) {
 
 	w := NewWatcher(config.Config{Store: config.StoreConfig{DataDir: t.TempDir()}},
 		"ch1", srv.URL+"/master.m3u8", nil, "",
-		index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), queue.NewBroker(64))
+		index.NewChannelIndex(index.PublishImmediately, index.Retention{}), queue.NewBroker(64))
 	prog := progress.New()
 	w.SetProgress(prog)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -92,7 +92,7 @@ func TestFailedDiscoveryIsAFailedPoll(t *testing.T) {
 	t.Cleanup(srv.Close)
 	w := NewWatcher(config.Config{Store: config.StoreConfig{DataDir: t.TempDir()}},
 		"ch1", srv.URL+"/master.m3u8", nil, "",
-		index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), queue.NewBroker(64))
+		index.NewChannelIndex(index.PublishImmediately, index.Retention{}), queue.NewBroker(64))
 	prog := progress.New()
 	w.SetProgress(prog)
 	if err := w.Run(context.Background()); err == nil {

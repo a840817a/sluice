@@ -371,7 +371,7 @@ func decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 
 // servingIndex returns the index running channel id serves from, for a test
 // that builds an index state ingest cannot reach on demand, such as a segment
-// committed but held back by the A/V barrier. Like runningConfig, it is one of
+// committed and not published in a VOD index. Like runningConfig, it is one of
 // the fixture's few reaches into a running channel past the HTTP interface,
 // kept here so that test bodies make none.
 func (f *fixture) servingIndex(id string) *index.ChannelIndex {

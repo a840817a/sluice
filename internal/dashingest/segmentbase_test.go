@@ -95,7 +95,7 @@ func startRangeOrigin(t *testing.T, file []byte, rec *rangeOrigin) *httptest.Ser
 
 func segmentBaseWatcher(t *testing.T) *Watcher {
 	t.Helper()
-	return NewWatcher(config.Config{}, "ch", nil, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), queue.NewBroker(0))
+	return NewWatcher(config.Config{}, "ch", nil, index.NewChannelIndex(index.PublishImmediately, index.Retention{}), queue.NewBroker(0))
 }
 
 func parseMPD(t *testing.T, raw string) *imdp.ParsedMPD {
@@ -134,7 +134,7 @@ func TestDiscoverTasksReadsSegmentBaseIndexesFromTheOrigin(t *testing.T) {
 
 	p := parseMPD(t, segmentBaseMPDFor(origin.URL+"/video.mp4", idxStart, idxEnd))
 	w := NewWatcher(config.Config{Origin: config.OriginConfig{SourceURL: origin.URL + "/manifest.mpd"}},
-		"ch", nil, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), queue.NewBroker(0))
+		"ch", nil, index.NewChannelIndex(index.PublishImmediately, index.Retention{}), queue.NewBroker(0))
 
 	tasks := w.discoverTasks(context.Background(), p, time.Now(), nil).tasks
 

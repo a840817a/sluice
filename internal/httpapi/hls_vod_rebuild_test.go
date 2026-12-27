@@ -62,11 +62,9 @@ func startEndedDemuxedHLSOrigin(t *testing.T, video, audio, subs int) *httptest.
 }
 
 // An HLS channel publishes each track's segments as they land, so its VOD —
-// rebuilt from disk — must list the same segments: the rebuild follows the
-// channel's publication policy rather than the DASH A/V barrier. Under the
-// barrier a video segment with no overlapping audio segment stayed unpublished,
-// so a demuxed asset whose audio ended one segment early lost its last video
-// segment on entering VOD — one a player had already been served.
+// rebuilt from disk as a finished recording, with MPEG-TS published whole —
+// lists the same segments, also for a demuxed asset whose audio ends one
+// segment early.
 //
 // Subtitles are rebuilt too. WebVTT carries no container timing, so like
 // MPEG-TS its timing comes from the sidecar; the rebuild used to read a .vtt

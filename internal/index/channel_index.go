@@ -14,7 +14,7 @@ type SegmentStatus int8
 const (
 	StatusDiscovered SegmentStatus = iota
 	StatusFetching
-	StatusCommitted // written to disk, awaiting A/V barrier
+	StatusCommitted // written to disk, not yet published
 	StatusPublished // included in live MPD window
 	StatusExpired   // slid out of window but file may still be on disk
 )
@@ -122,13 +122,11 @@ type surplusFile struct {
 }
 
 // NewChannelIndex returns an empty index that publishes under policy and
-// keeps what retention says. The policy follows the channel's source
-// protocol. The index a channel ingests into and the one rebuilt at a restart
-// must use the same one, or segments a player has already seen can vanish
-// when the index is rebuilt. A VOD index rebuilt for a channel that gated on
-// the A/V barrier publishes as a finished recording instead (PublishFinished):
-// what is stored, apart from what the audio or the video holds alone before
-// the other starts or after it ends.
+// keeps what retention says. The index a channel ingests into and the one
+// rebuilt at a restart publish under PublishImmediately; a VOD index
+// publishes as a finished recording (PublishFinished): what is stored, apart
+// from what the audio or the video holds alone before the other starts or
+// after it ends.
 func NewChannelIndex(policy PublishPolicy, retention Retention) *ChannelIndex {
 	ci := &ChannelIndex{periods: make(map[string]*PeriodState), policy: policy, retention: retention}
 	if retention.Bounded {
@@ -177,9 +175,8 @@ func (ci *ChannelIndex) Commit(ref RepRef, seg SegmentState) CommitResult {
 }
 
 // publishCommitted publishes what the policy allows of everything committed
-// in the period. The rebuild commits a whole period first and publishes once,
-// rather than running the barrier per segment, which would be quadratic in
-// the period's length.
+// in the period. The rebuild calls it after it has committed a whole period,
+// and PublishStored calls it for each period.
 func (ci *ChannelIndex) publishCommitted(periodID string) {
 	ps := ci.Period(periodID)
 	fresh := make(map[*RepresentationState]map[uint64]struct{})
@@ -214,21 +211,19 @@ func (ci *ChannelIndex) PublishStored(follows func(ref RepRef) bool) {
 
 // publish applies the index's policy to ps after fresh, the segments just
 // committed there, and returns how many segments became visible.
-// PublishImmediately publishes fresh itself; the A/V barrier ignores it and
-// publishes whatever in the period it can now match, and PublishFinished
-// whatever in the period lies where its audio and its video both play.
+// PublishImmediately publishes fresh itself; PublishFinished ignores it and
+// publishes what in the period lies where its audio and its video both play.
 func (ci *ChannelIndex) publish(ps *PeriodState, fresh map[*RepresentationState]map[uint64]struct{}) int {
 	switch ci.policy {
-	case PublishImmediately:
+	case PublishFinished:
+		return ps.publishFinished()
+	default:
 		n := 0
 		for rep, segNos := range fresh {
 			n += rep.markPublished(segNos)
 		}
 		return n
-	case PublishFinished:
-		return ps.publishFinished()
 	}
-	return ps.barrier.checkAndPublish()
 }
 
 // PeriodIDs returns the IDs of all known periods, including ones that hold no
@@ -268,10 +263,9 @@ func (ci *ChannelIndex) Period(id string) *PeriodState {
 // strings; TestMediaTypeConstantsMatchMPD in internal/dashingest, the package
 // that performs that conversion, pins the two vocabularies together.
 //
-// A mismatch would not fail to compile: barrier.go would simply stop
-// recognising a track type, fall into its single-track-type path, and publish
-// without A/V gating. Silent loss of alignment is the reason these are
-// constants at all.
+// A mismatch would not fail to compile: the readers here compare the stored
+// string with these, such as publishFinished when it gathers a period's video
+// and audio.
 const (
 	MediaVideo = "video"
 	MediaAudio = "audio"
@@ -285,11 +279,10 @@ type RepRef struct {
 	RepID     string
 	MediaType string // "" until the first segment of the AdaptationSet commits
 	// Follows is whether the Representation holds nothing up: text, or a
-	// track made for trick mode. It neither sets where a finished recording's
-	// period starts and ends nor takes part in the A/V barrier. Whoever
-	// commits says so, since only the source's description tells a trick-mode
-	// track from the video; a walk reports what was last said, and true for
-	// all text.
+	// track made for trick mode. It does not set where a finished recording's
+	// period starts and ends. Whoever commits says so, since only the source's
+	// description tells a trick-mode track from the video; a walk reports what
+	// was last said, and true for all text.
 	Follows bool
 }
 
@@ -390,8 +383,6 @@ type PeriodState struct {
 	mu             sync.RWMutex
 	ID             string
 	adaptationSets map[string]*AdaptationState
-	// barrier publishes the period's segments under PublishAVBarrier.
-	barrier *barrier
 	// ringCap is the ring capacity of every representation created in the
 	// period, taken from the index; 0 is unbounded.
 	ringCap int
@@ -410,9 +401,7 @@ type PeriodState struct {
 }
 
 func newPeriodState(id string, ringCap int) *PeriodState {
-	ps := &PeriodState{ID: id, adaptationSets: make(map[string]*AdaptationState), ringCap: ringCap}
-	ps.barrier = newBarrier(ps, 0.5)
-	return ps
+	return &PeriodState{ID: id, adaptationSets: make(map[string]*AdaptationState), ringCap: ringCap}
 }
 
 func (ps *PeriodState) AS(id string) *AdaptationState {
@@ -437,10 +426,9 @@ type AdaptationState struct {
 	mu sync.RWMutex
 	ID string
 	// mediaType ("video" / "audio" / "text") is unexported because ingest
-	// discovers it on the first committed segment while HTTP handlers and the
-	// A/V barrier read it concurrently. Go through MediaType/SetMediaType, which
-	// take the lock; code inside this package that already holds mu reads the
-	// field directly.
+	// discovers it on the first committed segment while HTTP handlers read it
+	// concurrently. Go through MediaType/SetMediaType, which take the lock;
+	// code inside this package that already holds mu reads the field directly.
 	mediaType string
 	reps      map[string]*RepresentationState
 	// ringCap is the ring capacity of every representation created here.
@@ -494,8 +482,8 @@ type RepresentationState struct {
 	// window slides. A restart recomputes them from what is on disk.
 	//
 	// Only publication widens them. A segment committed but never published —
-	// its A/V partner never arrived before an origin reset — is not in any
-	// playlist, and counting it would open a gap in the numbering at the
+	// one a finished recording leaves outside its audio or its video — is not
+	// in any playlist, and counting it would open a gap in the numbering at the
 	// period boundary.
 	first, last uint64
 	seen        bool

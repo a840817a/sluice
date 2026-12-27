@@ -11,7 +11,6 @@ A DASH and HLS live stream gateway that ingests from an origin, caches segments 
 - **Cross-protocol output** — Any clear fMP4 channel serves both `manifest.mpd` and `master.m3u8` from the same files on disk (see [Output formats](docs/guide/output.md))
 - **AES-128 HLS** — Per-channel passthrough (ciphertext on disk, keys brokered by the gateway) or decrypt-on-ingest. Any other `EXT-X-KEY` method, such as `SAMPLE-AES`, is refused: the variant's segments are not stored and it reports a source error naming the method
 - **CENC DASH** — Per-channel passthrough, or decrypt-on-ingest with operator-supplied content keys (see [DASH decrypt mode](docs/guide/dash-decrypt.md))
-- **A/V barrier** — Holds DASH segments until audio and video are temporally aligned before publishing
 - **Sliding window** — With `history: window`, a configurable `timeShiftBufferDepth`; a safe-edge buffer behind the live edge in a DASH manifest
 - **Multi-CDN fallback (DASH)** — Rotates through `<BaseURL>` elements on fetch failure with exponential backoff
 - **DRM proxying** — Transparent reverse proxy for PlayReady and Widevine license requests
@@ -37,9 +36,6 @@ Origin (DASH MPD  |  HLS playlist)
         │
    [Processor] ← validate (MP4 boxes / TS sync bytes / WEBVTT),
         │         optionally AES-128 decrypt, write to disk atomically
-        │
-   [A/V Barrier] ← hold until audio+video PTS overlap (DASH; HLS
-        │           publishes tracks independently)
         │
    [Channel Index] ← in-memory index of published segments
         │

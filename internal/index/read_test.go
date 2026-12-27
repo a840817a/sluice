@@ -9,7 +9,7 @@ import (
 )
 
 func TestTimelineRetainsPublishedHistory(t *testing.T) {
-	ci := NewChannelIndex(PublishAVBarrier, Retention{})
+	ci := NewChannelIndex(PublishImmediately, Retention{})
 	ci.ringCap = 2
 	rep := ci.Period("10").AS("0").rep("v")
 	ref := RepRef{PeriodID: "10", ASID: "0", RepID: "v", MediaType: MediaVideo}
@@ -114,7 +114,7 @@ func TestRepresentationReadIsCoherentDuringPublication(t *testing.T) {
 }
 
 func TestPublishedSegmentPathHonorsPeriodAndPublication(t *testing.T) {
-	ci := NewChannelIndex(PublishAVBarrier, Retention{})
+	ci := NewChannelIndex(PublishImmediately, Retention{})
 	ci.ringCap = 2
 	rep := ci.Period("old").AS("0").rep("v")
 	old := RepRef{PeriodID: "old", ASID: "0", RepID: "v", MediaType: MediaVideo}
@@ -140,8 +140,6 @@ func TestPublishedSegmentPathHonorsPeriodAndPublication(t *testing.T) {
 func TestInitPathPrefersPublishedAndFallsBackToCommitted(t *testing.T) {
 	for _, acrossAS := range []bool{false, true} {
 		t.Run(fmt.Sprint(acrossAS), func(t *testing.T) {
-			// Immediately, because the A/V barrier would publish the
-			// committed segment 2 together with the next published one.
 			ci := NewChannelIndex(PublishImmediately, Retention{})
 			rep := ci.Period("0").AS("0").rep("v")
 			first := RepRef{PeriodID: "0", ASID: "0", RepID: "v", MediaType: MediaVideo}

@@ -96,7 +96,7 @@ func TestRebuildExcludesUnreadyInit(t *testing.T) {
 				if mode == "vod" {
 					retention = Retention{}
 				}
-				ci := NewChannelIndex(PublishAVBarrier, retention)
+				ci := NewChannelIndex(PublishImmediately, retention)
 				if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 					t.Fatal(err)
 				}
@@ -112,10 +112,9 @@ func TestRebuildExcludesUnreadyInit(t *testing.T) {
 	}
 }
 
-// A rebuild under the A/V barrier, as for a DASH channel entering VOD,
-// publishes every stored text segment, including those past the end of the
-// video and audio, just as live ingest published them.
-func TestRebuildPublishesTextUnderTheAVBarrier(t *testing.T) {
+// A rebuild under PublishImmediately publishes every stored text segment,
+// including those past the end of the video and audio.
+func TestRebuildPublishesTextPastTheVideoAndAudio(t *testing.T) {
 	for _, mode := range []string{"live", "vod"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -141,7 +140,7 @@ func TestRebuildPublishesTextUnderTheAVBarrier(t *testing.T) {
 			if mode == "vod" {
 				retention = Retention{}
 			}
-			ci := NewChannelIndex(PublishAVBarrier, retention)
+			ci := NewChannelIndex(PublishImmediately, retention)
 			if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 				t.Fatal(err)
 			}
@@ -160,8 +159,7 @@ func TestRebuildPublishesTextUnderTheAVBarrier(t *testing.T) {
 
 // A text segment with no adjacent successor, as a lone one or the first before
 // a gap, is rebuilt with a length, not zero. A zero-length segment is published
-// by text (the A/V barrier does not hold it back) and then fails the whole
-// local manifest.
+// and then fails the whole local manifest.
 func TestRebuildGivesIsolatedTextSegmentsALength(t *testing.T) {
 	for _, segNos := range [][]uint64{{1}, {1, 3, 4}} {
 		dir := t.TempDir()
@@ -174,7 +172,7 @@ func TestRebuildGivesIsolatedTextSegmentsALength(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		ci := NewChannelIndex(PublishAVBarrier, Retention{})
+		ci := NewChannelIndex(PublishImmediately, Retention{})
 		if err := RebuildFromDisk(ci, dir, "ch", nil); err != nil {
 			t.Fatal(err)
 		}

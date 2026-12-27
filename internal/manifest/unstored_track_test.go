@@ -113,7 +113,7 @@ func TestServedTrackWithNothingStored(t *testing.T) {
 			unstored := map[string]uint64{"v0": 90000, "a0": 48000, "t0": 1000}
 			delete(unstored, stored.repID)
 			t.Run(tc.name+", "+stored.repID+" stored", func(t *testing.T) {
-				snap := publish(t, index.PublishAVBarrier, at(8, stored)...)
+				snap := publish(t, index.PublishImmediately, at(8, stored)...)
 				got := serve(t, tc.origin, snap, holeConfig(tc.mode))
 				got.lists(t, "p0/"+stored.repID, nums(5, 10)...)
 
@@ -181,7 +181,7 @@ func deref(p *uint64) uint64 {
 // not written. A dynamic manifest names it, with its Representations waiting.
 func TestStaticManifestLeavesOutAPeriodWithNothingStored(t *testing.T) {
 	origin := goldenOrigin("dynamic", goldenPeriod("p0", ` start="PT0S"`), goldenPeriod("p1", ` start="PT40S"`))
-	snap := publish(t, index.PublishAVBarrier, at(1000, goldenTracks("p0", nos(1, 9))...)...)
+	snap := publish(t, index.PublishImmediately, at(1000, goldenTracks("p0", nos(1, 9))...)...)
 	for _, tc := range []struct {
 		name  string
 		mode  Mode
@@ -223,7 +223,7 @@ func TestDynamicManifestLeavesOutAnUnstoredSibling(t *testing.T) {
 	for _, mode := range []Mode{ModeLive, ModeStaticIngesting} {
 		name := map[Mode]string{ModeLive: "live", ModeStaticIngesting: "a static source still downloading"}[mode]
 		t.Run(name+", the sibling is stored", func(t *testing.T) {
-			snap := publish(t, index.PublishAVBarrier, at(8, video("p0", "v0", nos(1, 3)), audio("p0", "a0", nos(1, 3)))...)
+			snap := publish(t, index.PublishImmediately, at(8, video("p0", "v0", nos(1, 3)), audio("p0", "a0", nos(1, 3)))...)
 			got := serve(t, origin, snap, holeConfig(mode))
 			got.lists(t, "p0/v0", 1, 2, 3)
 			got.lists(t, "p0/a0", 1, 2, 3)
@@ -237,7 +237,7 @@ func TestDynamicManifestLeavesOutAnUnstoredSibling(t *testing.T) {
 		})
 		t.Run(name+", nothing of the set is stored", func(t *testing.T) {
 			// More than a manifest that lists as live waits for the video.
-			snap := publish(t, index.PublishAVBarrier, at(8, audio("p0", "a0", nos(1, 6)))...)
+			snap := publish(t, index.PublishImmediately, at(8, audio("p0", "a0", nos(1, 6)))...)
 			got := serve(t, origin, snap, holeConfig(mode))
 			got.lists(t, "p0/a0", nums(1, 6)...)
 			for _, id := range []string{"v0", "v1"} {
@@ -250,7 +250,7 @@ func TestDynamicManifestLeavesOutAnUnstoredSibling(t *testing.T) {
 			}
 		})
 		t.Run(name+", both are stored", func(t *testing.T) {
-			snap := publish(t, index.PublishAVBarrier,
+			snap := publish(t, index.PublishImmediately,
 				at(8, video("p0", "v0", nos(1, 3)), video("p0", "v1", nos(1, 3)), audio("p0", "a0", nos(1, 3)))...)
 			got := serve(t, origin, snap, holeConfig(mode))
 			got.lists(t, "p0/v0", 1, 2, 3)

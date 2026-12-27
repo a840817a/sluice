@@ -34,19 +34,22 @@ func statusIndex(t *testing.T) *index.ChannelIndex {
 	// A 1.5s window behind the period's live edge (3.0, where segment 2
 	// ends) expires what ends before 1.5: segment 0, which ends at 1.0, but
 	// not segment 1, which ends at 2.0.
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{
+	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{
 		Bounded: true,
 		Window:  index.Window{Depth: 1500 * time.Millisecond},
 	})
 
 	video := index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo}
 	audio := index.RepRef{PeriodID: "p0", ASID: "1", RepID: "a0", MediaType: index.MediaAudio}
-	indextest.Publish(t, ci, append(indextest.Segs(video, seg(1), seg(2)), indextest.Segs(audio, seg(1), seg(2))...)...)
+	for _, s := range append(indextest.Segs(video, seg(1), seg(2)), indextest.Segs(audio, seg(1), seg(2))...) {
+		ci.Commit(s.Ref, s.State)
+	}
 	// Audio segment 0 arrives behind the window and expires as it commits.
 	ci.Commit(audio, seg(0))
-	// An audio AdaptationSet that has not received a segment yet holds the A/V
-	// barrier, so a commit stays committed and unpublished. It is declared
-	// after the publications above, which it would otherwise hold back.
+	// PublishStored publishes what is committed so far. A PublishFinished
+	// index publishes nothing on a commit, so what follows stays committed.
+	ci.PublishStored(nil)
+	// An audio AdaptationSet in each period that has no segment.
 	ci.Period("p0").AS("2").SetMediaType("audio")
 	ci.Commit(index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0"}, seg(3))
 
@@ -119,11 +122,11 @@ func TestBuildStatusModeStrings(t *testing.T) {
 // A channel that completed a VOD transition must report counts from the
 // full-history VOD index, not from the live index it was built alongside.
 func TestBuildStatusUsesVODIndexOnlyInVODMode(t *testing.T) {
-	live := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	live := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	vodRef := index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo}
 	indextest.Publish(t, live, indextest.Segs(vodRef, seg(1))...)
 
-	vod := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	vod := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	for i := uint64(1); i <= 5; i++ {
 		indextest.Publish(t, vod, indextest.Segs(vodRef, seg(i))...)
 	}
@@ -151,7 +154,7 @@ func TestBuildStatusUsesVODIndexOnlyInVODMode(t *testing.T) {
 // VOD mode with no completed transition must fall back to the live index
 // rather than panicking on a nil index.
 func TestBuildStatusVODModeWithoutVODIndex(t *testing.T) {
-	live := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	live := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	indextest.Publish(t, live, indextest.Segs(index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo}, seg(1))...)
 
 	rt := completeRuntime(t, "ch1", Config{}, withIndex(live))
@@ -166,7 +169,7 @@ func TestBuildStatusVODModeWithoutVODIndex(t *testing.T) {
 // period with no AdaptationSets is reachable and must still be reported — with
 // zero counts rather than being dropped from the response.
 func TestBuildStatusIncludesPeriodsWithNoAdaptationSets(t *testing.T) {
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo}, seg(1))...)
 	ci.Period("p-empty") // created, never populated
 

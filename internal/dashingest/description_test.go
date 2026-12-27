@@ -44,7 +44,7 @@ func periodsMPD(t *testing.T, ids []string, repIDs ...string) (*imdp.ParsedMPD, 
 // storedPeriods is an index that holds a segment in each of periods.
 func storedPeriods(t *testing.T, periods ...string) *index.ChannelIndex {
 	t.Helper()
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	for _, id := range periods {
 		indextest.Publish(t, ci, indextest.Segs(index.RepRef{PeriodID: id, ASID: "0", RepID: "v", MediaType: index.MediaVideo}, index.SegmentState{SegNo: 1, StartPTS: 0, EndPTS: 2, Timescale: 1})...)
 	}
@@ -78,7 +78,7 @@ func TestAcceptStartsARestartPeriod(t *testing.T) {
 		{"static", static, holds14, "p0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := NewDescription("", "ch", index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}))
+			d := NewDescription("", "ch", index.NewChannelIndex(index.PublishImmediately, index.Retention{}))
 			d.Accept(nil, liveMPD(t, ast0, 10, 5), tc.held, time.Now())
 
 			got := d.Accept(nil, tc.after, tc.held, time.Now())

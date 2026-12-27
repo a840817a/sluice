@@ -18,9 +18,9 @@ func TestHandleSegmentPathFollowsTheVODIndex(t *testing.T) {
 		return s
 	}
 
-	live := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	live := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	indextest.Publish(t, live, indextest.Segs(ref, pathed(1))...)
-	vod := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	vod := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	indextest.Publish(t, vod, indextest.Segs(ref, pathed(1), pathed(2))...)
 
 	rt := completeRuntime(t, "c", Config{}, withIndex(live))

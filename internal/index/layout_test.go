@@ -10,7 +10,7 @@ import (
 // with no AdaptationSet and an AdaptationSet with no representation, which
 // ForEachRep never yields.
 func TestLayoutReportsEveryLevelInOrder(t *testing.T) {
-	ci := NewChannelIndex(PublishAVBarrier, Retention{})
+	ci := NewChannelIndex(PublishImmediately, Retention{})
 	ci.Period("empty")
 	v := ci.Period("p").AS("0")
 	v1 := RepRef{PeriodID: "p", ASID: "0", RepID: "v1", MediaType: MediaVideo}
@@ -20,9 +20,8 @@ func TestLayoutReportsEveryLevelInOrder(t *testing.T) {
 		SegmentState{SegNo: 1, EndPTS: 1, Timescale: 1},
 		SegmentState{SegNo: 2, StartPTS: 1, EndPTS: 2, Timescale: 1},
 	)
-	// An audio AdaptationSet with no segment would hold the A/V barrier, so
-	// it is declared after the video is published.
-	ci.Period("p").AS("1").SetMediaType(MediaAudio) // no representation yet
+	// An audio AdaptationSet that has no Representation.
+	ci.Period("p").AS("1").SetMediaType(MediaAudio)
 	v0 := v.reps["v0"]
 	v0.commit(SegmentState{SegNo: 3, StartPTS: 2, EndPTS: 3, Timescale: 1})
 	v0.expireBefore(1.5, false)
@@ -46,7 +45,7 @@ func TestLayoutReportsEveryLevelInOrder(t *testing.T) {
 // or Layout that read the period map unlocked while a commit added a period
 // would be reported.
 func TestIndexReadsLockThemselves(t *testing.T) {
-	ci := NewChannelIndex(PublishAVBarrier, Retention{})
+	ci := NewChannelIndex(PublishImmediately, Retention{})
 	ci.ringCap = 4
 	var wg sync.WaitGroup
 	wg.Add(1)

@@ -18,7 +18,7 @@ func TestManifestOfATrimmedIndexListsTheKeptSegments(t *testing.T) {
 	}
 	ref := index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo}
 	build := func(through uint64) string {
-		ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{Trims: true})
+		ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{Trims: true})
 		for n := uint64(1); n <= 9; n++ {
 			start := int64(n-1) * 360000
 			ci.Commit(ref, index.SegmentState{SegNo: n, StartPTS: start, EndPTS: start + 360000, Timescale: 90000, Path: "/data/ch1/v0/x.m4s"})

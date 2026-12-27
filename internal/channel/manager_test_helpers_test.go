@@ -76,7 +76,7 @@ func withHLS(w *hlsingest.Watcher, keys *hlskey.Cache) runtimeOption {
 func completeRuntime(t *testing.T, id string, cfg Config, opts ...runtimeOption) *channelRuntime {
 	t.Helper()
 	pl := &ingestPipeline{
-		index:      index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}),
+		index:      index.NewChannelIndex(index.PublishImmediately, index.Retention{}),
 		fetchStore: fetchStore{broker: queue.NewBroker(16)},
 		progress:   progress.New(),
 		source:     &fakeSource{},

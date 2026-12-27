@@ -143,7 +143,7 @@ func (ci *ChannelIndex) Timeline(repID string, docOrder []string) []TimelinePeri
 }
 
 // PublishedSegmentPath resolves only a published media segment in the named
-// period. Committed segments have not passed the A/V barrier and cannot be served.
+// period. Committed segments are not published and cannot be served.
 // A read of an unknown key creates nothing.
 func (ci *ChannelIndex) PublishedSegmentPath(periodID, repID string, segNo uint64) string {
 	var path string

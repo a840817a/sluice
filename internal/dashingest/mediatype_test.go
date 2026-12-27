@@ -12,10 +12,9 @@ import (
 // The DASH parser and the segment index each name media types in their own
 // vocabulary, and the DASH ingest path converts between them with a plain
 // string(as.MediaType) — see discovery.go and watcher.go. Nothing makes the two
-// agree at compile time, and a divergence would not fail loudly: the index's A/V
-// barrier (barrier.go) would stop recognising a track type, fall into its
-// single-track-type path, and publish video and audio without cross-track
-// gating. Playback would drift out of sync with a fully green test suite.
+// agree at compile time: the index compares the stored string with its own
+// constants, as publishFinished does when it gathers a period's video and
+// audio, and a string that differs matches none of them.
 //
 // The test lives here because this is the package that performs the conversion
 // (discovery.go's string(as.MediaType)), not merely one that imports both
@@ -32,7 +31,7 @@ func TestMediaTypeConstantsMatchMPD(t *testing.T) {
 		{"text", imdp.MediaText, index.MediaText},
 	} {
 		if string(tc.dash) != tc.index {
-			t.Errorf("%s: mpd.Media%s = %q but index.Media%s = %q — the A/V barrier keys on the index value and would silently stop gating",
+			t.Errorf("%s: mpd.Media%s = %q but index.Media%s = %q — the index compares with its own value",
 				tc.name, tc.name, string(tc.dash), tc.name, tc.index)
 		}
 	}

@@ -70,7 +70,7 @@ func originOf(periods ...string) string {
 // addressed some other way and has nothing published.
 func publishRepresentations(t *testing.T, p *imdp.ParsedMPD) index.Snapshot {
 	t.Helper()
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	var segs []indextest.Seg
 	for _, period := range p.Periods {
 		for _, as := range period.AdaptationSets {

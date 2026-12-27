@@ -321,11 +321,12 @@ func TestLiveStartWaitIsCountedFromTheFirstReading(t *testing.T) {
 	}
 }
 
-// A segment the A/V barrier still withholds is in no manifest.
-func TestLiveStartWaitsForWhatIsWithheld(t *testing.T) {
+// What the wait reads as published is the snapshot a manifest is about to list
+// from: a segment stored after it was taken does not end the wait.
+func TestLiveStartWaitsForWhatTheSnapshotHasPublished(t *testing.T) {
 	v, a := videoVariant(), audioVariant()
 	w := NewWatcher(config.Config{}, "ch1", "https://origin.example.com/live/master.m3u8", nil, "",
-		index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), queue.NewBroker(16))
+		index.NewChannelIndex(index.PublishImmediately, index.Retention{}), queue.NewBroker(16))
 	w.variants = []variant{v, a}
 	w.noteLiveEdge(v, "0", fmp4Playlist(10, 5, 6), liveNow)
 	commit := func(v variant, n uint64) {
@@ -333,13 +334,16 @@ func TestLiveStartWaitsForWhatIsWithheld(t *testing.T) {
 			SegNo: n, StartPTS: int64(n) * 6000, EndPTS: int64(n+1) * 6000, Timescale: 1000,
 		})
 	}
-	w.ci.Period("0").AS(v.asID).SetMediaType(v.mediaType) // or the audio would pass as the only track
 	commit(a, 8)
 	commit(v, 10)
 	if _, pending := w.liveStartsAt(w.ci.Snapshot(), []string{"0"}, liveNow); len(pending) != 1 {
-		t.Errorf("pending %v with both withheld, want period 0", pending)
+		t.Errorf("pending %v with no audio beside the video, want period 0", pending)
 	}
+	before := w.ci.Snapshot()
 	commit(a, 10)
+	if _, pending := w.liveStartsAt(before, []string{"0"}, liveNow); len(pending) != 1 {
+		t.Errorf("pending %v on the snapshot from before the audio, want period 0", pending)
+	}
 	if _, pending := w.liveStartsAt(w.ci.Snapshot(), []string{"0"}, liveNow); len(pending) != 0 {
 		t.Errorf("pending %v with both published, want none", pending)
 	}

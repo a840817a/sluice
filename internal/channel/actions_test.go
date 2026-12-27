@@ -54,7 +54,7 @@ func TestAllowedActions(t *testing.T) {
 				rt = completeRuntime(t, "ch", tc.cfg)
 				driveMode(t, rt, tc.mode)
 				if tc.mode == ModeVOD && !tc.noIndex {
-					rt.vod.setIndex(index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}))
+					rt.vod.setIndex(index.NewChannelIndex(index.PublishImmediately, index.Retention{}))
 				}
 			}
 			got := allowedActions(tc.cfg, rt, tc.busy)

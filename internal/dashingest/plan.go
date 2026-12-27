@@ -180,9 +180,7 @@ func planMPD(in planInput) plan {
 	// cannot be chosen, so a representation-at-a-time feed leaves the queue
 	// holding only the first representation while the rest of the asset
 	// waits. Audio, discovered last, would not start until the video was
-	// nearly done — and with no audio to align against, the A/V barrier
-	// publishes nothing, so an ingest that is visibly progressing stays
-	// unplayable until the end.
+	// nearly done.
 	sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].Priority < tasks[j].Priority })
 
 	pl := plan{tasks: tasks}

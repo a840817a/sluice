@@ -284,7 +284,7 @@ func TestServeFollowsTheChannelConfigurationRule(t *testing.T) {
 			if (tc.decrypted != "") == (view == p) {
 				t.Fatalf("Serve returned the source MPD: %v, with %q decrypted", view == p, tc.decrypted)
 			}
-			ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+			ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 			var segs []indextest.Seg
 			for _, as := range view.Periods[0].AdaptationSets {
 				for _, rep := range as.Representations {

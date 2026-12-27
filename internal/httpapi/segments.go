@@ -19,8 +19,8 @@ import (
 )
 
 // handleSegment serves a media segment from disk.
-// It first looks up the Published path in the index; only segments that have
-// passed the A/V barrier are served. Unknown segment numbers return 404.
+// It looks up the Published path in the index and serves that file. A segment
+// number with no published path returns 404.
 //
 // GET /v1/channels/{channelID}/segments/{periodID}/{repID}/{segFile}
 func (s *Server) handleSegment(w http.ResponseWriter, r *http.Request) {

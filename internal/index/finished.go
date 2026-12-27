@@ -9,9 +9,8 @@ package index
 // that stay committed. "Audio" and "video" are each every AdaptationSet of
 // that type together: the audio lasts as long as its longest Representation,
 // so one that is shorter cuts nothing, and is published to its own end. A
-// video Representation whose segments carry audio counts as both. Less
-// than half of a segment outside is the measure the A/V barrier matches
-// segments by, and here what keeps a first or last one.
+// video Representation whose segments carry audio counts as both. A first or
+// last segment is kept while at least half of it lies inside.
 //
 // A Representation that follows (RepRef.Follows: text, or one made for trick
 // mode) is no part of that audio or video. It is published from its start,

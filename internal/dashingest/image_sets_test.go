@@ -121,7 +121,7 @@ func TestRunLogsImageSetsOnce(t *testing.T) {
 				Origin: config.OriginConfig{SourceURL: srv.URL + "/manifest.mpd"},
 				Store:  config.StoreConfig{DataDir: t.TempDir()},
 			}
-			ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+			ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 			w := NewWatcher(cfg, "ch", nil, ci, queue.NewBroker(0))
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan struct{})

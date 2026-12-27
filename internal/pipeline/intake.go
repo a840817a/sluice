@@ -29,8 +29,7 @@ type Outcome struct {
 	// already hold. The HLS backfill path legitimately fetches a segment that
 	// is still in flight, so a stored segment is not always a new one.
 	New bool
-	// Published is how many segments the commit made visible, this one and
-	// any it released from the A/V barrier.
+	// Published is how many segments the commit made visible to players.
 	Published int
 	// Bytes is the size of what was stored: the cleartext, for a segment
 	// decrypted during ingest.
@@ -144,7 +143,8 @@ func (in *Intake) Store(ctx context.Context, task *queue.SegmentTask, data []byt
 	// fMP4 uses the validated init timescale. TS/WebVTT use task timing.
 	// This matters when the SegmentTemplate omits timescale (defaulting to 1 per
 	// spec) but the track's BaseMediaDecodeTime is in a different timescale (e.g.
-	// 48000 for audio, 90000 for video), which would cause A/V barrier to fail.
+	// 48000 for audio, 90000 for video). The index converts a segment's times to
+	// seconds with the timescale stored beside them.
 	trackTS := task.Timescale
 	if initTimescale != 0 {
 		trackTS = initTimescale

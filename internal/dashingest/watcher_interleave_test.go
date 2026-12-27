@@ -42,9 +42,7 @@ func multiRepMPD(segCount int) string {
 // is by segment number regardless of how it was pushed. A bounded queue removes
 // that safety net: whatever the producer has not pushed yet cannot be chosen,
 // so feeding it representation by representation means the queue holds only the
-// first representation and the rest of the asset waits. The A/V barrier then
-// has no audio to align video against and publishes nothing, so a download that
-// is visibly progressing stays unplayable to the end.
+// first representation and the rest of the asset waits.
 func TestTasksAreEnqueuedInPresentationOrder(t *testing.T) {
 	const segCount = 300
 	const brokerCap = 32
@@ -64,7 +62,7 @@ func TestTasksAreEnqueuedInPresentationOrder(t *testing.T) {
 		Worker: config.WorkerConfig{FetchWorkers: 1, MaxRetriesStatic: 1},
 		Window: config.WindowConfig{Depth: time.Hour},
 	}
-	w := NewWatcher(cfg, "order", nil, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), broker)
+	w := NewWatcher(cfg, "order", nil, index.NewChannelIndex(index.PublishImmediately, index.Retention{}), broker)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

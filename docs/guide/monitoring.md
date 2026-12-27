@@ -5,7 +5,7 @@
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `sluice_segments_fetched_total` | Counter | `channel`, `status` | Fetch attempts by result (`ok`, `error`, `decrypt_error`, `write_error`). A segment that arrives but fails validation counts under none |
-| `sluice_segments_published_total` | Counter | `channel`, `media_type` | Segments that passed the A/V barrier |
+| `sluice_segments_published_total` | Counter | `channel`, `media_type` | Segments published |
 | `sluice_broker_queue_depth` | Gauge | `channel` | Current task queue depth |
 | `sluice_segment_write_duration_seconds` | Histogram | — | Atomic write latency |
 | `sluice_channel_disk_bytes` | Gauge | `channel`, `kind` | Bytes a configured channel holds; `kind` is `data` (under `data_dir`) or `exports` (under `export_dir`). Removed when the channel is deleted |

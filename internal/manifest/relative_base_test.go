@@ -72,7 +72,7 @@ func TestTimelineSurvivesRelativeBase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	as := ci.Period("p0").AS("0")
 	as.SetMediaType(index.MediaVideo)
 	ref := index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0"}

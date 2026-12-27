@@ -19,7 +19,7 @@ func TestStoredSegmentsCountsEveryStatus(t *testing.T) {
 	if got := storedSegments(ci); got != 7 {
 		t.Errorf("storedSegments = %d, want 7", got)
 	}
-	if got := storedSegments(index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})); got != 0 {
+	if got := storedSegments(index.NewChannelIndex(index.PublishImmediately, index.Retention{})); got != 0 {
 		t.Errorf("storedSegments(empty) = %d, want 0", got)
 	}
 }

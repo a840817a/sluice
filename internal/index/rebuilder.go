@@ -41,11 +41,9 @@ import (
 // segments, with their timing, come from store.RepLocation.Segments.
 //
 // Segments are committed in segment order, so a bounded ring keeps the
-// newest, and then published under the index's policy per period:
-// time-aligned segments under the A/V barrier, all of them under
-// PublishImmediately. Nothing on disk says which Representations follow
-// (RepRef.Follows), so under the barrier a trick-mode track is taken for
-// video until its first commit.
+// newest. Under PublishImmediately each period's are published once the
+// period is read; under PublishFinished they stay committed. Nothing on disk
+// says which Representations follow (RepRef.Follows).
 func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string, lost func(size int64)) error {
 	periods, err := store.ScanChannel(dataDir, channelID)
 	if err != nil {
@@ -65,8 +63,7 @@ func RebuildFromDisk(ci *ChannelIndex, dataDir, channelID string, lost func(size
 					continue
 				}
 				// A representation with nothing to serve, such as one whose
-				// init is not ready, must not leave an empty AdaptationSet
-				// blocking the other tracks' A/V barrier.
+				// init is not ready, adds no AdaptationSet to the period.
 				if len(segs) == 0 {
 					continue
 				}

@@ -169,7 +169,7 @@ func TestExportReadsTheVODIndexNotTheLiveOne(t *testing.T) {
 	}
 	// The live index holds a sliding window; give this one a window that has
 	// lost everything. Reading it would find no Representations at all.
-	rt.liveIndex = index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	rt.liveIndex = index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	if rt.ActiveIndex() == rt.liveIndex {
 		t.Fatal("test setup: the VOD channel must serve its VOD index")
 	}

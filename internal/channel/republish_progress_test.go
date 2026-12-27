@@ -38,7 +38,7 @@ func TestRepublishVODKeepsTotalAtOrAboveStored(t *testing.T) {
 			if err := os.Rename(seg, aside); err != nil {
 				t.Fatal(err)
 			}
-			vodCI := index.NewChannelIndex(publishPolicy(rt.Config()), index.Retention{})
+			vodCI := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 			if err := index.RebuildFromDisk(vodCI, m.gwCfg.Store.DataDir, "ch", nil); err != nil {
 				t.Fatal(err)
 			}

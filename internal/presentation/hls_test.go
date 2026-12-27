@@ -14,28 +14,27 @@ import (
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
-// A segment the index committed but never published — a video segment whose
-// audio never arrived before an origin reset, say — is not part of what the
+// A segment the index committed but never published — a video segment past the
+// end of a finished recording's audio, say — is not part of what the
 // playlist can list. It must not open a gap in the media sequence at a period
 // boundary, or the playlist cuts at the gap and loses whole periods.
 //
-// The index is built the way ingest builds it, through Commit under the A/V
-// barrier, because that is where the committed-only segment comes from: once
-// an audio AdaptationSet is known but has no segment, the barrier holds every
-// later video segment back.
+// The index is built under PublishFinished, as a VOD's: period 0's audio
+// covers video segments 1 to 4 of its 5.
 func TestUnpublishedSegmentAtAPeriodEdgeKeepsBothPeriods(t *testing.T) {
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
-	commit := func(period string, first, last, publishedTo uint64) {
-		for n := first; n <= last; n++ {
-			if n == publishedTo+1 {
-				ci.Period(period).AS("1").SetMediaType(index.MediaAudio)
+	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{})
+	commit := func(period string, last, audioLast uint64) {
+		for n := uint64(1); n <= last; n++ {
+			seg := index.SegmentState{SegNo: n, StartPTS: int64(n) * 90000, EndPTS: int64(n+1) * 90000, Timescale: 90000, Path: "/x/" + period}
+			ci.Commit(index.RepRef{PeriodID: period, ASID: "0", RepID: "v0", MediaType: index.MediaVideo}, seg)
+			if n <= audioLast {
+				ci.Commit(index.RepRef{PeriodID: period, ASID: "1", RepID: "a0", MediaType: index.MediaAudio}, seg)
 			}
-			ci.Commit(index.RepRef{PeriodID: period, ASID: "0", RepID: "v0", MediaType: index.MediaVideo},
-				index.SegmentState{SegNo: n, StartPTS: int64(n) * 90000, EndPTS: int64(n+1) * 90000, Timescale: 90000, Path: "/x/" + period})
 		}
 	}
-	commit("0", 1, 5, 4) // segment 5 committed, never published
-	commit("1", 1, 3, 3)
+	commit("0", 5, 4) // segment 5 committed, never published
+	commit("1", 3, 3)
+	ci.PublishStored(nil)
 
 	periods := ci.Timeline("v0", nil)
 	want := []string{"0/v0/1", "0/v0/2", "0/v0/3", "0/v0/4", "1/v0/1", "1/v0/2", "1/v0/3"}
@@ -54,14 +53,18 @@ func TestUnpublishedSegmentAtAPeriodEdgeKeepsBothPeriods(t *testing.T) {
 // A DASH source served as HLS lists its periods in the order its MPD does,
 // each opened by its own init: the published one, not one still pending.
 func TestHLSMediaFollowsTheDocumentOrderAndInitURLs(t *testing.T) {
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishFinished, index.Retention{})
+	ref := func(id string) index.RepRef {
+		return index.RepRef{PeriodID: id, ASID: "0", RepID: "v", MediaType: index.MediaVideo}
+	}
 	for _, id := range []string{"2", "10"} {
-		ref := index.RepRef{PeriodID: id, ASID: "0", RepID: "v", MediaType: index.MediaVideo}
-		indextest.Publish(t, ci, indextest.Segs(ref, index.SegmentState{SegNo: 1, InitPath: "published", EndPTS: 1, Timescale: 1, Path: "/x.m4s"})...)
-		// An audio AdaptationSet with no segment holds the barrier, so the
-		// next video segment stays committed: the pending init.
-		ci.Period(id).AS("1").SetMediaType(index.MediaAudio)
-		ci.Commit(ref, index.SegmentState{SegNo: 2, InitPath: "pending"})
+		ci.Commit(ref(id), index.SegmentState{SegNo: 1, InitPath: "published", EndPTS: 1, Timescale: 1, Path: "/x.m4s"})
+	}
+	ci.PublishStored(nil)
+	for _, id := range []string{"2", "10"} {
+		// A PublishFinished index publishes nothing on a commit, so this
+		// video segment stays committed: the pending init.
+		ci.Commit(ref(id), index.SegmentState{SegNo: 2, InitPath: "pending"})
 	}
 	ch := Channel{
 		ID: "c", Index: ci, VOD: true,
@@ -242,7 +245,7 @@ func TestMediaWindow(t *testing.T) {
 // reloads, so once a long segment has been advertised the target stays.
 func TestMediaTargetDurationNeverShrinks(t *testing.T) {
 	g := testGenerator()
-	long := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	long := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	indextest.Publish(t, long, indextest.Segs(index.RepRef{PeriodID: "0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo},
 		index.SegmentState{SegNo: 0, EndPTS: 10000, Timescale: 1000, Path: "/d/0.m4s", InitPath: "/d/init.mp4"})...)
 
@@ -264,7 +267,7 @@ func TestMediaTargetDurationNeverShrinks(t *testing.T) {
 // must not be held to the target duration the old one advertised.
 func TestForgetChannelDropsItsTargetDuration(t *testing.T) {
 	g := testGenerator()
-	long := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	long := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	indextest.Publish(t, long, indextest.Segs(index.RepRef{PeriodID: "0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo},
 		index.SegmentState{SegNo: 0, EndPTS: 10000, Timescale: 1000, Path: "/d/0.m4s", InitPath: "/d/init.mp4"})...)
 	if _, err := g.Media(fmp4HLSChannel(long), "v0"); err != nil {

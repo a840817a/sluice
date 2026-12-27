@@ -163,30 +163,15 @@ func channelGatewayConfig(gwCfg gocfg.Config, cfg Config) gocfg.Config {
 	return chGwCfg
 }
 
-// publishPolicy is when the channel's index makes a committed segment visible.
-// HLS tracks are independent media playlists the player aligns itself, so an
-// HLS channel publishes each segment directly; a DASH MPD must present
-// time-aligned tracks, so a DASH channel gates on the A/V barrier. Every index
-// the channel builds while it ingests uses it, the one rebuilt at a restart
-// too, so that rebuild shows what the live index did.
-func publishPolicy(cfg Config) index.PublishPolicy {
-	if cfg.IsHLS() {
-		return index.PublishImmediately
-	}
-	return index.PublishAVBarrier
-}
-
 // rebuildVODIndex rebuilds channel id's VOD index from disk. Nothing more will
 // come, so no track waits for another, and the VOD runs where both the audio
 // and the video play, each as long as its longest track
-// (index.PublishFinished). The barrier in one pass cut a DASH channel's VOD
-// where its shortest audio ended, short of what the live index had published,
-// and an HLS channel's VOD that published everything stalled a player, or ended
-// early for it, where its shortest track did. Its rings are
-// unbounded, so a VOD covers the whole recorded history rather than just
-// what the live ring still held. fMP4 timing comes from each segment's tfdt
-// box, and MPEG-TS and WebVTT timing from the per-representation sidecar, so
-// every format reconstructs fully. On error the index holds what the rebuild
+// (index.PublishFinished). An HLS channel's VOD that published everything
+// stalled a player, or ended early for it, where its shortest track did. Its
+// rings are unbounded, so a VOD covers the whole recorded history rather than
+// just what the live ring still held. fMP4 timing comes from each segment's
+// tfdt box, and MPEG-TS and WebVTT timing from the per-representation sidecar,
+// so every format reconstructs fully. On error the index holds what the rebuild
 // read before it failed. lost is told of the files it removes
 // (index.RebuildFromDisk).
 //
@@ -228,7 +213,7 @@ func restoreIndex(chGwCfg gocfg.Config, id string, cfg Config, lost func(size in
 	}
 	// The rebuilt index is the one the processor commits to, so it keeps what
 	// the channel's live retention says.
-	ci := index.NewChannelIndex(publishPolicy(cfg), pipeline.Retention(chGwCfg))
+	ci := index.NewChannelIndex(index.PublishImmediately, pipeline.Retention(chGwCfg))
 	if err := index.RebuildFromDisk(ci, chGwCfg.Store.DataDir, id, lost); err != nil {
 		slog.Warn("disk rebuild failed", "channel", id, "err", err)
 	}

@@ -165,7 +165,7 @@ func TestManifestsWithoutAHoleAreUnchanged(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
-			snap := publish(t, index.PublishAVBarrier, tc.tracks...)
+			snap := publish(t, index.PublishImmediately, tc.tracks...)
 			cfg := goldenConfig(tc.mode)
 			if tc.name == "live-time-gap" {
 				cfg.Window.Depth = time.Minute

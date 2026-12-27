@@ -65,7 +65,7 @@ const labelOrigin = `<?xml version="1.0" encoding="utf-8"?>
 // period of p whose id is in reps.
 func publishAll(t *testing.T, p *imdp.ParsedMPD, reps ...string) index.Snapshot {
 	t.Helper()
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	var segs []indextest.Seg
 	for _, as := range p.Periods[0].AdaptationSets {
 		for _, rep := range as.Representations {

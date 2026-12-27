@@ -77,7 +77,7 @@ func TestDescribeHLSTracksSkipsRepsWithNoSegments(t *testing.T) {
 }
 
 func TestDescribeHLSTracksNilWhenNothingPublished(t *testing.T) {
-	if p := describeHLSTracks(Tracks{Variants: testVariants()}, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}).Snapshot(), noInit); p != nil {
+	if p := describeHLSTracks(Tracks{Variants: testVariants()}, index.NewChannelIndex(index.PublishImmediately, index.Retention{}).Snapshot(), noInit); p != nil {
 		t.Errorf("expected nil for an empty index, got %+v", p)
 	}
 	if p := describeHLSTracks(Tracks{}, indextest.VideoIndex(t, "0", []string{"v0"}, 2).Snapshot(), noInit); p != nil {

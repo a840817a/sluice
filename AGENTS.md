@@ -28,8 +28,8 @@ covers. The repository directory is still named `mpd` (the project's old name);
 - The parser numbers AdaptationSets by position, not by the MPD's `id`
   attribute: the first one is `"0"` in an index fixture, whatever the XML says.
 - Under the default config the live and VOD indexes hold the same segments (a
-  DASH VOD can publish a few more or fewer at either end), so reading the
-  wrong one cannot fail an end-to-end test unless it sets `history: window` and
+  VOD leaves out what its audio or its video holds alone at either end), so
+  reading the wrong one cannot fail an end-to-end test unless it sets `history: window` and
   ingests >120 segments per representation. Prefer a table test in `channel`.
 - Media fixtures are in `testdata/cenc` (encrypted, with a `clear/` variant),
   `testdata/ts` (MPEG-TS export references) and `testdata/tracks` (silent

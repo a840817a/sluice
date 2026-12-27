@@ -125,8 +125,8 @@ func TestClearDASHServesHLS(t *testing.T) {
 	// A segment is served (same file the DASH manifest.mpd would point at).
 	//
 	// Ask for a segment the playlist actually advertises rather than a fixed
-	// number. Segments are fetched by a pool of workers and published when the
-	// A/V barrier lets them through, so which one lands first is not fixed —
+	// number. Segments are fetched by a pool of workers and each is published
+	// when it is committed, so which one lands first is not fixed —
 	// hard-coding "1.m4s" here made this test fail whenever segment 2 was
 	// published before segment 1.
 	segFile := firstSegmentFile(t, vpl)

@@ -73,7 +73,7 @@ A segment's position within its representation, taken from the HLS media sequenc
 _Avoid_: Sequence, index
 
 **Committed, published**:
-A segment is committed once it is stored, and published once players are offered it. While a DASH Period's audio and video both hold committed segments, the barrier publishes a video segment together with committed audio that overlaps it in time; a segment of an AdaptationSet whose Representations all follow, and one of an HLS source, does not wait for the other tracks.
+A segment is committed once it is stored, and published once players are offered it. A channel that is ingesting publishes a segment when it is committed, for a DASH source as for an HLS one. A VOD publishes as a finished recording.
 _Avoid_: Ready, available
 
 **Hole**:

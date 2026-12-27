@@ -47,6 +47,10 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
 
 ## Channels and ingest
 
+- A channel that is ingesting publishes each segment when it is stored, for a
+  DASH source as for an HLS one; no track waits for another before it is
+  published. Where tracks are listed from and to is decided by the manifest
+  rules (ADR-0020).
 - Finite work is not dropped when the queue is full, and pending work drains
   before a VOD is published.
 - When `channels.json` cannot be written, the configuration in memory does not

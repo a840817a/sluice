@@ -13,8 +13,8 @@ import (
 )
 
 // The clear fixture of testdata/cenc: one video and one audio Representation,
-// each an init and numbered segments (the audio's fifth never passes the A/V
-// barrier, so it is stored but unpublished).
+// each an init and numbered segments (the audio's fifth lies past the end of
+// the video, so a VOD index leaves it unpublished).
 const clearFixtures = "../../testdata/cenc/clear"
 
 type fixtureRep struct {
