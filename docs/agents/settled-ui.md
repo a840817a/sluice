@@ -66,7 +66,8 @@ the Japanese. These terms are fixed:
   is —.
 - Progress numbers are not announced to screen readers. Losing and regaining the
   connection are, once each.
-- On phones, buttons are 36 px high with 44 px to hit.
+- On phones, a row's buttons are 36 px high with 44 px to hit, and the other
+  buttons are at least 44 px high.
 - A row's progress bar lies under its words, as wide as their cell, and on a
   phone at least 96 px. Beside the words it shrank to 24 px.
 - The add drawer keeps its draft when closed. Checkboxes stay checkboxes, and a
@@ -88,14 +89,19 @@ the Japanese. These terms are fixed:
 - The player's language (zh-Hant, en, ja) is a valid `?lang=`, else this
   browser's `sluice.lang` preference, else the first Chinese, Japanese or
   English of `navigator.languages` (none: English). It has no switch.
-- The page talks only to `playback.mjs`. The rules live in `quality.mjs`,
-  `timeline.mjs` and `trackpref.mjs`.
-- Quality is one state: automatic, or one height. A height that is not offered
-  keeps the preference and selects nothing. The menu is rebuilt only when the
-  heights on offer change, so that it keeps the focus.
+- The page creates the Shaka player, gives it to `playback.mjs` and calls no
+  method of it. Rules live in `quality.mjs`, `timeline.mjs`, `trackpref.mjs`,
+  `tracks.mjs` with `roles.mjs`, `standstill.mjs`, `supply.mjs`,
+  `linkwatch.mjs` and `controls.mjs`.
+- Quality is one state: automatic, or one height. A saved height the channel
+  does not offer at its first load is dropped; a height chosen that the tracks
+  do not offer keeps the preference and selects nothing. The menu is rebuilt
+  only when the heights on offer change, so that it keeps the focus.
 - Subtitles are off by default, even with `DEFAULT` or `FORCED`. There is one
   preference for all channels, by language and role, and `c` may borrow a track
-  for one visit. An audio change made by Shaka is reverted.
+  for one visit. An audio change made by Shaka is reverted when the viewer has
+  chosen an audio the channel has; with no audio chosen, or one the channel
+  lacks, the stream plays its own audio.
 - Selecting a text track and then none at load (`primeText`) works around HLS
   text in Shaka 5.3.7. It is not dead code.
 - The digit keys seek on live channels too. Shift with ← or → moves 60 s; J, L,
@@ -106,11 +112,13 @@ the Japanese. These terms are fixed:
   reload plays the last seconds again.
 - The spinner follows the playhead: it shows once playback that is meant to
   play has stood for 1 s, whatever the video reports, and goes when the
-  playhead moves. It has no text.
+  playhead moves. Its line of text is empty except while a load is being
+  retried and when the playing audio has run out.
 - While a segment is on its way, or the server gives no answer, the page waits
-  with the spinner and neither reloads nor gives up, however long it takes: a
-  reload shows a black picture and throws away what has arrived. The stream is
-  asked for again every 2 s. Only a standstill that the network does not
+  with the spinner and neither reloads nor gives up: a reload shows a black
+  picture and throws away what has arrived. A request that has not ended
+  after ten minutes is forgotten (`linkwatch.mjs`). The stream is asked for
+  again every 2 s. Only a standstill that the network does not
   explain is reloaded.
 - A VOD waits for 10 s ahead before it plays on, on a slow link too.
 - One segment may take as long as the link needs: the page sets no limit on a

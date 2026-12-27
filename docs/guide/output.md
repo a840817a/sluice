@@ -84,8 +84,9 @@ period starts or ends.
 **Shorter tracks:**
 
 - A second audio track that is shorter than the others is offered to its own end, and a player that
-  plays it can stop there until another is selected. The DASH manifest leaves out one that shares
-  its AdaptationSet with a longer one, because there a player picks by itself.
+  plays it can stop there until another is selected. The DASH manifest leaves out one that
+  misses more than 10 s, at its start or at its end, of what the others of its AdaptationSet
+  cover, because there a player picks by itself.
 
   > `audio Representation "a1" ends 30s before period "p0" does: with this track a player can stop there`
 - A video quality that misses more than 10 s at the start or the end of a period is left out of the

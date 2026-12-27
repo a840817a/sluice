@@ -1,8 +1,9 @@
 # MPEG-TS test fixtures
 
-Small HLS clips (2 s, 160x90, 0.5 s segments, GOP 12, so four segments each) in
-MPEG-TS, one directory per case. Each directory has the segments (`seg-N.ts`), the
-playlist ffmpeg wrote (`playlist.m3u8`), and, where the case exports, `ref.mp4`: what
+Small HLS clips (2 s, 160x90, 0.5 s segments, GOP 12, so four segments each;
+`sample_aes` has two of 1 s) in MPEG-TS, one directory per case. Each directory but
+`demuxed` has the segments (`seg-N.ts`), its playlist (`playlist.m3u8`), and, where
+the case exports and the table names no other reference, `ref.mp4`: what
 `ffmpeg -c copy` makes of the playlist. The Go tests (`internal/tsdemux`,
 `internal/export`, `internal/httpapi`) compare the access units of an export with
 `ref.mp4` byte for byte, after dropping the parameter sets and delimiters (H.264 NAL

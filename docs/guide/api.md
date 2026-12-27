@@ -205,8 +205,9 @@ While a channel's ingest is held, its status (in both `GET /admin/api/channels` 
 
 `free_bytes` is the last reading of the free space.
 
-The admin page shows both: each channel's detail has a "Disk usage" line with "Channel data" and "Export"
-("Measuring" until the first walk ends), the page head shows "Disk used" and "Disk free"
+The admin page shows both: each channel's detail has a "Disk usage" line ("Measuring" until the
+first walk ends) with "Channel data" and, when the channel holds Export bytes, "Export", the page
+head shows "Disk used" and "Disk free"
 ("Unknown" when the call fails or the host cannot say), and "Data left by deleted channels" lists the
 leftovers. It offers no way to delete them.
 
