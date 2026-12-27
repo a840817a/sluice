@@ -1019,6 +1019,10 @@ html:not([lang="zh-Hant"]) table.tracks tbody th { min-width: 12ch; }
 
   /* Touch targets: --h-touch tall at least. */
   .btn, .drawer .btn { min-height: var(--h-touch); }
+  /* The rule above this block that lets a foot button's label wrap sets
+   * min-height: var(--h-lg) with this selector, which outranks the line
+   * above. */
+  html:not([lang="zh-Hant"]) .foot-actions .btn { min-height: var(--h-touch); }
   .btn-icon, .drawer .btn-icon, .btn-remove { width: var(--h-touch); height: var(--h-touch); }
   .field input, .field select, .header-row input { height: var(--h-touch); }
   .segmented span { height: var(--h-lg); }
