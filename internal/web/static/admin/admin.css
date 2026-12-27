@@ -89,7 +89,8 @@
 
   /* The channel list's columns, in the row and in the header above it:
    * channel, source, state, rate, bandwidth, stored, uptime, actions. */
-  --ch-cols: minmax(0, 1fr) 52px 124px 88px 96px 72px 100px 140px;
+  --col-src: 52px; --col-state: 124px; --col-rate: 88px; --col-bw: 96px; --col-stored: 72px; --col-up: 100px; --col-act: 140px;
+  --ch-cols: minmax(0, 1fr) var(--col-src) var(--col-state) var(--col-rate) var(--col-bw) var(--col-stored) var(--col-up) var(--col-act);
   --row-pad: 16px;
 }
 
@@ -893,7 +894,7 @@ table.tracks .r { text-align: right; }
   /* No room for two halves: the lists go under the rest, with a line above each. */
   .ch-detail { grid-template-columns: minmax(0, 1fr); }
   .ch-more > :nth-child(1 of :not([hidden])) { padding-top: 10px; border-top: 1px solid var(--border-subtle); }
-  :root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }
+  :root { --ch-cols: minmax(0, 1fr) var(--col-state) var(--col-rate) var(--col-bw) var(--col-stored) var(--col-act); }
   .ch-row > .tag.src, .r-up, .ch-id, .ch-cols > :nth-child(2), .ch-cols > :nth-child(7) { display: none; }
   .d-src .tag, .d-id { display: inline-flex; }
   .d-up { display: inline; }
@@ -905,14 +906,11 @@ table.tracks .r { text-align: right; }
  * count (en 152px); the rate cell its unit (ja 106px); the rate and bandwidth
  * cells together the headline "Processed 1,200 segments · 4.7 GiB" (en 215px,
  * ja 213px); the last column Restart, Play and the chevron (en 158px, ja
- * 151px). The name column gives up what they take. These rules come after the
- * narrow-screen ones above, so they restate the columns for its two layouts. */
-html[lang="en"] { --ch-cols: minmax(0, 1fr) 52px 156px 88px 120px 72px 100px 160px; }
-html[lang="ja"] { --ch-cols: minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152px; }
-@media (max-width: 1100px) {
-  html[lang="en"] { --ch-cols: minmax(0, 1fr) 156px 88px 120px 72px 160px; }
-  html[lang="ja"] { --ch-cols: minmax(0, 1fr) 124px 112px 96px 72px 152px; }
-}
+ * 151px). The name column gives up what they take. The two rules below declare,
+ * for a page in that language, the widths that differ from the ones :root
+ * declares; both declarations of --ch-cols read them. */
+html[lang="en"] { --col-state: 156px; --col-bw: 120px; --col-act: 160px; }
+html[lang="ja"] { --col-rate: 112px; --col-act: 152px; }
 /* The same words in smaller places. A dialog's or drawer's buttons ("Permanently
  * delete channel and data") wrap instead of leaving the box; the first column of
  * the per-track table keeps room for a track's id, and the table scrolls sideways
@@ -924,22 +922,23 @@ html[lang="ja"] { --ch-cols: minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152
  * lines); a closed row that needs attention gives its sentence the room under
  * the tag, the button column being only as wide as its button ("VOD conversion
  * failed; you can retry" was 90px wide, in five lines). Below 380px the top bar drops the name SLUICE, which its mark stands
- * for, so that the gateway's state, the switch and the way out keep their size. */
-html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { flex-wrap: wrap; justify-content: flex-end; }
-html[lang="en"] .foot-actions .btn, html[lang="ja"] .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }
-html[lang="en"] table.tracks tbody th, html[lang="ja"] table.tracks tbody th { min-width: 12ch; }
+ * for, so that the gateway's state, the switch and the way out keep their size.
+ * The selector of these rules matches a page whose <html lang> is not zh-Hant. */
+html:not([lang="zh-Hant"]) .foot-actions { flex-wrap: wrap; justify-content: flex-end; }
+html:not([lang="zh-Hant"]) .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }
+html:not([lang="zh-Hant"]) table.tracks tbody th { min-width: 12ch; }
 @media (max-width: 760px) {
-  html[lang="en"] .r-headline, html[lang="ja"] .r-headline { white-space: normal; }
-  html[lang="en"] .r-state:has(.r-warn:not([hidden])), html[lang="ja"] .r-state:has(.r-warn:not([hidden])) { flex-direction: column; align-items: flex-end; gap: 2px; }
-  html[lang="en"] .r-state:has(.r-warn:not([hidden])) .r-warn, html[lang="ja"] .r-state:has(.r-warn:not([hidden])) .r-warn { order: 0; }
-  html[lang="en"] .drawer-foot, html[lang="ja"] .drawer-foot { flex-wrap: wrap; row-gap: 10px; }
-  html[lang="en"] .drawer-foot > .hint, html[lang="ja"] .drawer-foot > .hint { flex: 1 1 100%; }
-  html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { margin-left: auto; }
-  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .ch-row, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }
-  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .r-note, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }
+  html:not([lang="zh-Hant"]) .r-headline { white-space: normal; }
+  html:not([lang="zh-Hant"]) .r-state:has(.r-warn:not([hidden])) { flex-direction: column; align-items: flex-end; gap: 2px; }
+  html:not([lang="zh-Hant"]) .r-state:has(.r-warn:not([hidden])) .r-warn { order: 0; }
+  html:not([lang="zh-Hant"]) .drawer-foot { flex-wrap: wrap; row-gap: 10px; }
+  html:not([lang="zh-Hant"]) .drawer-foot > .hint { flex: 1 1 100%; }
+  html:not([lang="zh-Hant"]) .foot-actions { margin-left: auto; }
+  html:not([lang="zh-Hant"]) .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }
+  html:not([lang="zh-Hant"]) .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }
 }
 @media (max-width: 380px) {
-  html[lang="en"] .brand-name, html[lang="ja"] .brand-name { display: none; }
+  html:not([lang="zh-Hant"]) .brand-name { display: none; }
 }
 
 @media (max-width: 760px) {
