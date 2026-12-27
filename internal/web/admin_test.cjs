@@ -6710,39 +6710,61 @@ test('each language sets its own font first in the stylesheet, keeping the Tradi
   assert.ok(player.includes('font-family: system-ui, "PingFang TC", "Noto Sans TC", sans-serif;'));
 });
 
-test('English and Japanese have their own column widths, restated for the narrow layout too, and every other size rule they have; the Chinese page keeps its rules', () => {
+test('a language declares the widths of the columns that differ, both layouts compose them into the columns it had, and one selector holds the other size rules of a page that is not in Chinese', () => {
   const css = fs.readFileSync(`${ADMIN_DIR}/admin.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  // What the Chinese page uses is as it was.
-  assert.ok(css.includes('--ch-cols: minmax(0, 1fr) 52px 124px 88px 96px 72px 100px 140px;\n  --row-pad: 16px;'), 'the Chinese columns');
-  assert.ok(css.includes('  :root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }'), 'the Chinese columns up to 1100px');
+  const declared = text => Object.fromEntries([...text.matchAll(/(--[\w-]+): ([^;]+);/g)].map(m => [m[1], m[2]]));
+  // :root declares a width for each column but the first, and the wide template beside them; the narrow template is in the 1100px block.
+  const [, widthsLine, wide] = css.match(/\n  (--col-src: [^\n]*)\n  --ch-cols: ([^;\n]*);\n  --row-pad: 16px;/);
+  const base = declared(widthsLine);
+  assert.deepEqual(base, { '--col-src': '52px', '--col-state': '124px', '--col-rate': '88px', '--col-bw': '96px', '--col-stored': '72px', '--col-up': '100px', '--col-act': '140px' });
+  const narrow = css.match(/@media \(max-width: 1100px\) \{\n(?:  [^\n]*\n)*?  :root \{ --ch-cols: ([^;\n]*); \}\n/)[1];
+  assert.equal(css.match(/--ch-cols:/g).length, 2, '--ch-cols is declared in those two places');
+  // en: status 156 (the tag "VOD conversion failed" and "Not running" + 1 warning), bandwidth 120 (the headline over rate
+  // and bandwidth), last column 160 (Restart, Play, the chevron). ja: rate 112 ("2.0 セグメント/秒" is 106px), last column 152.
+  // The two rules are looked for in the stylesheet with its @media blocks taken out.
+  const outside = css.replace(/@media [^{]*\{\n[\s\S]*?\n\}\n/g, '');
+  const own = {
+    en: declared(outside.match(/\nhtml\[lang="en"\] \{ (--col-[^}]*)\}\n/)[1]),
+    ja: declared(outside.match(/\nhtml\[lang="ja"\] \{ (--col-[^}]*)\}\n/)[1]),
+    'zh-Hant': {},
+  };
+  assert.equal(css.match(/--col-[\w-]+:/g).length, 12, 'seven widths on :root, three for en, two for ja');
+  assert.deepEqual(own.en, { '--col-state': '156px', '--col-bw': '120px', '--col-act': '160px' });
+  assert.deepEqual(own.ja, { '--col-rate': '112px', '--col-act': '152px' });
   assert.doesNotMatch(css, /html\[lang="zh-Hant"\]/, 'no rule is for Chinese');
-  // One rule each. Status 156 (the tag "VOD conversion failed" and "Not running" + 1 warning), bandwidth 120 (the headline
-  // over rate and bandwidth), last column 160 (Restart, Play, the chevron).
-  assert.ok(css.includes('html[lang="en"] { --ch-cols: minmax(0, 1fr) 52px 156px 88px 120px 72px 100px 160px; }'), 'en columns');
-  // Rate 112 ("2.0 セグメント/秒" is 106px), last column 152.
-  assert.ok(css.includes('html[lang="ja"] { --ch-cols: minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152px; }'), 'ja columns');
-  // They are restated where the source and uptime columns are gone, after the rule that drops them.
-  const narrow = css.match(/@media \(max-width: 1100px\) \{\n  html\[lang="en"\][^\n]*\n  html\[lang="ja"\][^\n]*\n\}/)[0];
-  assert.ok(narrow.includes('html[lang="en"] { --ch-cols: minmax(0, 1fr) 156px 88px 120px 72px 160px; }'), 'en columns up to 1100px');
-  assert.ok(narrow.includes('html[lang="ja"] { --ch-cols: minmax(0, 1fr) 124px 112px 96px 72px 152px; }'), 'ja columns up to 1100px');
-  assert.ok(css.indexOf(narrow) > css.indexOf(':root { --ch-cols: minmax(0, 1fr) 124px 88px 96px 72px 140px; }'));
+  // The columns of each language, with its widths put where the templates name them.
+  const compose = (template, widths) => template.replace(/var\((--[\w-]+)\)/g, (_, name) => { assert.ok(widths[name], name); return widths[name]; });
+  for (const [code, columns, columnsTo1100] of [
+    ['zh-Hant', 'minmax(0, 1fr) 52px 124px 88px 96px 72px 100px 140px', 'minmax(0, 1fr) 124px 88px 96px 72px 140px'],
+    ['en', 'minmax(0, 1fr) 52px 156px 88px 120px 72px 100px 160px', 'minmax(0, 1fr) 156px 88px 120px 72px 160px'],
+    ['ja', 'minmax(0, 1fr) 52px 124px 112px 96px 72px 100px 152px', 'minmax(0, 1fr) 124px 112px 96px 72px 152px'],
+  ]) {
+    const widths = { ...base, ...own[code] };
+    assert.equal(compose(wide, widths), columns, `${code} columns`);
+    assert.equal(compose(narrow, widths), columnsTo1100, `${code} columns up to 1100px`);
+  }
+  // html[lang="…"] stands in four rules, a font and a set of widths for en and for ja; the selector html:not([lang="zh-Hant"]) in twelve.
+  assert.deepEqual([...css.matchAll(/html\[lang="(\w+)"\][^{]*\{ (--[\w-]+):/g)].map(m => `${m[1]} ${m[2]}`).sort(),
+    ['en --col-state', 'en --font', 'ja --col-rate', 'ja --font']);
+  assert.equal(css.match(/html\[lang=/g).length, 4);
+  assert.equal(css.match(/html:not\(\[lang="zh-Hant"\]\) /g).length, 12);
   // The buttons of a dialog or drawer wrap, the track table keeps room for a track's id, a headline wraps on a phone, the bar loses its name below 380px.
-  assert.ok(css.includes('html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { flex-wrap: wrap; justify-content: flex-end; }'), 'foot buttons wrap');
-  assert.ok(css.includes('html[lang="en"] .foot-actions .btn, html[lang="ja"] .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }'), 'a long button label wraps');
-  assert.ok(css.includes('html[lang="en"] table.tracks tbody th, html[lang="ja"] table.tracks tbody th { min-width: 12ch; }'), 'track ids');
-  const phone = css.match(/@media \(max-width: 760px\) \{\n  html\[lang="en"\] \.r-headline[\s\S]*?\n\}/)[0];
-  assert.ok(phone.includes('  html[lang="en"] .r-headline, html[lang="ja"] .r-headline { white-space: normal; }\n'), 'headline wraps on a phone');
+  assert.ok(css.includes('html:not([lang="zh-Hant"]) .foot-actions { flex-wrap: wrap; justify-content: flex-end; }'), 'foot buttons wrap');
+  assert.ok(css.includes('html:not([lang="zh-Hant"]) .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }'), 'a long button label wraps');
+  assert.ok(css.includes('html:not([lang="zh-Hant"]) table.tracks tbody th { min-width: 12ch; }'), 'track ids');
+  const phone = css.match(/@media \(max-width: 760px\) \{\n  html:not\(\[lang="zh-Hant"\]\) \.r-headline[\s\S]*?\n\}/)[0];
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .r-headline { white-space: normal; }\n'), 'headline wraps on a phone');
   // A warning count goes under its tag, so a stopped channel's name keeps its room.
-  assert.ok(phone.includes('  html[lang="en"] .r-state:has(.r-warn:not([hidden])), html[lang="ja"] .r-state:has(.r-warn:not([hidden])) { flex-direction: column; align-items: flex-end; gap: 2px; }\n'), 'warning under the tag');
-  assert.ok(phone.includes('  html[lang="en"] .r-state:has(.r-warn:not([hidden])) .r-warn, html[lang="ja"] .r-state:has(.r-warn:not([hidden])) .r-warn { order: 0; }\n'), 'the tag stays first');
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .r-state:has(.r-warn:not([hidden])) { flex-direction: column; align-items: flex-end; gap: 2px; }\n'), 'warning under the tag');
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .r-state:has(.r-warn:not([hidden])) .r-warn { order: 0; }\n'), 'the tag stays first');
   // A drawer's note takes a line above its buttons, which end the line below.
-  assert.ok(phone.includes('  html[lang="en"] .drawer-foot, html[lang="ja"] .drawer-foot { flex-wrap: wrap; row-gap: 10px; }\n'), 'the foot wraps');
-  assert.ok(phone.includes('  html[lang="en"] .drawer-foot > .hint, html[lang="ja"] .drawer-foot > .hint { flex: 1 1 100%; }\n'), 'the note has a line');
-  assert.ok(phone.includes('  html[lang="en"] .foot-actions, html[lang="ja"] .foot-actions { margin-left: auto; }\n'), 'the buttons end the line');
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .drawer-foot { flex-wrap: wrap; row-gap: 10px; }\n'), 'the foot wraps');
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .drawer-foot > .hint { flex: 1 1 100%; }\n'), 'the note has a line');
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .foot-actions { margin-left: auto; }\n'), 'the buttons end the line');
   // A closed row that needs attention: the sentence and the figures get the column the tag also spans, the button's column is only as wide as the button.
-  assert.ok(phone.includes('  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .ch-row, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }\n'), 'the attention row has three columns');
-  assert.ok(phone.includes('  html[lang="en"] .ch-item[data-group="attention"]:not(.open) .r-note, html[lang="ja"] .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }\n'), 'the sentence spans two');
-  assert.ok(css.includes('@media (max-width: 380px) {\n  html[lang="en"] .brand-name, html[lang="ja"] .brand-name { display: none; }\n}'), 'the bar below 380px');
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }\n'), 'the attention row has three columns');
+  assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }\n'), 'the sentence spans two');
+  assert.ok(css.includes('@media (max-width: 380px) {\n  html:not([lang="zh-Hant"]) .brand-name { display: none; }\n}'), 'the bar below 380px');
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a
