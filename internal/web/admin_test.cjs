@@ -6743,11 +6743,11 @@ test('a language declares the widths of the columns that differ, both layouts co
     assert.equal(compose(wide, widths), columns, `${code} columns`);
     assert.equal(compose(narrow, widths), columnsTo1100, `${code} columns up to 1100px`);
   }
-  // html[lang="…"] stands in four rules, a font and a set of widths for en and for ja; the selector html:not([lang="zh-Hant"]) in twelve.
+  // html[lang="…"] stands in four rules, a font and a set of widths for en and for ja; the selector html:not([lang="zh-Hant"]) in thirteen.
   assert.deepEqual([...css.matchAll(/html\[lang="(\w+)"\][^{]*\{ (--[\w-]+):/g)].map(m => `${m[1]} ${m[2]}`).sort(),
     ['en --col-state', 'en --font', 'ja --col-rate', 'ja --font']);
   assert.equal(css.match(/html\[lang=/g).length, 4);
-  assert.equal(css.match(/html:not\(\[lang="zh-Hant"\]\) /g).length, 12);
+  assert.equal(css.match(/html:not\(\[lang="zh-Hant"\]\) /g).length, 13);
   // The buttons of a dialog or drawer wrap, the track table keeps room for a track's id, a headline wraps on a phone, the bar loses its name below 380px.
   assert.ok(css.includes('html:not([lang="zh-Hant"]) .foot-actions { flex-wrap: wrap; justify-content: flex-end; }'), 'foot buttons wrap');
   assert.ok(css.includes('html:not([lang="zh-Hant"]) .foot-actions .btn { height: auto; min-height: var(--h-lg); max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: center; }'), 'a long button label wraps');
@@ -6765,6 +6765,10 @@ test('a language declares the widths of the columns that differ, both layouts co
   assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .ch-item[data-group="attention"]:not(.open) .ch-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name state state" "note note fix" "figs figs act"; }\n'), 'the attention row has three columns');
   assert.ok(phone.includes('  html:not([lang="zh-Hant"]) .ch-item[data-group="attention"]:not(.open) .r-note { grid-column: 1 / 3; }\n'), 'the sentence spans two');
   assert.ok(css.includes('@media (max-width: 380px) {\n  html:not([lang="zh-Hant"]) .brand-name { display: none; }\n}'), 'the bar below 380px');
+  // The rule that lets a foot button's label wrap, html:not([lang="zh-Hant"]) .foot-actions .btn, sets min-height: var(--h-lg)
+  // and outranks ".btn, .drawer .btn"; the block that holds that touch rule sets min-height: var(--h-touch) with the same selector.
+  const touch = css.match(/@media \(max-width: 760px\) \{\n(?:(?!\n\}\n)[\s\S])*?\n  \.btn, \.drawer \.btn \{ min-height: var\(--h-touch\); \}\n[\s\S]*?\n\}\n/)[0];
+  assert.ok(touch.includes('\n  html:not([lang="zh-Hant"]) .foot-actions .btn { min-height: var(--h-touch); }\n'), 'a foot button is --h-touch tall on a phone');
 });
 
 // Last: each UI-only name was read or present somewhere above, and is not a
