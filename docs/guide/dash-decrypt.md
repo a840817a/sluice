@@ -114,8 +114,8 @@ The channel status lists `decrypt_warnings`, each with a `kind`:
     withheld, so a channel that is already VOD fetches its init and those segments once, as for
     other withheld segments.
 - **Text at the live edge.** A text (or unknown media type) AdaptationSet's segment withheld at
-  the live edge may, once fetched into the VOD, publish one more segment of it than the A/V
-  barrier had let through while live.
+  the live edge may, once fetched into the VOD, publish one more segment of it than was
+  published while live.
 - **Players checked.** Playback was checked in Chromium with dash.js 4.7.4 and hls.js 1.5.17:
   `cbcs` with every key, and `cenc` converted after a key was added, over DASH and HLS,
   including `?c=1` URLs. Whether Safari/AVFoundation accepts the `free` boxes inside `traf` is

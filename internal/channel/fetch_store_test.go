@@ -40,7 +40,7 @@ func TestFetchAllStoresWithoutASource(t *testing.T) {
 	gwCfg := configForTest(t)
 	cfg := Config{SourceURL: srv.URL + "/index.m3u8", SourceType: SourceHLS}
 	newStore := func() fetchStore {
-		ci := index.NewChannelIndex(publishPolicy(cfg), index.Retention{})
+		ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 		return newFetchStore(channelGatewayConfig(gwCfg, cfg), "c", ci, fetch.NewAtomicHeaders(nil), nil)
 	}
 	loc := store.RepLocation{DataDir: gwCfg.Store.DataDir, ChannelID: "c", PeriodID: "0", MediaType: index.MediaVideo, ASID: "0", RepID: "v0"}

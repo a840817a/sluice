@@ -42,8 +42,8 @@ type cencRep struct {
 	segments int
 }
 
-// segments counts the published ones: the audio's fifth, 16 ms past the end
-// of the video, never passes the A/V barrier.
+// segments counts the ones a VOD serves: the audio's fifth, past the end of
+// the video, is left unpublished by the VOD index (index.PublishFinished).
 var cencReps = []cencRep{
 	{id: "v", dir: "video/avc1", segments: 4},
 	{id: "a", dir: "audio/und/mp4a.40.2", segments: 4},

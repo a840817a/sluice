@@ -56,7 +56,7 @@ func TestStaticIngestOutlastsBrokerCapacity(t *testing.T) {
 		Worker: config.WorkerConfig{FetchWorkers: 1, MaxRetriesStatic: 1},
 		Window: config.WindowConfig{Depth: time.Hour},
 	}
-	w := NewWatcher(cfg, "bp", nil, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), broker)
+	w := NewWatcher(cfg, "bp", nil, index.NewChannelIndex(index.PublishImmediately, index.Retention{}), broker)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -156,7 +156,7 @@ func TestLiveIngestNeverWaitsForBrokerCapacity(t *testing.T) {
 		Worker: config.WorkerConfig{FetchWorkers: 1, MaxRetriesStatic: 1},
 		Window: config.WindowConfig{Depth: time.Hour},
 	}
-	w := NewWatcher(cfg, "live-bp", nil, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), broker)
+	w := NewWatcher(cfg, "live-bp", nil, index.NewChannelIndex(index.PublishImmediately, index.Retention{}), broker)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

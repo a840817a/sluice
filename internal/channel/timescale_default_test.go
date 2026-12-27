@@ -17,8 +17,8 @@ import (
 )
 
 // A live DASH origin whose SegmentTemplates omit @timescale (default 1) is
-// ingested with segment durations: the A/V barrier publishes its video and
-// audio, and a limited channel trims it to its history_max_age.
+// ingested with segment durations: its video and audio are published, and a
+// limited channel trims it to its history_max_age.
 func TestHistoryTrimsATemplateWithoutTimescale(t *testing.T) {
 	var logs lockedBuffer
 	prev := slog.Default()
@@ -75,7 +75,7 @@ func TestHistoryTrimsATemplateWithoutTimescale(t *testing.T) {
 	}
 	for _, r := range []struct{ as, id string }{{"0", "v0"}, {"1", "a0"}} {
 		if n := len(rt.liveIndex.FindRep("p0", r.as, r.id).Published()); n < 15 {
-			t.Errorf("%s has %d segments published, want the barrier to publish what both hold", r.id, n)
+			t.Errorf("%s has %d segments published, want at least 15", r.id, n)
 		}
 	}
 	// Every file is old by now, so only the media time decides.

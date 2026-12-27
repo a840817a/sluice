@@ -1,6 +1,6 @@
 // Package indextest builds index fixtures for other packages' tests by
 // committing segments the way ingest does, so a fixture is shaped by the same
-// barrier and publish policy as the real index.
+// publish policy as the real index.
 package indextest
 
 import (
@@ -26,8 +26,8 @@ func Segs(ref index.RepRef, states ...index.SegmentState) []Seg {
 }
 
 // Publish commits segs in order and fails the test if any of them is still
-// held back afterwards, for example by the A/V barrier waiting on a track that
-// has no segment yet. A fixture whose segments never reach players would pass
+// unpublished afterwards, as under PublishFinished, whose Commit publishes
+// nothing. A fixture whose segments never reach players would pass
 // against output no player can play.
 func Publish(t testing.TB, ci *index.ChannelIndex, segs ...Seg) {
 	t.Helper()
@@ -55,7 +55,7 @@ const Timescale = 48000
 // video is indexed as.
 func VideoIndex(t testing.TB, periodID string, repIDs []string, n int) *index.ChannelIndex {
 	t.Helper()
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	ci.Period(periodID).AS("0").SetMediaType("video")
 	for _, repID := range repIDs {
 		dir := "/data/ch1/periods/" + periodID + "/video_0/" + repID

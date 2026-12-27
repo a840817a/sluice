@@ -98,11 +98,11 @@ func TestCommitRetention(t *testing.T) {
 	tests := []struct {
 		name      string
 		retention Retention
-		// barrier publishes under PublishAVBarrier and holds every segment
-		// there with an empty audio AdaptationSet.
-		barrier bool
-		ringCap int
-		commits []commit
+		// unpublished is the period committed under PublishFinished, whose
+		// Commit publishes nothing, so its segments stay committed.
+		unpublished string
+		ringCap     int
+		commits     []commit
 		// wantRemoved is every path the commits reported, in order.
 		wantRemoved []string
 		wantExpired map[string]int
@@ -124,10 +124,10 @@ func TestCommitRetention(t *testing.T) {
 			wantExpired: map[string]int{"A": 3, "B": 5},
 		},
 		{
-			// A's segments wait on its empty audio AdaptationSet; B has none.
+			// A's segments stay committed; B's are published.
 			name:        "a stopped period's unpublished segments age out with it",
 			retention:   deleting(4 * time.Second),
-			barrier:     true,
+			unpublished: "A",
 			commits:     append(run("A", 0, 2), run("B", 0, 7)...),
 			wantRemoved: []string{"A/0", "A/1", "A/2", "B/0", "B/1", "B/2", "B/3", "B/4"},
 			wantExpired: map[string]int{"A": 3, "B": 5},
@@ -149,7 +149,7 @@ func TestCommitRetention(t *testing.T) {
 		{
 			name:        "the ring reports a committed segment it evicted",
 			retention:   deleting(time.Hour),
-			barrier:     true,
+			unpublished: "A",
 			ringCap:     3,
 			commits:     run("A", 0, 3),
 			wantRemoved: []string{"A/0"},
@@ -179,19 +179,16 @@ func TestCommitRetention(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			policy := PublishImmediately
-			if tc.barrier {
-				policy = PublishAVBarrier
-			}
-			ci := NewChannelIndex(policy, tc.retention)
+			ci := NewChannelIndex(PublishImmediately, tc.retention)
 			if tc.ringCap > 0 {
 				ci.ringCap = tc.ringCap
 			}
-			if tc.barrier {
-				ci.Period("A").AS("1").SetMediaType(MediaAudio)
-			}
 			var removed []string
 			for _, c := range tc.commits {
+				ci.policy = PublishImmediately
+				if c.period == tc.unpublished {
+					ci.policy = PublishFinished
+				}
 				res := ci.Commit(RepRef{PeriodID: c.period, ASID: "0", RepID: "v", MediaType: MediaVideo}, SegmentState{
 					SegNo: c.n, StartPTS: int64(2 * c.n), EndPTS: int64(2*c.n + 2), Timescale: 1,
 					Path: fmt.Sprintf("%s/%d", c.period, c.n),

@@ -43,7 +43,7 @@ func TestSourceErrorSurvivesHealthyVariant(t *testing.T) {
 
 	w := NewWatcher(config.Config{Store: config.StoreConfig{DataDir: t.TempDir()}},
 		"ch1", srv.URL+"/master.m3u8", nil, "",
-		index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), queue.NewBroker(64))
+		index.NewChannelIndex(index.PublishImmediately, index.Retention{}), queue.NewBroker(64))
 	prog := progress.New()
 	w.SetProgress(prog)
 

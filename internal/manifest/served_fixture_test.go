@@ -59,8 +59,8 @@ func nos(pairs ...uint64) []span {
 	return out
 }
 
-// Fixture tracks. Video and audio share a 2 s segment length, so the A/V
-// barrier pairs them by number.
+// Fixture tracks. Video and audio share a 2 s segment length, so segment n of
+// each covers the same time.
 func video(periodID, repID string, spans []span) track {
 	return track{periodID: periodID, asID: "0", repID: repID, mediaType: index.MediaVideo, timescale: 90000, dur: 180000, spans: spans}
 }
@@ -85,7 +85,7 @@ func at(sec int64, tracks ...track) []track {
 }
 
 // publish commits every track into a fresh index under policy and returns its
-// snapshot. It fails the test if the policy held a segment back.
+// snapshot. It fails the test if a segment it committed is not published.
 func publish(t testing.TB, policy index.PublishPolicy, tracks ...track) index.Snapshot {
 	t.Helper()
 	ci := index.NewChannelIndex(policy, index.Retention{})
@@ -95,22 +95,4 @@ func publish(t testing.TB, policy index.PublishPolicy, tracks ...track) index.Sn
 	}
 	indextest.Publish(t, ci, segs...)
 	return ci.Snapshot()
-}
-
-// commit commits every track into a fresh index under policy, without
-// requiring that the policy publishes all of it: a segment the A/V barrier
-// holds back stays unpublished. Every AdaptationSet exists before the first
-// commit, as ingest creates them, or the barrier would publish the first
-// track's segments for want of another track to wait for.
-func commit(policy index.PublishPolicy, tracks ...track) *index.ChannelIndex {
-	ci := index.NewChannelIndex(policy, index.Retention{})
-	for _, tr := range tracks {
-		ci.Period(tr.periodID).AS(tr.asID).SetMediaType(tr.mediaType)
-	}
-	for _, tr := range tracks {
-		for _, s := range tr.segs() {
-			ci.Commit(s.Ref, s.State)
-		}
-	}
-	return ci
 }

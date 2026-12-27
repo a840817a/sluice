@@ -106,9 +106,7 @@ func nos(first, last int) []int {
 // The index of a finished recording has nothing left to wait for: it
 // publishes what is stored from where the audio and the video have both
 // started to where the first of the two ends, each as long as its longest
-// track (PublishFinished). Under the A/V barrier the same recording, rebuilt,
-// was cut where its shortest audio AdaptationSet ended, while the live index
-// had published all of it.
+// track (PublishFinished).
 func TestFinishedIndexPublishesWhereBothPlay(t *testing.T) {
 	type holds map[string][]int // "period/as/rep" → segment numbers
 	for _, tc := range []struct {
@@ -263,24 +261,6 @@ func TestFinishedIndexPublishesWhereBothPlay(t *testing.T) {
 				t.Errorf("withheld %v, want %v", withheld, want)
 			}
 		})
-	}
-}
-
-// The same recording under the A/V barrier, published once as the rebuild
-// does: what PublishFinished is there to change. A live index under the
-// barrier publishes every one of these segments in the end.
-func TestBarrierInOnePassCutsAtTheShortestAudio(t *testing.T) {
-	ci := rebuilt(PublishAVBarrier, []storedTrack{
-		video("p0", "0", "v0", timed(1, 10, 0)), audio("p0", "1", "a0", timed(1, 10, 0)), audio("p0", "2", "a1", timed(1, 5, 0)),
-	})
-	snap := ci.Snapshot()
-	for _, rep := range []struct{ as, id string }{{"0", "v0"}, {"1", "a0"}, {"2", "a1"}} {
-		if got := numbers(snap.Published("p0", rep.as, rep.id)); !reflect.DeepEqual(got, nos(1, 5)) {
-			t.Errorf("%s: published %v, want 1 to 5", rep.id, got)
-		}
-	}
-	if got := numbers(snap.Withheld("p0", "0", "v0")); !reflect.DeepEqual(got, nos(6, 10)) {
-		t.Errorf("v0: withheld %v, want 6 to 10", got)
 	}
 }
 

@@ -63,7 +63,7 @@ func TestRebuildKeepsNewestTSSegmentsWhenRingIsBounded(t *testing.T) {
 	dir := t.TempDir()
 	writeTSRep(t, dir, "ch1", 20, false)
 
-	ci := NewChannelIndex(PublishAVBarrier, Retention{})
+	ci := NewChannelIndex(PublishImmediately, Retention{})
 	ci.ringCap = 5
 	if err := RebuildFromDisk(ci, dir, "ch1", nil); err != nil {
 		t.Fatalf("rebuild: %v", err)

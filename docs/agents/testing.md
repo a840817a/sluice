@@ -352,11 +352,11 @@ with the one on `main` after a change that registers or passes a new type.
 - A channel's VOD index publishes as a finished recording
   (`index.PublishFinished`): each period from where its audio and its video
   have both started to where the first of them ends, each as long as its
-  longest track; MPEG-TS is published whole (`placed`). The index a DASH
-  channel ingests into, also when rebuilt at a restart, gates on the A/V
-  barrier, which in one pass cuts the video where the
-  shortest audio ends (`TestIndexPublishesByTheChannelsSourceAndMode` in
-  `internal/channel`). `Commit` publishes nothing under `PublishFinished`:
+  longest track; MPEG-TS is published whole (`placed`). The index a channel
+  ingests into, also when rebuilt at a restart, publishes what is committed
+  to it (`index.PublishImmediately`;
+  `TestIndexPublishesByTheChannelsSourceAndMode` in `internal/channel`).
+  `Commit` publishes nothing under `PublishFinished`:
   call `PublishStored` once everything is committed, as `publishRebuiltVOD`
   does after a rebuild (`unevenVOD` in `internal/presentation`).
 - What ends a VOD for a player is its shortest selected track: Shaka 5.3.7

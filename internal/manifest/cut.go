@@ -422,10 +422,8 @@ func startTogether(period *imdp.ParsedPeriod, members []member, lists map[repKey
 }
 
 // startsBefore reports whether seg lies before start, where the audio and
-// video of its period start together: more than half of it does, the measure
-// by which the A/V barrier takes a segment of one to belong with a segment
-// of the other, or all of it for a Following Representation, which is clipped
-// as a cut clips it.
+// video of its period start together: more than half of it does, or all of it
+// for a Following Representation, which is clipped as a cut clips it.
 func startsBefore(seg index.SegmentState, start float64, follows bool) bool {
 	if follows {
 		return seg.EndSec() <= start

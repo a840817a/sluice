@@ -15,8 +15,8 @@ import (
 // answering, just from the live window instead of the full asset. These cases
 // pin the rule where it now lives.
 func TestServingResolvesIndex(t *testing.T) {
-	live := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
-	vod := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	live := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
+	vod := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 
 	tests := []struct {
 		name     string

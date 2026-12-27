@@ -9,7 +9,7 @@ import (
 
 func seedIndex(t *testing.T) *ChannelIndex {
 	t.Helper()
-	ci := NewChannelIndex(PublishAVBarrier, Retention{})
+	ci := NewChannelIndex(PublishImmediately, Retention{})
 	for _, p := range []struct {
 		period, as, mediaType string
 		reps                  []string
@@ -75,7 +75,7 @@ func TestForEachRepAllowsRepMethodsInsideTheCallback(t *testing.T) {
 
 func TestForEachRepOnEmptyIndex(t *testing.T) {
 	calls := 0
-	NewChannelIndex(PublishAVBarrier, Retention{}).ForEachRep(func(RepRef, *RepresentationState) { calls++ })
+	NewChannelIndex(PublishImmediately, Retention{}).ForEachRep(func(RepRef, *RepresentationState) { calls++ })
 	if calls != 0 {
 		t.Errorf("fn called %d times on an empty index, want 0", calls)
 	}

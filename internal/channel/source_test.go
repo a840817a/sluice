@@ -57,7 +57,7 @@ func TestDASHSourceAnswersFromTheMPD(t *testing.T) {
 		{"a live stream that ended", []imdp.PresentationType{imdp.PresentationDynamic, imdp.PresentationStatic}, true, true, &SourceStatus{OriginType: "static"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := dashingest.NewWatcher(gocfg.Config{}, "c", nil, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}), nil)
+			w := dashingest.NewWatcher(gocfg.Config{}, "c", nil, index.NewChannelIndex(index.PublishImmediately, index.Retention{}), nil)
 			for _, mpdType := range tc.mpdTypes {
 				w.Description().Accept(nil, &imdp.ParsedMPD{Type: mpdType}, nil, time.Now())
 			}
@@ -203,7 +203,7 @@ func TestVODTransitionSourceCheckpointEndsWhenTheChannelStops(t *testing.T) {
 // The status lists periods in timeline order — a DASH source's in its MPD's
 // order, not the index's map order — so an operator reads them as they play.
 func TestStatusListsPeriodsInTimelineOrder(t *testing.T) {
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	for _, id := range []string{"b", "c", "a"} {
 		ci.Period(id)
 	}

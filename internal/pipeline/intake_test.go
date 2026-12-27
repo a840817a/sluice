@@ -369,16 +369,16 @@ func TestStoreDeletesAPeriodThatStoppedReceivingSegments(t *testing.T) {
 }
 
 // What the ring pushes out to make room is deleted like what leaves the
-// window, whether it had been published or was still waiting on the barrier.
+// window, whether it had been published or was still committed.
 func TestStoreDeletesWhatTheRingEvicted(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		policy index.PublishPolicy
 	}{
 		{"published", index.PublishImmediately},
-		// An audio AdaptationSet that never receives a segment holds every
-		// video segment at the A/V barrier.
-		{"never published", index.PublishAVBarrier},
+		// PublishFinished publishes nothing on a commit, so every video
+		// segment stays committed.
+		{"never published", index.PublishFinished},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -386,9 +386,6 @@ func TestStoreDeletesWhatTheRingEvicted(t *testing.T) {
 			// can make 0 leave.
 			cfg := onExpireConfig(dir, time.Hour)
 			ci := index.NewChannelIndex(tc.policy, Retention(cfg))
-			if tc.policy == index.PublishAVBarrier {
-				ci.Period("0").AS("1").SetMediaType(index.MediaAudio)
-			}
 			in := intakeOf(cfg, "ch", ci)
 			for n := uint64(0); n < 121; n++ {
 				storeTS(t, in, videoTask(n, queue.FormatTS))

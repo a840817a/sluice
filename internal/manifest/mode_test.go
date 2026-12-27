@@ -35,7 +35,7 @@ func TestOutputMode(t *testing.T) {
 
 func TestGenerateRejectsAnUnsetMode(t *testing.T) {
 	p := testMPD(t)
-	_, err := Generate(p, index.NewChannelIndex(index.PublishAVBarrier, index.Retention{}).Snapshot(), GeneratorConfig{ChannelID: "ch1"})
+	_, err := Generate(p, index.NewChannelIndex(index.PublishImmediately, index.Retention{}).Snapshot(), GeneratorConfig{ChannelID: "ch1"})
 	if err == nil || !strings.Contains(err.Error(), "no output mode") {
 		t.Fatalf("Generate with no Mode: err = %v, want a no-output-mode error", err)
 	}

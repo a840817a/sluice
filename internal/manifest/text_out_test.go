@@ -14,7 +14,7 @@ import (
 // A DASH channel's subtitles are served alongside its video and audio: a
 // text AdaptationSet, and one whose media type the parser cannot tell (stpp
 // in application/mp4 without a contentType), each get a timeline of the
-// segments the A/V barrier index published for them.
+// segments the index published for them.
 func TestTextAdaptationSetsAreServedWithTheirSegments(t *testing.T) {
 	raw := `<?xml version="1.0" encoding="utf-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT6S" minBufferTime="PT2S" profiles="urn:mpeg:dash:profile:isoff-live:2011">
@@ -45,7 +45,7 @@ func TestTextAdaptationSetsAreServedWithTheirSegments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	var segs []indextest.Seg
 	for _, as := range p.Periods[0].AdaptationSets {
 		ref := index.RepRef{PeriodID: "p0", ASID: as.ID, RepID: as.Representations[0].ID, MediaType: string(as.MediaType)}
@@ -101,7 +101,7 @@ func TestAdaptationSetsCarryContentTypeAndRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	var segs []indextest.Seg
 	for _, as := range p.Periods[0].AdaptationSets {
 		ref := index.RepRef{PeriodID: "p0", ASID: as.ID, RepID: as.Representations[0].ID, MediaType: string(as.MediaType)}
@@ -158,7 +158,7 @@ func TestAdaptationSetsCarryAccessibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	var segs []indextest.Seg
 	for _, as := range p.Periods[0].AdaptationSets {
 		ref := index.RepRef{PeriodID: "p0", ASID: as.ID, RepID: as.Representations[0].ID, MediaType: string(as.MediaType)}
@@ -227,7 +227,7 @@ func TestSourceRoleCannotImpersonateAccessibilityPlaceholder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	ci := index.NewChannelIndex(index.PublishAVBarrier, index.Retention{})
+	ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{})
 	var segs []indextest.Seg
 	for _, as := range p.Periods[0].AdaptationSets {
 		ref := index.RepRef{PeriodID: "p0", ASID: as.ID, RepID: as.Representations[0].ID, MediaType: string(as.MediaType)}

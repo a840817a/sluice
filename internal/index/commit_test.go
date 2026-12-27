@@ -3,25 +3,29 @@ package index
 import "testing"
 
 // Commit reports whether the segment was new and how many segments it made
-// visible, under the policy the index was built with. An audio AdaptationSet
-// that has no segment yet holds the A/V barrier; PublishImmediately ignores
-// it, as an HLS track must not wait for its peer.
+// visible, under the policy the index was built with. PublishFinished
+// publishes nothing on a commit, only at PublishStored; PublishImmediately
+// publishes the segment with an audio AdaptationSet still empty beside it.
 func TestCommitPublishesUnderTheIndexPolicy(t *testing.T) {
 	video := RepRef{PeriodID: "p", ASID: "0", RepID: "v0", MediaType: MediaVideo}
 	audio := RepRef{PeriodID: "p", ASID: "1", RepID: "a0", MediaType: MediaAudio}
 	seg := SegmentState{SegNo: 1, StartPTS: 0, EndPTS: 90000, Timescale: 90000}
 
-	t.Run("A/V barrier", func(t *testing.T) {
-		ci := NewChannelIndex(PublishAVBarrier, Retention{})
-		ci.Period("p").AS("1").SetMediaType(MediaAudio)
+	t.Run("finished", func(t *testing.T) {
+		ci := NewChannelIndex(PublishFinished, Retention{})
 		if got := ci.Commit(video, seg); !got.New || got.Published != 0 {
 			t.Errorf("video before its audio = %+v, want new and nothing published", got)
 		}
 		if got := ci.Commit(video, seg); got.New {
 			t.Errorf("recommitting segment 1 = %+v, want it reported as not new", got)
 		}
-		if got := ci.Commit(audio, seg); !got.New || got.Published != 2 {
-			t.Errorf("the matching audio = %+v, want new and both segments published", got)
+		if got := ci.Commit(audio, seg); !got.New || got.Published != 0 {
+			t.Errorf("the matching audio = %+v, want new and nothing published", got)
+		}
+		ci.PublishStored(nil)
+		snap := ci.Snapshot()
+		if v, a := len(snap.Published("p", "0", "v0")), len(snap.Published("p", "1", "a0")); v != 1 || a != 1 {
+			t.Errorf("after PublishStored %d video and %d audio segments published, want both", v, a)
 		}
 	})
 	t.Run("immediately", func(t *testing.T) {
@@ -34,6 +38,18 @@ func TestCommitPublishesUnderTheIndexPolicy(t *testing.T) {
 			t.Errorf("recommitting segment 1 = %+v, want it reported as not new", got)
 		}
 	})
+}
+
+// An index built with a PublishPolicy left unset publishes a segment in the
+// Commit that records it.
+func TestTheZeroPublishPolicyPublishesOnCommit(t *testing.T) {
+	var unset PublishPolicy
+	ci := NewChannelIndex(unset, Retention{})
+	got := ci.Commit(RepRef{PeriodID: "p", ASID: "0", RepID: "v0", MediaType: MediaVideo},
+		SegmentState{SegNo: 1, StartPTS: 0, EndPTS: 90000, Timescale: 90000})
+	if !got.New || got.Published != 1 {
+		t.Errorf("commit under the zero policy = %+v, want new and published", got)
+	}
 }
 
 // A segment still in the ring is held whatever its status, Expired included,
