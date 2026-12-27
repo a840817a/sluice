@@ -130,8 +130,8 @@ func writeChannelsJSON(t *testing.T, dataDir string, channels map[string]channel
 }
 
 // newGateway builds the gateway the way main does, with the embedded web UI.
-func newGateway(ctx context.Context, cfg config.Config) (*httpapi.Gateway, error) {
-	return httpapi.NewGateway(ctx, cfg, httpapi.GatewayOptions{UI: webUI()})
+func newGateway(cfg config.Config) (*httpapi.Gateway, error) {
+	return httpapi.NewGateway(cfg, httpapi.GatewayOptions{UI: webUI()})
 }
 
 // VOD persistence belongs to the channel lifecycle, so a fully composed
@@ -147,14 +147,11 @@ func TestNewGatewayPersistsVODArtifacts(t *testing.T) {
 		},
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	gw, err := newGateway(ctx, testConfig(dataDir))
+	gw, err := newGateway(testConfig(dataDir))
 	if err != nil {
 		t.Fatalf("NewGateway: %v", err)
 	}
-	t.Cleanup(gw.Manager.StopAll)
+	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
 
 	// The restore loop started the channel; the origin's MPD is static, so the
 	// channel ingests everything and transitions to VOD once the broker drains.
@@ -196,14 +193,11 @@ func TestNewGatewayPersistsVODArtifacts(t *testing.T) {
 // than failing loudly. These assertions catch a UI handler that went missing.
 func TestNewGatewayRouterServesUIAndHealth(t *testing.T) {
 	dataDir := t.TempDir()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	gw, err := newGateway(ctx, testConfig(dataDir))
+	gw, err := newGateway(testConfig(dataDir))
 	if err != nil {
 		t.Fatalf("NewGateway: %v", err)
 	}
-	t.Cleanup(gw.Manager.StopAll)
+	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
 
 	serve := func(path string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -276,12 +270,9 @@ func TestNewGatewayRefusesAnUnwritableDataDir(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dataDir, 0o755) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	gw, err := newGateway(ctx, testConfig(dataDir))
+	gw, err := newGateway(testConfig(dataDir))
 	if err == nil {
-		gw.Manager.StopAll()
+		_ = gw.Shutdown(context.Background())
 		t.Fatal("NewGateway succeeded on an unwritable data directory; it would have reported healthy and then failed every write")
 	}
 	if !strings.Contains(err.Error(), dataDir) {
@@ -301,11 +292,9 @@ func TestNewGatewayRefusesExportsInsideTheDataDir(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := testConfig(dataDir)
 	cfg.Store.ExportDir = filepath.Join(dataDir, "exports")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	gw, err := newGateway(ctx, cfg)
+	gw, err := newGateway(cfg)
 	if err == nil {
-		gw.Manager.StopAll()
+		_ = gw.Shutdown(context.Background())
 		t.Fatal("NewGateway accepted an export directory inside the data directory")
 	}
 	if !strings.Contains(err.Error(), "store.export_dir") {
