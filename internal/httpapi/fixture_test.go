@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ type fixture struct {
 	store   *ch.Store
 	server  *http.Server
 	router  http.Handler
-	cancel  func()
+	gw      *Gateway
 	opts    []fixtureOption
 	vod     vodSignals
 }
@@ -111,18 +112,42 @@ func bootFixture(t *testing.T, opts []fixtureOption, seed bool) *fixture {
 	}
 
 	f := &fixture{t: t, DataDir: dataDir, cfg: s.cfg, opts: opts}
-	ctx, cancel := context.WithCancel(context.Background())
-	gw, err := NewGateway(ctx, s.cfg, GatewayOptions{OnVODReady: f.vod.signal})
+	gw, err := NewGateway(s.cfg, GatewayOptions{OnVODReady: f.vod.signal})
 	if err != nil {
-		cancel()
 		t.Fatalf("NewGateway: %v", err)
 	}
-	f.mgr, f.store, f.server, f.router, f.cancel = gw.Manager, gw.Store, gw.HTTPServer, gw.HTTPServer.Handler, cancel
-	t.Cleanup(func() {
-		f.mgr.StopAll()
-		f.cancel()
-	})
+	f.gw, f.mgr, f.store, f.server, f.router = gw, gw.Manager, gw.Store, gw.HTTPServer, gw.HTTPServer.Handler
+	t.Cleanup(f.stop)
 	return f
+}
+
+// stop shuts the gateway down, with no limit on the HTTP drain.
+func (f *fixture) stop() {
+	f.t.Helper()
+	if err := f.gw.Shutdown(context.Background()); err != nil {
+		f.t.Errorf("Shutdown: %v", err)
+	}
+}
+
+// shutdownResult is what a call of Gateway.Shutdown returned, and how long it
+// took.
+type shutdownResult struct {
+	err  error
+	took time.Duration
+}
+
+// shutdownWithin calls Gateway.Shutdown in a goroutine, with a context that
+// ends after limit, and sends the result.
+func (f *fixture) shutdownWithin(limit time.Duration) <-chan shutdownResult {
+	done := make(chan shutdownResult, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		start := time.Now()
+		err := f.gw.Shutdown(ctx)
+		done <- shutdownResult{err, time.Since(start)}
+	}()
+	return done
 }
 
 // reboot stops the gateway and starts a new one over the same data directory
@@ -130,8 +155,7 @@ func bootFixture(t *testing.T, opts []fixtureOption, seed bool) *fixture {
 // the new gateway restores what the old one left in channels.json.
 func (f *fixture) reboot() *fixture {
 	f.t.Helper()
-	f.mgr.StopAll()
-	f.cancel()
+	f.stop()
 	return bootFixture(f.t, append(slices.Clip(f.opts), withDataDir(f.DataDir)), false)
 }
 
@@ -367,17 +391,26 @@ func (f *fixture) servingIndex(id string) *index.ChannelIndex {
 // wait in read. O_RDWR does not itself wait for a reader.
 func releaseFIFO(t *testing.T, path string) (stop func()) {
 	t.Helper()
+	return releaseFIFOWhen(t, path, func() bool { return true })
+}
+
+// releaseFIFOWhen is releaseFIFO that opens the writing end only while ready
+// returns true. ready is called from another goroutine.
+func releaseFIFOWhen(t *testing.T, path string, ready func() bool) (stop func()) {
+	t.Helper()
 	done := make(chan struct{})
 	released := make(chan struct{})
 	go func() {
 		defer close(released)
 		for {
-			pw, err := os.OpenFile(path, os.O_RDWR, 0)
-			if err != nil {
-				t.Error(err)
-				return
+			if ready() {
+				pw, err := os.OpenFile(path, os.O_RDWR, 0)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				pw.Close()
 			}
-			pw.Close()
 			select {
 			case <-done:
 				return
@@ -386,6 +419,51 @@ func releaseFIFO(t *testing.T, path string) (stop func()) {
 		}
 	}()
 	stop = sync.OnceFunc(func() { close(done); <-released })
+	t.Cleanup(stop)
+	return stop
+}
+
+// feedFIFOWhen waits until ready returns true and a reader has the FIFO at
+// path open, renames a regular file holding content over path, and writes
+// content to the FIFO's reader. ready is called from another goroutine. stop
+// ends the waiting and waits for the goroutine.
+func feedFIFOWhen(t *testing.T, path string, content []byte, ready func() bool) (stop func()) {
+	t.Helper()
+	regular := filepath.Join(t.TempDir(), "content")
+	if err := os.WriteFile(regular, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	fed := make(chan struct{})
+	go func() {
+		defer close(fed)
+		var probe *os.File
+		for probe == nil {
+			select {
+			case <-done:
+				return
+			case <-time.After(waitPoll):
+			}
+			if ready() {
+				// A non-blocking open for writing fails while there is no reader.
+				probe, _ = os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+			}
+		}
+		defer probe.Close()
+		pw, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer pw.Close()
+		if err := os.Rename(regular, path); err != nil {
+			t.Error(err)
+		}
+		if _, err := pw.Write(content); err != nil {
+			t.Error(err)
+		}
+	}()
+	stop = sync.OnceFunc(func() { close(done); <-fed })
 	t.Cleanup(stop)
 	return stop
 }

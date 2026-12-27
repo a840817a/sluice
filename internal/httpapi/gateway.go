@@ -27,25 +27,29 @@ type GatewayOptions struct {
 //
 // It exists so that composition is testable. main() adds only what a test
 // cannot meaningfully assert on — flag parsing, logging, TLS selection,
-// ListenAndServe and shutdown — so anything that can silently go missing
-// lives here instead.
+// ListenAndServe and the wait for a signal before Shutdown — so anything that
+// can silently go missing lives here instead.
 type Gateway struct {
 	Manager *ch.Manager
 	Store   *ch.Store
 	// HTTPServer is newHTTPServer(cfg.Server.Addr, router): the address, the
 	// router as its Handler and the time limits of timelimits.go. main calls
-	// its ListenAndServe or ListenAndServeTLS, and its Shutdown.
+	// its ListenAndServe or ListenAndServeTLS; Gateway.Shutdown calls its
+	// Shutdown.
 	HTTPServer *http.Server
+
+	// cancel cancels the context NewGateway gave to Manager.Boot and
+	// NewAdminServer.
+	cancel context.CancelFunc
 }
 
 // NewGateway builds the gateway from cfg: it opens the channel store, wires the
 // manager to it, starts every enabled stored channel, and builds the router
 // with opts.UI.
 //
-// ctx governs the channels started here and the admin server's restarts; it
-// outlives NewGateway. Cancelling it stops ingest, so callers that keep serving
-// must keep it alive for the process lifetime.
-func NewGateway(ctx context.Context, cfg config.Config, opts GatewayOptions) (*Gateway, error) {
+// The channels started here and the admin server get a context that
+// NewGateway makes and Shutdown cancels.
+func NewGateway(cfg config.Config, opts GatewayOptions) (*Gateway, error) {
 	// --- Data and export directories ---
 	//
 	// Before anything opens it. A data directory the process cannot write is a
@@ -72,6 +76,7 @@ func NewGateway(ctx context.Context, cfg config.Config, opts GatewayOptions) (*G
 		manager.SetOnVODReady(opts.OnVODReady)
 	}
 	srv := NewServer(cfg, manager)
+	ctx, cancel := context.WithCancel(context.Background())
 	manager.Boot(ctx)
 
 	// --- HTTP routing ---
@@ -82,5 +87,16 @@ func NewGateway(ctx context.Context, cfg config.Config, opts GatewayOptions) (*G
 		Manager:    manager,
 		Store:      chStore,
 		HTTPServer: newHTTPServer(cfg.Server.Addr, handler),
+		cancel:     cancel,
 	}, nil
+}
+
+// Shutdown calls, in this order, HTTPServer.Shutdown with ctx,
+// Manager.StopAll, and the cancel of the context NewGateway made. It returns
+// the error of HTTPServer.Shutdown.
+func (g *Gateway) Shutdown(ctx context.Context) error {
+	err := g.HTTPServer.Shutdown(ctx)
+	g.Manager.StopAll()
+	g.cancel()
+	return err
 }

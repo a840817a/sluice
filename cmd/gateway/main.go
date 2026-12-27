@@ -186,7 +186,7 @@ func main() {
 	// Everything the gateway is made of — store, manager, callbacks, restored
 	// channels, router — is composed in httpapi.NewGateway, which is where
 	// the tests can reach it.
-	gw, err := httpapi.NewGateway(ctx, *cfg, httpapi.GatewayOptions{UI: webUI()})
+	gw, err := httpapi.NewGateway(*cfg, httpapi.GatewayOptions{UI: webUI()})
 	if err != nil {
 		slog.Error("gateway init failed", "err", err)
 		os.Exit(1)
@@ -227,14 +227,11 @@ func main() {
 	<-ctx.Done()
 	slog.Info("shutting down")
 
-	// Drain in-flight HTTP requests first, then stop ingest workers.
-	// This order prevents handlers from referencing channels that are already
-	// cancelled: HTTP requests finish against live state, then ingest stops.
+	// Gateway.Shutdown drains in-flight HTTP requests, for as long as
+	// shutdownCtx lasts, then stops the channels.
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
-	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+	if err := gw.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown error", "err", err)
 	}
-
-	gw.Manager.StopAll()
 }

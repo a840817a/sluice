@@ -160,6 +160,6 @@ cannot be detected, so the file can be shorter than the original.
   the Exports of removed channels so they can be deleted.
 - One Export runs at a time and the rest queue. While one is active, restart, restore-to-live and
   a config update that restarts the channel are refused with 409.
-- An Export that is queued or running when the gateway stops is marked `failed`
-  (`gateway_restarted`) and its temp file removed, as is one a crash left behind at the next
-  start.
+- A gateway that is told to stop gives its HTTP requests up to 10 s to end, and Exports go on
+  meanwhile. One still queued or running after that is marked `failed` (`gateway_restarted`) and
+  its temp file removed, as is one a crash left behind at the next start.

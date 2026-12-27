@@ -19,7 +19,7 @@ A DASH and HLS live stream gateway that ingests from an origin, caches segments 
 - **Prometheus metrics** — Channel state, source errors, segment throughput, queue depth, write latency, request counts, with example alert rules
 - **Export** — Package a VOD channel's chosen Representations into one regular MP4, without re-encoding (see [Export](docs/guide/export.md))
 - **State persistence** — Channel state, HLS source description, segment timing, and AES keys survive restarts
-- **Graceful shutdown** — HTTP drain completes before ingest workers stop
+- **Graceful shutdown** — In-flight HTTP requests get up to 10 s to end before ingest workers stop
 
 The admin UI, the login page and the player speak Traditional Chinese, English and Japanese. They follow the browser's language (Chinese, Japanese, or English for anything else); the admin page has a switch beside its logout button, and the choice is remembered in that browser for the player too. `?lang=zh-Hant`, `?lang=en` or `?lang=ja` on a page's address picks one for that visit. The API, the logs and the guides are in English.
 
