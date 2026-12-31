@@ -51,6 +51,14 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   DASH source as for an HLS one; no track waits for another before it is
   published. Where tracks are listed from and to is decided by the manifest
   rules (ADR-0020).
+- A Representation whose request has had no byte for 5 s is unanswered until
+  one of its requests ends without error. A fetch worker takes another of its
+  segments when none of its requests is in progress and the unanswered
+  Representations together have fewer than `fetch_workers` - 1 (at least 1) in
+  progress. The requests in progress when it becomes unanswered continue, and
+  `segment_timeout` is unchanged. A fixed limit of one request per
+  Representation was rejected: with 4 workers and two tracks it would leave 2
+  workers unused.
 - Finite work is not dropped when the queue is full, and pending work drains
   before a VOD is published.
 - When `channels.json` cannot be written, the configuration in memory does not

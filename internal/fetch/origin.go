@@ -3,6 +3,7 @@ package fetch
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 )
@@ -84,6 +85,11 @@ func (o *Origin) get(ctx context.Context, client *http.Client, url, byteRange st
 		return nil, err
 	}
 	defer resp.Body.Close()
+	body := io.Reader(resp.Body)
+	if progress, ok := ctx.Value(progressKey{}).(func()); ok {
+		progress() // the response headers have arrived
+		body = progressReader{body, progress}
+	}
 	if !slices.Contains(accept, resp.StatusCode) {
 		return nil, &StatusError{Code: resp.StatusCode, URL: url, Range: byteRange}
 	}
@@ -92,7 +98,31 @@ func (o *Origin) get(ctx context.Context, client *http.Client, url, byteRange st
 	if limit > 0 && resp.ContentLength > limit {
 		return nil, ErrTooLarge
 	}
-	return ReadAtMost(resp.Body, limit)
+	return ReadAtMost(body, limit)
+}
+
+// progressKey is the context key of the func get calls when it has received
+// something of the response.
+type progressKey struct{}
+
+// withProgress returns a context whose requests through an Origin call
+// progress when the response headers arrive and after each body read that
+// returned bytes.
+func withProgress(ctx context.Context, progress func()) context.Context {
+	return context.WithValue(ctx, progressKey{}, progress)
+}
+
+type progressReader struct {
+	r        io.Reader
+	progress func()
+}
+
+func (p progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.progress()
+	}
+	return n, err
 }
 
 func (o *Origin) setHeaders(req *http.Request) {

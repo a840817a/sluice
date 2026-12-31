@@ -174,6 +174,15 @@ func (b *Broker) PushPreserving(ctx context.Context, t *SegmentTask) bool {
 // and re-queued so that lower-priority but immediately runnable tasks are not
 // starved. Returns nil if no ready task exists.
 func (b *Broker) Pop() *Attempt {
+	return b.PopAllowed(nil)
+}
+
+// PopAllowed is Pop that also passes over the ready tasks take refuses, and
+// re-queues them as it does the tasks in backoff. take, when not nil, is
+// called under the broker's lock, once for each ready task in priority order
+// until it returns true; the task it returns true for is the one returned.
+// take must not call the broker.
+func (b *Broker) PopAllowed(take func(*SegmentTask) bool) *Attempt {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -193,12 +202,16 @@ func (b *Broker) Pop() *Attempt {
 			deferred = append(deferred, t)
 			continue
 		}
+		if take != nil && !take(t) {
+			deferred = append(deferred, t)
+			continue
+		}
 		result = t
 		b.outstanding++
 		break
 	}
 
-	// Re-enqueue deferred backoff tasks.
+	// Re-enqueue the tasks passed over.
 	for _, t := range deferred {
 		heap.Push(&b.pq, t)
 		b.seen[t.Key()] = struct{}{}
