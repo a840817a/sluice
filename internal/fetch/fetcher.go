@@ -138,6 +138,14 @@ type Pool struct {
 	// lastPrune is when a held worker last pruned the queue, in Unix
 	// nanoseconds, so that the workers share one prune a second.
 	lastPrune atomic.Int64
+	// unansweredAfter starts as the constant of the same name; this
+	// package's tests shorten it before Run.
+	unansweredAfter time.Duration
+
+	// mu guards tracks. take locks it under the broker's lock, so the order
+	// is the broker's lock, then mu.
+	mu     sync.Mutex
+	tracks map[string]*track
 }
 
 // pruneInterval is how often a held pool drops the tasks whose deadline has
@@ -152,6 +160,9 @@ func NewPool(fetcher *Fetcher, broker *queue.Broker, workers int) *Pool {
 		broker:     broker,
 		numWorkers: workers,
 		results:    make(chan Result, workers*4),
+
+		unansweredAfter: unansweredAfter,
+		tracks:          make(map[string]*track),
 	}
 }
 
@@ -199,10 +210,11 @@ func (p *Pool) worker(ctx context.Context) {
 		}
 
 		var attempt *queue.Attempt
+		var request *flight
 		if p.held != nil && p.held() {
 			p.pruneHeld()
 		} else {
-			attempt = p.broker.Pop()
+			attempt, request = p.pop()
 		}
 		if attempt == nil {
 			// Queue empty, next task not ready or pool held; yield briefly
@@ -214,7 +226,8 @@ func (p *Pool) worker(ctx context.Context) {
 			continue
 		}
 
-		result := p.fetcher.Fetch(ctx, attempt.SegmentTask)
+		result := p.fetcher.Fetch(withProgress(ctx, func() { p.received(request) }), attempt.SegmentTask)
+		p.done(request, result.Err)
 		result.Attempt = attempt
 
 		select {

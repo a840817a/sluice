@@ -223,7 +223,13 @@ const (
 // waitFor polls cond until it holds, and fails the test after waitTimeout.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(waitTimeout)
+	waitWithin(t, what, waitTimeout, cond)
+}
+
+// waitWithin polls cond until it holds, and fails the test after d.
+func waitWithin(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

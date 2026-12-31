@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -353,5 +354,101 @@ func TestBroker_PruneExpiredKeepsWhatIsLive(t *testing.T) {
 	b.PruneExpired(time.Now())
 	if b.Len() != 2 || b.Dropped() != 0 {
 		t.Errorf("Len() = %d, Dropped() = %d, want 2 and 0", b.Len(), b.Dropped())
+	}
+}
+
+// popAll pops until the broker returns nothing, settling each attempt, and
+// returns the segment numbers in the order they came.
+func popAll(pop func() *Attempt) []uint64 {
+	var got []uint64
+	for a := pop(); a != nil; a = pop() {
+		got = append(got, a.SegNo)
+		a.Finish()
+	}
+	return got
+}
+
+// A task take refuses stays queued, the next one it accepts is returned, and
+// later calls of Pop return the refused ones in priority order.
+func TestBroker_PopAllowedKeepsRefusedTasksQueued(t *testing.T) {
+	b := NewBroker(0)
+	for n := 1; n <= 4; n++ {
+		b.Push(makeTask(uint64(n), n))
+	}
+	var offered []uint64
+	a := b.PopAllowed(func(task *SegmentTask) bool {
+		offered = append(offered, task.SegNo)
+		return task.SegNo == 3
+	})
+	if a == nil || a.SegNo != 3 {
+		t.Fatalf("PopAllowed = %v, want segment 3", a)
+	}
+	if !slices.Equal(offered, []uint64{1, 2, 3}) {
+		t.Errorf("take saw %v, want [1 2 3]", offered)
+	}
+	a.Finish()
+	if got := b.Len(); got != 3 {
+		t.Errorf("Len() = %d, want 3", got)
+	}
+	// A refused task's key is still taken.
+	b.Push(makeTask(1, 0))
+	if got := popAll(b.Pop); !slices.Equal(got, []uint64{1, 2, 4}) {
+		t.Errorf("popped %v, want [1 2 4]", got)
+	}
+}
+
+// When take refuses every task, nothing is returned, the queue keeps its
+// length and the broker is not idle.
+func TestBroker_PopAllowedRefusingAll(t *testing.T) {
+	b := NewBroker(0)
+	b.Push(makeTask(1, 1))
+	b.Push(makeTask(2, 2))
+	if a := b.PopAllowed(func(*SegmentTask) bool { return false }); a != nil {
+		t.Fatalf("PopAllowed = segment %d, want nothing", a.SegNo)
+	}
+	if b.Len() != 2 || b.Idle() || b.Dropped() != 0 {
+		t.Errorf("Len() = %d, Idle() = %v, Dropped() = %d, want 2, false, 0", b.Len(), b.Idle(), b.Dropped())
+	}
+	if got := popAll(b.Pop); !slices.Equal(got, []uint64{1, 2}) {
+		t.Errorf("popped %v, want [1 2]", got)
+	}
+	if !b.Idle() {
+		t.Error("broker not idle after every attempt was finished")
+	}
+}
+
+// take is not asked about an expired task or one in its backoff window.
+func TestBroker_PopAllowedAsksOnlyAboutReadyTasks(t *testing.T) {
+	b := NewBroker(0)
+	expired := makeTask(1, 1)
+	expired.Deadline = time.Now().Add(20 * time.Millisecond)
+	backingOff := makeTask(2, 2)
+	backingOff.NextRetry = time.Now().Add(time.Hour)
+	b.Push(expired)
+	b.Push(backingOff)
+	b.Push(makeTask(3, 3))
+	time.Sleep(40 * time.Millisecond)
+
+	var offered []uint64
+	b.PopAllowed(func(task *SegmentTask) bool {
+		offered = append(offered, task.SegNo)
+		return false
+	})
+	if !slices.Equal(offered, []uint64{3}) {
+		t.Errorf("take saw %v, want [3]", offered)
+	}
+	if b.Len() != 2 || b.Dropped() != 1 {
+		t.Errorf("Len() = %d, Dropped() = %d, want 2 and 1", b.Len(), b.Dropped())
+	}
+}
+
+// With no take, PopAllowed returns what Pop returns.
+func TestBroker_PopAllowedWithoutTake(t *testing.T) {
+	b := NewBroker(0)
+	b.Push(makeTask(2, 2))
+	b.Push(makeTask(1, 1))
+	got := popAll(func() *Attempt { return b.PopAllowed(nil) })
+	if !slices.Equal(got, []uint64{1, 2}) {
+		t.Errorf("popped %v, want [1 2]", got)
 	}
 }
