@@ -109,11 +109,13 @@ the Japanese. These terms are fixed:
 - The controls hide 3 s after playback starts. They are disabled until a channel
   has loaded and after a fatal error, except for mute, volume and fullscreen.
 - After a source outage the page waits with the spinner and does not reload: a
-  reload plays the last seconds again.
+  reload plays the last seconds again. A source that lists nothing more of
+  the audio while it goes on listing the video, or the reverse, is waited
+  for in the same way.
 - The spinner follows the playhead: it shows once playback that is meant to
   play has stood for 1 s, whatever the video reports, and goes when the
   playhead moves. Its line of text is empty except while a load is being
-  retried and when the playing audio has run out.
+  retried and when the playing audio of a VOD has run out.
 - While a segment is on its way, or the server gives no answer, the page waits
   with the spinner and neither reloads nor gives up: a reload shows a black
   picture and throws away what has arrived. A request that has not ended

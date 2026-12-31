@@ -55,25 +55,29 @@ export function createSupply({ player, video }) {
       }
       return end !== null && next - end > shortBy ? end : null;
     }),
-    // Looks at the video, then the audio, of the playing variant, and gives
-    // the end of the first one's list that ends no more than 0.5 s after the
-    // later of the playhead and the end of the buffered range that starts at
-    // or before it. null when neither list does, when no variant is playing,
-    // and when a stream this comes to has no index.
+    // Looks at the video and the audio of the playing variant. A list counts
+    // when it ends no more than 0.5 s after the later of the playhead and the
+    // end of the buffered range of its type that starts at or before the
+    // playhead. Gives the smaller of the ends of the lists that count, the
+    // end of the one that does when one does, and null when neither does
+    // and when no variant is playing. A video without an index gives null;
+    // an audio without one gives the end of the video's list when that list
+    // counts, and null when it does not.
     listedEnd: () => answer('listed end', null, () => {
       const variant = playing();
       if (!variant) return null;
       const buffered = player.getBufferedInfo();
+      let first = null;
       for (const type of ['video', 'audio']) {
         if (!variant[type]) continue;
         const segments = variant[type].segmentIndex;
-        if (!segments) return null;
+        if (!segments) return first;
         let end = null;
         for (const segment of segments) end = segment.getEndTime();
         const has = buffered[type].findLast(r => r.start <= video.currentTime)?.end ?? 0;
-        if (end !== null && end <= Math.max(has, video.currentTime) + 0.5) return end;
+        if (end !== null && end <= Math.max(has, video.currentTime) + 0.5 && (first === null || end < first)) first = end;
       }
-      return null;
+      return first;
     }),
     // A load starts over: a read that throws is reported again.
     unloaded() { reported.clear(); },

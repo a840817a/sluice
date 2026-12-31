@@ -561,6 +561,49 @@ test('a live stream whose source lists nothing more is waited for, not reloaded'
   }
 });
 
+// A live session of which the `type` list ends at `ended` and is buffered to
+// `buffered`, and the other list ends at `other` and is buffered to there.
+function listsApart(h, type, ended, other, buffered = ended) {
+  const refs = end => Array.from({ length: end / 2 }, (_, i) => ({ getStartTime: () => i * 2, getEndTime: () => i * 2 + 2 }));
+  const rest = type === 'video' ? 'audio' : 'video';
+  h.player.tracks = [{ id: 3, active: true }];
+  h.player.manifest = { variants: [{ id: 3, [type]: { segmentIndex: refs(ended) }, [rest]: { segmentIndex: refs(other) } }] };
+  h.player.buffered = { [type]: [{ start: 0, end: buffered }], [rest]: [{ start: 0, end: other }] };
+}
+
+test('a live stream of which the audio or the video lists nothing more while the other goes on is waited for, not reloaded', async t => {
+  for (const type of ['audio', 'video']) {
+    const h = await harness(t, { live: true });
+    await h.playback.start(); await h.clock.advance(1000);
+    h.video.currentTime = 94.4;
+    // The other list grows by a segment every 2 s and all of it is buffered.
+    let other = 100;
+    for (let s = 0; s < 120; s += 2) {
+      listsApart(h, type, 96, other);
+      await h.clock.advance(2000);
+      other += 2;
+    }
+    assert.equal(h.state().busy, true, `${type}: the spinner says that it waits`);
+    assert.deepEqual([h.player.unloads, h.video.currentTime], [0, 94.4], `${type}: not reloaded in two minutes`);
+    assert.equal(h.events.filter(e => e.type === 'toast').length, 0, type);
+    // It comes back. The patience counts from the last look that found the
+    // list ended, here one second before more was listed.
+    listsApart(h, type, 98, other, 96);
+    await h.clock.advance(5000);
+    assert.deepEqual([h.player.unloads, h.video.currentTime], [0, 94.4], `${type}: not while the next segment is fetched`);
+    listsApart(h, type, 98, other); await playOn(h, 1);
+    assert.equal(h.state().busy, false, type);
+    // More of it is listed and does not play, and the other list goes on.
+    const at = h.video.currentTime;
+    for (let s = 0; s < 24; s += 2) {
+      listsApart(h, type, 120, other, 98);
+      await h.clock.advance(2000);
+      other += 2;
+    }
+    assert.ok(h.player.unloads || h.video.currentTime !== at, `${type}: recovered`);
+  }
+});
+
 test('a viewer beyond what a live source makes is taken back once it makes more', async t => {
   const h = await harness(t, { live: true });
   await h.playback.start(); await h.clock.advance(1000);
@@ -2410,6 +2453,16 @@ test('the supply says where the list ends once all of it is buffered or behind t
   assert.equal(listed({ audio: stream(96) }), 96, 'a variant without video');
   assert.equal(listed({ video: { segmentIndex: [] }, audio: stream(96) }), 96, 'a stream that lists nothing');
   assert.equal(listed({ video: {}, audio: stream(96) }), null, 'a stream without segmentIndex');
+  assert.equal(listed({ video: stream(96), audio: {} }), 96, 'an audio without segmentIndex, the video');
+  assert.equal(listed({ video: stream(116), audio: {} }), null, 'an audio without segmentIndex, more video');
+  // Both lists are buffered to their ends, and one ends before the other.
+  const apart = (video, audio) => {
+    h.player.manifest = { variants: [{ id: 7, video: stream(video), audio: stream(audio) }] };
+    h.player.buffered = { video: [{ start: 0, end: video }], audio: [{ start: 0, end: audio }] };
+    return h.supply.listedEnd();
+  };
+  assert.equal(apart(116, 96), 96, 'the audio ends first');
+  assert.equal(apart(96, 116), 96, 'the video ends first');
   // A playhead beyond the list, with nothing of it buffered there.
   h.video.currentTime = 99;
   h.player.manifest = { variants: [{ id: 7, video: stream(99.4) }] };
