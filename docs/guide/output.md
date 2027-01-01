@@ -55,7 +55,10 @@ On restart, channels with `is_vod: true` are restored as VOD directly — no re-
 What is stored and left out of a VOD stays on disk, in `local.*` and in an [Export](export.md). The channel
 status says what was left out, in `vod_warnings`. The lines are recomputed whenever the VOD is
 published again (after withheld segments are fetched or an AdaptationSet is converted) and when
-it is restored, so storing what was missing clears the line that named it.
+it is restored, so storing what was missing clears the line that named it. A line about a step of
+the VOD transition that failed (a checkpoint, a file that was not written) is not kept when the
+channel is started again, by a gateway restart or by restarting the channel: starting it does not
+repeat the step.
 
 **Up to the first hole.** A VOD serves one run of consecutive segment numbers (the oldest run) of
 each rendition, so a hole in its stored audio or video ends playback there. There is one warning

@@ -236,6 +236,29 @@ func RepFiles(dir string) (map[uint64]StoredFile, error) {
 	return out, nil
 }
 
+// Unplaced returns the numbers, ascending, of the segment files in the
+// representation's directory that have no record and whose format is not timed
+// by its container (MPEG-TS, WebVTT). It reads the directory and the sidecar
+// and writes nothing.
+func (l RepLocation) Unplaced() ([]uint64, error) {
+	files, err := RepFiles(l.Dir())
+	if err != nil || len(files) == 0 {
+		return nil, err
+	}
+	records, err := l.Records()
+	if err != nil {
+		return nil, err
+	}
+	var unplaced []uint64
+	for n, file := range files {
+		if _, ok := records[n]; !ok && !file.Format.TimedByContainer() {
+			unplaced = append(unplaced, n)
+		}
+	}
+	slices.Sort(unplaced)
+	return unplaced, nil
+}
+
 // RepairRecords rewrites the representation's sidecar so it holds a record for
 // every segment file on disk that known or the old sidecar has one for. A
 // record in known wins over the sidecar's; a record for a segment no longer on

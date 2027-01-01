@@ -72,7 +72,8 @@ const (
 	// transitionWarnings are about the VOD transition's own steps: the media
 	// and source checkpoints, the VOD state persisted, and a restore that
 	// could not read the origin MPD. The first publication and a restore
-	// record them.
+	// record them. A restore records here either its "restore VOD: " line
+	// or the lines of vodAsset.unplacedWarnings.
 	transitionWarnings vodWarningGroup = iota
 	// manifestWarnings are about the DASH manifests saved: the periods they
 	// leave out and the files not written. Every publication records them,
@@ -373,8 +374,9 @@ func (m *Manager) publishVOD(ctx context.Context, rt *channelRuntime, kind vodPu
 // calls, in this order: restoreOriginMPD; publishRebuiltVOD on the index
 // restored from disk, with the channel's description; when restoreOriginMPD
 // returned no error, vodAsset.capture on that index, which publishVOD calls
-// too; and when capture returned none either, recordCapture with its result
-// and enterVOD. It does not call the capture's persistDASHManifests or
+// too; and when capture returned none either, vodAsset.unplacedWarnings, whose
+// lines it records as the transition group, then recordCapture with capture's
+// result and enterVOD. It does not call the capture's persistDASHManifests or
 // writeOptional. An HLS channel's description comes back with its watcher
 // (hlsingest.NewWatcher).
 //
@@ -395,7 +397,7 @@ func (m *Manager) restoreVOD(rt *channelRuntime) ChannelMode {
 		slog.Warn("channel restored VOD failed", "id", rt.ID, "err", err)
 		return ModeVODFailed
 	}
-	rt.vod.recordWarnings(transitionWarnings, nil)
+	rt.vod.recordWarnings(transitionWarnings, m.vod.unplacedWarnings(rt))
 	for _, w := range a.periodWarnings {
 		slog.Warn("VOD restore: "+w, "channel", rt.ID)
 	}
