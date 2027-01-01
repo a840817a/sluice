@@ -36,6 +36,7 @@ const rootHTML = `<!DOCTYPE html>
 }
 </style>
 <title>FireRing</title>
+<link rel="icon" href="data:,">
 </head>
 <body>
 <div class="card">
