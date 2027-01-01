@@ -2,7 +2,8 @@
 
 How to start the published image is in the [README](../../README.md#getting-started).
 Settings are in [Configuration](configuration.md), and what the disk needs in
-[Storage](storage.md). The files this page names are described in
+[Storage](storage.md). What a browser, a CDN or a proxy in front of the gateway may keep is at
+the [end of this page](#what-a-browser-or-a-cdn-may-keep). The files this page names are described in
 [`deploy/README.md`](../../deploy/README.md).
 
 ## Podman
@@ -66,3 +67,29 @@ The container runs as uid 65532, while a bind-mounted `./data` or `./exports`
 belongs to you.
 Set `SLUICE_UID=$(id -u)` — `make up` does it for you. Docker Desktop on macOS
 maps ownership and does not need this.
+
+`compose.yaml` passes that value as the container's user. With `docker run`, create the two
+directories first (Docker makes a missing one owned by root) and add `--user "$(id -u):0"`.
+
+## What a browser or a CDN may keep
+
+| Response | `Cache-Control` |
+|---|---|
+| The admin and player pages | `no-cache`: asked for again on every visit, answered `304` when unchanged |
+| A page's own scripts and styles, by the URL the page names (`/player-assets/~<version>/…`, `/admin/~<version>/…`) | `max-age=31536000, immutable` (`public` for the player) |
+| The same files by a URL without the version | `no-cache` |
+| The bundled Shaka player | `public, max-age=31536000, immutable` |
+| Media and init segments | `public, max-age=3600` |
+| MPDs and playlists | `no-cache` |
+| An AES-128 key (`/key/{keyID}`) | `no-store` |
+
+Pages, scripts, MPDs, playlists and JSON are sent with `Content-Encoding: gzip`
+to a client that accepts it, and carry `Vary: Accept-Encoding`. A live HLS
+playlist of a channel that keeps its whole history lists every segment and is
+fetched every few seconds: a day of 6 s segments is about 840 KB as it is and
+40 KB compressed.
+
+A viewer on a link slower than the stream is not cut off while it keeps taking
+data: a media response ends only when the client takes nothing for 30 s. A
+proxy in front of the gateway has to allow the same, or its own limit on a
+response decides.

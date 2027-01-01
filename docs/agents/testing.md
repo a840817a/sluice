@@ -235,6 +235,39 @@ browser pane never enters fullscreen, and the PiP window's own ✕ is outside
 the page, so fake a close as `video.pause()` next to
 `document.exitPictureInPicture()`.
 
+What a change to the player page or to a manifest needs in a real player:
+
+- A change to when the player page reloads (`static/player/standstill.mjs`,
+  `recoverStall` in `playback.mjs`) needs a run in a real Chrome with a live
+  source that stops for a minute and comes back. Shaka holds the rate at 0
+  without a `waiting` event there and plays on by itself, and a reload plays
+  the last seconds again; the fake `Player` shows neither. It also needs a run
+  on a link slower than the stream that drops for 5, 15 and 45 s (a TCP proxy
+  that limits the total rate and holds everything during an outage): there
+  the page must show the spinner for every second the picture stands, and
+  load the channel once. Run it once more with the link dropping before the
+  first picture: the start still waits for `play()` then, and for Shaka's
+  stall and connection timeouts `downloadfailed` reports 7001 (aborted) and
+  1010, not the 1003 of the error that follows. A change to a limit on a
+  segment needs a run on a link under a fifth of the bitrate, where one
+  segment takes longer than 30 s.
+- ffmpeg's DASH muxer can end an audio track with a segment of one or two
+  frames (0.03 s; seen for an audio shorter than the video muxed with it).
+  Player-test a change to where an audio runs out (`audioEnd` in
+  `static/player/supply.mjs`) with such a track and with one whose last
+  segment is whole.
+- A change to what a manifest names needs a player run with two
+  Representations in one AdaptationSet, one of them never stored. The unit
+  tests of the empty SegmentTimeline used one Representation per set, and a
+  second video Representation named that way was a variant Shaka 5.3.7 chose:
+  no picture, no error. A dynamic manifest now leaves it out beside a listed
+  sibling (`TestDynamicManifestLeavesOutAnUnstoredSibling`).
+- A VOD whose offsets put every segment its manifest lists of the audio and
+  the video before the Period's start loads in Shaka 5.3.7 with a seek range
+  and empty segment lists: Shaka requests nothing and raises no error. The
+  page asks `supply.playsNothing()` after a load; the tests build such a
+  stream with `listsNothing`.
+
 ## Checking a built gateway end to end
 
 Run the gateway on its own port with a scratch `data_dir` and `export_dir`; restarting it on
@@ -366,25 +399,6 @@ with the one on `main` after a change that registers or passes a new type.
   not offer one of those that misses more than 10 s of a period
   (`shortAlternatives` in `internal/presentation`). Player-test
   a change there with two audio tracks and two qualities of unequal length.
-- A change to when the player page reloads (`static/player/standstill.mjs`,
-  `recoverStall` in `playback.mjs`) needs a run in a real Chrome with a live
-  source that stops for a minute and comes back. Shaka holds the rate at 0
-  without a `waiting` event there and plays on by itself, and a reload plays
-  the last seconds again; the fake `Player` shows neither. It also needs a run
-  on a link slower than the stream that drops for 5, 15 and 45 s (a TCP proxy
-  that limits the total rate and holds everything during an outage): there
-  the page must show the spinner for every second the picture stands, and
-  load the channel once. Run it once more with the link dropping before the
-  first picture: the start still waits for `play()` then, and for Shaka's
-  stall and connection timeouts `downloadfailed` reports 7001 (aborted) and
-  1010, not the 1003 of the error that follows. A change to a limit on a
-  segment needs a run on a link under a fifth of the bitrate, where one
-  segment takes longer than 30 s.
-- ffmpeg's DASH muxer can end an audio track with a segment of one or two
-  frames (0.03 s; seen for an audio shorter than the video muxed with it).
-  Player-test a change to where an audio runs out (`audioEnd` in
-  `static/player/supply.mjs`) with such a track and with one whose last
-  segment is whole.
 - A manifest that lists as live (a live channel, and a live source that
   ended, until its VOD) lists nothing of a period while only its audio or
   only its video holds a segment, for the first 10 s stored, and then lists
@@ -395,12 +409,6 @@ with the one on `main` after a change that registers or passes a new type.
   holds more than 10 s itself. Both waits end at once for a period when a
   later period holds a segment of a Representation that does not follow:
   the period then lists what is stored.
-- A change to what a manifest names needs a player run with two
-  Representations in one AdaptationSet, one of them never stored. The unit
-  tests of the empty SegmentTimeline used one Representation per set, and a
-  second video Representation named that way was a variant Shaka 5.3.7 chose:
-  no picture, no error. A dynamic manifest now leaves it out beside a listed
-  sibling (`TestDynamicManifestLeavesOutAnUnstoredSibling`).
 - Time passing does not move an origin's window. An HLS source queues a
   missing segment again when it follows a stored one and the origin's
   playlist still lists it, also after a held pool dropped the expired task.

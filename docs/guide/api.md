@@ -4,14 +4,16 @@
 
 | Method | Path | Description |
 |--------|------|-------------|
+| `GET` | `/` | Landing page |
 | `GET` | `/healthz` | Health check |
 | `GET` | `/metrics` | Prometheus metrics |
 | `GET` | `/player/{channelID}` | Standalone browser player (no auth) |
+| `GET` | `/player-assets/*` | The player page's scripts and styles, and the bundled Shaka player |
 | `GET` | `/v1/channels/{channelID}/manifest.mpd` | DASH manifest (rewritten) |
 | `GET` | `/v1/channels/{channelID}/master.m3u8` | HLS multivariant playlist |
 | `GET` | `/v1/channels/{channelID}/media/{repID}.m3u8` | HLS media playlist for one representation |
 | `GET` | `/v1/channels/{channelID}/key/{keyID}` | AES-128 key proxy (passthrough HLS channels) |
-| `GET` | `/v1/channels/{channelID}/health` | Channel segment state (JSON) |
+| `GET` | `/v1/channels/{channelID}/health` | Channel segment state (JSON), see [What `health` says](output.md#what-health-says) |
 | `GET` | `/v1/channels/{channelID}/segments/{periodID}/{repID}/{segFile}` | Media segment (`.m4s`, `.ts`, `.vtt`); the period and representation are encoded as in [ADR-0005](../adr/0005-segment-urls-name-their-period.md) |
 | `GET` | `/v1/channels/{channelID}/init/{periodID}/{repID}.mp4` | Init segment (fMP4 only). With `enable_playready` on, the licence URL in its PlayReady `pssh` is the gateway's, as in the manifest; the stored file keeps the origin's |
 | `POST` | `/v1/channels/{channelID}/license/playready` | PlayReady license proxy |
@@ -19,7 +21,7 @@
 
 Endpoints that do not apply to a channel return 404 — see [Output formats](output.md). `health` is
 the exception: it answers 200 for any channel ID, with `running: false` when the channel is not
-running or does not exist. CORS is enabled on every public endpoint except `/healthz` and `/metrics`.
+running or does not exist. CORS is enabled on every public endpoint except `/`, `/healthz` and `/metrics`.
 
 `keyID` is the gateway's own identifier for a key server URI (a SHA-256 of it), resolved through a registry of URIs seen in that channel's own playlists. The key server URL is never accepted as a request parameter, which would turn the gateway into an open proxy.
 
@@ -32,6 +34,8 @@ credentials instead (`curl -u`), as in the examples below.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/admin/login` | Login page (no login required) |
+| `POST` | `/admin/login` | Sign in: starts this browser's session (no login required) |
+| `GET` | `/admin/admin.css` | The login page's stylesheet (no login required) |
 | `POST` | `/admin/logout` | End this browser's session |
 | `GET` | `/admin/` | Admin SPA |
 | `GET` | `/admin/api/channels` | List all channels |
@@ -106,6 +110,27 @@ Optional fields:
 | `forward_client_ip` | Pass `X-Forwarded-For` to the license server |
 | `history` | `all`, `limited` or `window`; left out or empty inherits the gateway's `store` history block (see [Bounded history](storage.md#bounded-history)) |
 | `history_max_age`, `history_max_bytes` | The limits of `limited`, as `168h` and `500GiB`; `limited` needs at least one that is not `0`, and a limit other than `0` with another mode is refused. `0` or empty = no limit |
+
+## Channel status
+
+Which request answers with the `status` object is under [Answers](#answers). Its fields:
+
+| Field | What it holds |
+|-------|---------------|
+| `id`, `source_url` | The channel and its source |
+| `running`, `stopped` | Whether it runs, and whether the operator stopped it: see [Stopped channels](#stopped-channels) |
+| `mode` | `live`, `static_ingesting`, `transitioning`, `vod` or `vod_failed`; empty for a channel that is not running |
+| `periods` | Per period, the number of segments `published`, `committed` and `expired` |
+| `progress` | See [Ingest progress](#ingest-progress); absent when the channel is not running |
+| `tracks` | The per-representation breakdown; absent until the first segment is indexed |
+| `source_status` | What the source says of its end: `origin_type` (`dynamic` or `static`) for DASH; for HLS, `ended_targets` of `poll_targets` playlists have ended |
+| `vod_warnings` | See [What a VOD serves](output.md#what-a-vod-serves-and-vod_warnings) |
+| `decrypt_warnings` | See [Warnings](dash-decrypt.md#warnings) |
+| `export` | The channel's most recent Export: see [The Export in the API](export.md#the-export-in-the-api) |
+| `disk`, `ingest_hold` | See [Disk use](#disk-use) |
+| `start_failure` | See [A failed start](#a-failed-start) |
+| `history` | The history the channel runs under: see [Bounded history](storage.md#bounded-history) |
+| `actions` | What the gateway would accept for the channel now, of `restart`, `stop`, `transition_to_vod`, `restore_to_live`, `export` and `add_keys` |
 
 ## Stopped channels
 
@@ -218,6 +243,8 @@ is deleted, and at what free space ingest resumes. Each held channel's detail ca
 "Ingest paused: low disk space" with the time the hold began, keeps its mode badge, and is not
 counted under "Problem" or listed under "Needs attention". The notice is hidden when the disk
 call fails.
+
+## A failed start
 
 A channel whose last start failed has a `start_failure` object in the same two status
 responses, and has none otherwise: `message` is the start's error (the text the admin API

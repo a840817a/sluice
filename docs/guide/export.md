@@ -158,7 +158,7 @@ cannot be detected, so the file can be shorter than the original.
 - Files are kept until deleted, and deleting a channel does not remove them, with or without its
   data: the admin page lists
   the Exports of removed channels so they can be deleted.
-- One Export runs at a time and the rest queue. While one is active, restart, restore-to-live and
+- One Export runs at a time and the rest queue. While one is active, restart, stop, restore-to-live and
   a config update that restarts the channel are refused with 409.
 - A gateway that is told to stop gives its HTTP requests up to 10 s to end, and Exports go on
   meanwhile. One still queued or running after that is marked `failed` (`gateway_restarted`) and

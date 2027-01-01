@@ -60,6 +60,13 @@ the VOD transition that failed (a checkpoint, a file that was not written) is no
 channel is started again, by a gateway restart or by restarting the channel: starting it does not
 repeat the step.
 
+**Segments without restart metadata.** A segment of an HLS source in MPEG-TS or WebVTT does not
+carry its own time: the gateway keeps it in a record beside the file. A segment file of such a
+source that has no record is left out of the VOD. The line is written at the transition and
+counted again when the channel is started.
+
+> `3 segment(s) in /data/my-channel/p0/v0 have no restart metadata and are left out of the VOD (first: segment 12)`
+
 **Up to the first hole.** A VOD serves one run of consecutive segment numbers (the oldest run) of
 each rendition, so a hole in its stored audio or video ends playback there. There is one warning
 for the DASH manifest and one per HLS playlist (renditions that end at the same place share a
@@ -107,8 +114,8 @@ where they are beside one another.
 values its source declared allow. When those offsets put all the audio and video the DASH manifest
 lists of a period before its start (audio and video that declare an offset of 100 s while their
 media starts at 0, beside a subtitle track that declares none), a player presents none of that
-audio and video: the gateway's player page requests no segment and shows its spinner. The
-files stay on disk.
+audio and video. When that leaves the playing audio and video with nothing listed, the gateway's
+player page says that the video has nothing to play. The files stay on disk.
 
 > `DASH manifest plays nothing of period "p0": the offsets the source declared put all the audio and video it lists before the period's start`
 
@@ -126,25 +133,3 @@ To manually trigger (e.g., when the origin doesn't signal end-of-stream):
 curl -u admin:changeme -X POST \
   http://localhost:8080/admin/api/channels/my-channel/transition-to-vod
 ```
-
-## What a browser or a CDN may keep
-
-| Response | `Cache-Control` |
-|---|---|
-| The admin and player pages | `no-cache`: asked for again on every visit, answered `304` when unchanged |
-| A page's own scripts and styles, by the URL the page names (`/player-assets/~<version>/…`, `/admin/~<version>/…`) | `max-age=31536000, immutable` (`public` for the player) |
-| The same files by a URL without the version | `no-cache` |
-| The bundled Shaka player | `public, max-age=31536000, immutable` |
-| Media and init segments | `public, max-age=3600` |
-| MPDs and playlists | `no-cache` |
-
-Pages, scripts, MPDs, playlists and JSON are sent with `Content-Encoding: gzip`
-to a client that accepts it, and carry `Vary: Accept-Encoding`. A live HLS
-playlist of a channel that keeps its whole history lists every segment and is
-fetched every few seconds: a day of 6 s segments is about 840 KB as it is and
-40 KB compressed.
-
-A viewer on a link slower than the stream is not cut off while it keeps taking
-data: a media response ends only when the client takes nothing for 30 s. A
-proxy in front of the gateway has to allow the same, or its own limit on a
-response decides.
