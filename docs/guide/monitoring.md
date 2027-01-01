@@ -41,7 +41,16 @@ Which series exist when: a channel that is **stopped** keeps `sluice_channel_sta
 
 All logs are JSON via `log/slog` to stdout. Key log events:
 
-- `watcher stopped, restarting` — origin unreachable, will retry with backoff
-- `fetch error` — segment download failed, requeuing
-- `segment validation failed` — invalid MP4 box structure, segment dropped
+- `watcher stopped, restarting` — a channel's watcher ended with an error, as when the source
+  cannot be read while it starts; it is started again after the backoff the line gives
+- `MPD poll failed`, `HLS playlist reload failed` — a later read of the source's manifest or
+  playlist failed; the watcher reads it again at its next poll
+- `fetch error` — a segment download failed; it is queued again, unless the origin answered 410,
+  the segment is out of retries or past its deadline, or a full queue drops it for more urgent
+  work
+- `track is unanswered; fetching one of its segments at a time` — a request of that track got
+  no byte for 5 s (see `fetch_workers` in [Configuration](configuration.md)); `track answers
+  again` follows when one of its requests ends without error
+- `segment validation failed` — the segment is not valid for its format (fMP4, MPEG-TS or
+  WebVTT) and is dropped
 - `segment write failed, requeueing` — disk error, segment will retry

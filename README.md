@@ -71,6 +71,9 @@ pin a release tag rather than `:latest` when that matters.
 The image ships its own `/etc/sluice/config.yaml`, so no config file has to be
 prepared. Everything else is optional tuning.
 
+**On Linux?** The container runs as uid 65532 and has to write to the two directories — see
+[Docker on Linux](docs/guide/deployment.md#docker-on-linux).
+
 **Using Podman?** That command needs different flags there — see
 [Podman](docs/guide/deployment.md#podman). For a service rather than a one-off container,
 `./deploy/install-quadlet.sh` installs and starts it.
@@ -131,7 +134,7 @@ disk in time. [Storage](docs/guide/storage.md) says how to bound it.
 | For | Read |
 |---|---|
 | Settings, environment variables, secrets, private CAs | [Configuration](docs/guide/configuration.md) |
-| Podman, systemd, Docker on Linux | [Deployment](docs/guide/deployment.md), [`deploy/`](deploy/README.md) |
+| Podman, systemd, Docker on Linux, caching in browsers and CDNs | [Deployment](docs/guide/deployment.md), [`deploy/`](deploy/README.md) |
 | Disk growth, history limits, low free space, files on disk | [Storage](docs/guide/storage.md) |
 | Which sources give DASH and HLS, what happens when a live stream ends | [Output formats and VOD](docs/guide/output.md) |
 | Endpoints, channel fields, status fields | [API](docs/guide/api.md) |
