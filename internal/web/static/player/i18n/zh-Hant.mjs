@@ -46,6 +46,7 @@ export default {
   // What the page tells the viewer about the stream
   audioOver: '這個音軌到這裡就結束了，請改選其他音軌',
   reconnecting: '正在重新連線…',
+  waitingForLive: '正在等待直播內容…',
   liveEnded: '直播已結束',
   noShaka: '此瀏覽器不支援 Shaka Player，請改用 Chrome 或 Edge。',
   channelNotFound: '找不到這個頻道，或頻道已停止。',

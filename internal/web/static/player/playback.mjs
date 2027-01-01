@@ -152,6 +152,9 @@ export function createPlayback({ player, video, source, onEvent,
   // out. Another one plays on from there. waitsFor is the rebufferingGoal in
   // force for a VOD.
   let audioOver = false;
+  // awaitsSource: the 2 s look at the standstill sets it to whether judge
+  // answered 'source'; clearWaiting sets it to false.
+  let awaitsSource = false;
   let waitsFor = VOD_STREAMING_CFG.rebufferingGoal;
   let publishedFace = null; // the face of the last state published
   const link = createLinkWatch({ now: () => clock.now() });
@@ -181,11 +184,13 @@ export function createPlayback({ player, video, source, onEvent,
     return (reloadHolds ? !wantsPlay : video.paused) ? 'play' : 'pause';
   }
   function state() {
+    const busy = !disposed && !failed && !!(mediaWaiting || buffering || waiting)
+      && !video.paused && !video.ended && !context.dragging();
     return {
       live, ready, liveEnded, face: face(),
       audioOver: !disposed && audioOver && !video.paused,
-      busy: !disposed && !failed && !!(mediaWaiting || buffering || waiting)
-        && !video.paused && !video.ended && !context.dragging(),
+      busy,
+      awaitsSource: busy && awaitsSource,
       // loading: nothing can play yet, because the first load or a reload is
       // under way. retrying: a load attempt failed and another one follows.
       loading: !disposed && !failed && ((starting && !ready) || reconnecting),
@@ -309,6 +314,7 @@ export function createPlayback({ player, video, source, onEvent,
   function clearWaiting() {
     waiting = false;
     mediaWaiting = false;
+    awaitsSource = false;
     publishState();
   }
   function clearBusy() { buffering = false; clearWaiting(); }
@@ -797,8 +803,8 @@ export function createPlayback({ player, video, source, onEvent,
           live, open: loaded && recoveryTimer === null, audioEnd: end,
           needs: live ? LIVE_STREAMING_CFG.rebufferingGoal : waitsFor,
         });
-        const over = verdict === 'audioOver';
-        if (over !== audioOver) { audioOver = over; publishState(); }
+        const over = verdict === 'audioOver', awaits = verdict === 'source';
+        if (over !== audioOver || awaits !== awaitsSource) { audioOver = over; awaitsSource = awaits; publishState(); }
         switch (verdict) {
           case 'link': if (!waiting) markWaiting(); break;
           case 'source': markWaiting(); break;

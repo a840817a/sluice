@@ -604,6 +604,60 @@ test('a live stream of which the audio or the video lists nothing more while the
   }
 });
 
+test('a live stream that waits for its source says so, and not while it is paused, once more is listed, or while the network is waited for', async t => {
+  const told = h => h.events.filter(e => e.type === 'state').at(-1).state.awaitsSource;
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  // Both lists end at 96 and are buffered to there.
+  h.video.currentTime = 94.4; listsApart(h, 'audio', 96, 96);
+  await h.clock.advance(3000);
+  assert.deepEqual([h.state().busy, h.state().awaitsSource, told(h)], [true, false, false], 'a wait of three seconds');
+  await h.clock.advance(8000);
+  assert.deepEqual([h.state().busy, h.state().awaitsSource, told(h)], [true, true, true], 'the whole source');
+  // The viewer holds the progress bar: the spinner is not shown, nor the words.
+  h.context.isDragging = true;
+  await h.clock.advance(2000);
+  assert.deepEqual([h.state().busy, h.state().awaitsSource, told(h)], [false, false, false], 'held');
+  h.context.isDragging = false;
+  await h.clock.advance(2000);
+  assert.deepEqual([h.state().busy, h.state().awaitsSource, told(h)], [true, true, true], 'let go');
+  // An unload pauses the element without a pause event.
+  h.video.paused = true;
+  await h.clock.advance(2000);
+  assert.deepEqual([h.state().awaitsSource, told(h)], [false, false], 'paused without an event');
+  h.video.paused = false;
+  await h.clock.advance(2000);
+  assert.deepEqual([h.state().awaitsSource, told(h)], [true, true]);
+  h.video.paused = true; h.video.emit('pause');
+  assert.deepEqual([h.state().awaitsSource, told(h)], [false, false], 'paused');
+  h.video.paused = false; h.video.emit('play');
+  await h.clock.advance(2000);
+  assert.deepEqual([h.state().awaitsSource, told(h)], [true, true], 'played again at the same place, after the next look');
+  // More is listed and not yet buffered: the next look does not answer 'source'.
+  listsApart(h, 'audio', 98, 98, 96); h.player.buffered.video = [{ start: 0, end: 96 }];
+  await h.clock.advance(2000);
+  assert.deepEqual([h.state().busy, h.state().awaitsSource, told(h)], [true, false, false], 'more is listed');
+
+  for (const type of ['audio', 'video']) {
+    const one = await harness(t, { live: true });
+    await one.playback.start(); await one.clock.advance(1000);
+    one.video.currentTime = 94.4;
+    for (let other = 100; other < 112; other += 2) { listsApart(one, type, 96, other); await one.clock.advance(2000); }
+    assert.deepEqual([one.state().busy, one.state().awaitsSource, told(one)], [true, true, true], `${type} alone`);
+    // The playhead moves: said no longer, before the next look.
+    one.video.currentTime += 1; one.video.emit('timeupdate');
+    assert.deepEqual([one.state().awaitsSource, told(one)], [false, false], `${type}: it plays on`);
+    // The video reports that it waits again, before a look at the standstill.
+    one.video.emit('waiting');
+    assert.deepEqual([one.state().busy, one.state().awaitsSource, told(one)], [true, false, false], `${type}: it waits anew`);
+  }
+
+  const owed = await standing(t, { live: true, ahead: 1 });
+  owed.player.request(SEGMENT, segmentRequest());
+  await owed.clock.advance(12000);
+  assert.deepEqual([owed.state().busy, owed.state().awaitsSource, owed.player.unloads], [true, false, 0], 'the network');
+});
+
 test('a viewer beyond what a live source makes is taken back once it makes more', async t => {
   const h = await harness(t, { live: true });
   await h.playback.start(); await h.clock.advance(1000);
@@ -1868,6 +1922,12 @@ test('the spinner shows while loading or stalled, with a line of text once a loa
   assert.deepEqual(writes, ['正在重新連線…']);
   state({});
   assert.deepEqual(seen(), [false, '']);
+  state({ busy: true });
+  assert.deepEqual(seen(), [true, '']);
+  state({ busy: true, awaitsSource: true });
+  assert.deepEqual(seen(), [true, '正在等待直播內容…']);
+  state({ loading: true, retrying: true, awaitsSource: true });
+  assert.deepEqual(seen(), [true, '正在重新連線…'], 'a load that is retried is said first');
   state({ busy: true });
   assert.deepEqual(seen(), [true, '']);
   // A pause leaves the spinner to the state that came with it: a reload goes on while paused.
@@ -6311,6 +6371,8 @@ test('a page whose audio ran out says to choose another, without a spinner that 
   assert.deepEqual(look(), [true, false, '']);
   state({ audioOver: true });
   assert.deepEqual(look(), [true, true, '這個音軌到這裡就結束了，請改選其他音軌'], 'also when nothing is being waited for');
+  state({ busy: true, audioOver: true, awaitsSource: true });
+  assert.deepEqual(look(), [true, true, '這個音軌到這裡就結束了，請改選其他音軌'], 'before the wait for a source');
   state({});
   assert.deepEqual(look(), [false, false, '']);
   assert.match(PLAYER_HTML, /#spinner\.still svg \{ display: none; \}/);
@@ -6500,6 +6562,12 @@ const SAMPLES = {
 const textsOf = catalogue => Object.entries(catalogue).flatMap(([key, value]) =>
   typeof value === 'function' ? SAMPLES[key].map(args => [key, value(...args), args]) : [[key, value, []]]);
 const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
+
+test('the wait for a live source has its sentence in the three languages', async () => {
+  const c = await loadCatalogues();
+  assert.deepEqual([c['zh-Hant'].waitingForLive, c.en.waitingForLive, c.ja.waitingForLive],
+    ['正在等待直播內容…', 'Waiting for the live stream…', 'ライブ配信を待っています…']);
+});
 
 test('the three catalogues have the same keys, and a key is a function in all three or in none, with the same parameters', async () => {
   const c = await loadCatalogues();
