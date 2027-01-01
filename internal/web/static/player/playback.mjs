@@ -153,7 +153,8 @@ export function createPlayback({ player, video, source, onEvent,
   // force for a VOD.
   let audioOver = false;
   // awaitsSource: the 2 s look at the standstill sets it to whether judge
-  // answered 'source'; clearWaiting sets it to false.
+  // answered 'source', and leaves it as it is when judge answered 'link';
+  // clearWaiting sets it to false.
   let awaitsSource = false;
   let waitsFor = VOD_STREAMING_CFG.rebufferingGoal;
   let publishedFace = null; // the face of the last state published
@@ -803,7 +804,8 @@ export function createPlayback({ player, video, source, onEvent,
           live, open: loaded && recoveryTimer === null, audioEnd: end,
           needs: live ? LIVE_STREAMING_CFG.rebufferingGoal : waitsFor,
         });
-        const over = verdict === 'audioOver', awaits = verdict === 'source';
+        const over = verdict === 'audioOver';
+        const awaits = verdict === 'link' ? awaitsSource : verdict === 'source';
         if (over !== audioOver || awaits !== awaitsSource) { audioOver = over; awaitsSource = awaits; publishState(); }
         switch (verdict) {
           case 'link': if (!waiting) markWaiting(); break;

@@ -658,6 +658,20 @@ test('a live stream that waits for its source says so, and not while it is pause
   assert.deepEqual([owed.state().busy, owed.state().awaitsSource, owed.player.unloads], [true, false, 0], 'the network');
 });
 
+test('the words of a live stream that waits for its source stay while a segment request is on its way', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 94.4; listsApart(h, 'audio', 96, 96);
+  await h.clock.advance(11000);
+  assert.equal(h.state().awaitsSource, true);
+  const from = h.events.length;
+  h.player.request(SEGMENT, segmentRequest());
+  await h.clock.advance(12000);
+  const told = h.events.slice(from).filter(e => e.type === 'state').map(e => e.state.awaitsSource);
+  assert.deepEqual([...new Set(told)], [true], 'said at every state published in six looks');
+  assert.deepEqual([h.state().busy, h.player.unloads], [true, 0]);
+});
+
 test('a viewer beyond what a live source makes is taken back once it makes more', async t => {
   const h = await harness(t, { live: true });
   await h.playback.start(); await h.clock.advance(1000);
