@@ -58,7 +58,15 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   progress. The requests in progress when it becomes unanswered continue, and
   `segment_timeout` is unchanged. A fixed limit of one request per
   Representation was rejected: with 4 workers and two tracks it would leave 2
-  workers unused.
+  workers unused. A request that ends without error is one whose whole body
+  was read, whatever becomes of the segment afterwards.
+- Until a Representation is unanswered, a fetch worker takes its segments as
+  any other's. When `fetch_workers` of its requests are in progress by then
+  and none gets a byte, they hold every worker until `segment_timeout` ends
+  them. Starting the segments of a Representation that has had no
+  request end without error one at a time was rejected: it would slow the
+  start of every channel, and needs a record of which Representations have
+  answered.
 - Finite work is not dropped when the queue is full, and pending work drains
   before a VOD is published.
 - When `channels.json` cannot be written, the configuration in memory does not

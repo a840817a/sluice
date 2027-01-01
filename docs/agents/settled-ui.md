@@ -130,7 +130,13 @@ the Japanese. These terms are fixed:
   picture and throws away what has arrived. A request that has not ended
   after ten minutes is forgotten (`linkwatch.mjs`). The stream is asked for
   again every 2 s. Only a standstill that the network does not
-  explain is reloaded.
+  explain is reloaded. The requests counted here are those Shaka makes
+  with its segment request type: a request for a manifest or a playlist is
+  not counted while it is on its way, when it fails or when it is answered
+  (`playback.mjs`). With the
+  server out of reach and no segment request made meanwhile, a live stream
+  that stands where its lists end shows the sentence of a stream waiting for
+  its source, by the rule above.
 - Choosing an audio other than the playing one on an HLS VOD whose load ended
   more than 10 s before its longest playlist loads the stream again at the
   same place, without a toast.
