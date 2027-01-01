@@ -115,7 +115,10 @@ the Japanese. These terms are fixed:
 - The spinner follows the playhead: it shows once playback that is meant to
   play has stood for 1 s, whatever the video reports, and goes when the
   playhead moves. Its line of text is empty except while a load is being
-  retried and when the playing audio of a VOD has run out.
+  retried, when the playing audio of a VOD has run out, and while a live
+  stream waits for its source (正在等待直播內容…): from the first look at the
+  standstill that finds nothing more listed, until a look finds more, the
+  playhead moves or the viewer pauses. A wait for the network has no words.
 - While a segment is on its way, or the server gives no answer, the page waits
   with the spinner and neither reloads nor gives up: a reload shows a black
   picture and throws away what has arrived. A request that has not ended

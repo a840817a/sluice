@@ -45,6 +45,7 @@ export default {
   // What the page tells the viewer about the stream
   audioOver: 'This audio track ends here. Choose another audio track.',
   reconnecting: 'Reconnecting…',
+  waitingForLive: 'Waiting for the live stream…',
   liveEnded: 'The live stream has ended',
   noShaka: 'This browser does not support Shaka Player. Please use Chrome or Edge.',
   channelNotFound: 'Channel not found, or it has stopped.',

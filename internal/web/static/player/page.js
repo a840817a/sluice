@@ -201,7 +201,8 @@ function renderPlaybackEvent(event) {
       // Written only when it changes: the line is a live region, and writing
       // the same words again would have them read out again.
       const statusText = playbackState.audioOver ? t('audioOver')
-        : playbackState.retrying ? t('reconnecting') : '';
+        : playbackState.retrying ? t('reconnecting')
+        : playbackState.awaitsSource ? t('waitingForLive') : '';
       if (spinnerMsg.textContent !== statusText) spinnerMsg.textContent = statusText;
       break;
     }
