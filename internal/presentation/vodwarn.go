@@ -4,16 +4,36 @@ import (
 	"fmt"
 
 	"github.com/a840817a/sluice/internal/index"
+	"github.com/a840817a/sluice/internal/manifest"
 	imdp "github.com/a840817a/sluice/internal/mpd"
 )
 
 // VODPlaybackWarnings is what an operator should know about what a VOD
 // channel plays of its source: where a hole ends playback short of what is
-// stored (VODCuts), then where its tracks do not cover the same time
+// stored (VODCuts), then the periods its DASH manifest plays nothing of
+// (vodUnplayed), then where its tracks do not cover the same time
 // (vodUneven), then the Representations it does not offer because nothing of
 // them is stored (vodUnstored). It is empty for a channel that is not VOD.
 func (g *Generator) VODPlaybackWarnings(ch Channel, snap index.Snapshot) []string {
-	return append(append(g.VODCuts(ch, snap), vodUneven(ch, snap)...), vodUnstored(ch, snap)...)
+	lines := append(g.VODCuts(ch, snap), g.vodUnplayed(ch, snap)...)
+	return append(append(lines, vodUneven(ch, snap)...), vodUnstored(ch, snap)...)
+}
+
+// vodUnplayed names, one line each, the periods of a VOD channel that
+// manifest.ServedVODUnplayed returns over the input Generator.DASH uses.
+func (g *Generator) vodUnplayed(ch Channel, snap index.Snapshot) []string {
+	if !ch.VOD {
+		return nil
+	}
+	p, cfg, err := g.dashInput(ch, snap)
+	if err != nil || p == nil {
+		return nil
+	}
+	var lines []string
+	for _, periodID := range manifest.ServedVODUnplayed(p, offered(ch, snap), cfg) {
+		lines = append(lines, fmt.Sprintf("DASH manifest plays nothing of period %q: the offsets the source declared put all the audio and video it lists before the period's start", periodID))
+	}
+	return lines
 }
 
 // vodUnstored names, one line each, the Representations the source of a VOD
