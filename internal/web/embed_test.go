@@ -679,6 +679,17 @@ func TestPointAtVersionRewritesOnlyOwnFiles(t *testing.T) {
 	}
 }
 
+// Each page declares an empty icon in its head, so a browser that shows it
+// does not ask for /favicon.ico, which the gateway has no route for.
+func TestPagesDeclareAnEmptyIcon(t *testing.T) {
+	for _, c := range siteCases() {
+		head, _, found := strings.Cut(pageBody(t, c), "</head>")
+		if !found || strings.Count(head, `<link rel="icon" href="data:,">`) != 1 {
+			t.Errorf("%s: the page's head does not hold the empty icon once", c.name)
+		}
+	}
+}
+
 func TestPathsThatNameNoFileAreNotFound(t *testing.T) {
 	for _, tc := range []struct {
 		h    http.Handler
