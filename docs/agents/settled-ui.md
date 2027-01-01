@@ -147,6 +147,11 @@ the Japanese. These terms are fixed:
   an answer stay.
 - A failed load shows one of five sentences by kind (`loadFailure`), without a
   retry button for Shaka errors 6000, 6001, 6002 and 6012.
+- A stream that is not live and is loaded, at the start or by a reload, with a
+  playing variant whose audio and video lists hold no segment fails at once
+  with 這部影片沒有可以播放的內容。, without a retry button, and is not
+  reloaded. Shaka requests nothing of such a stream and reports no error, so
+  the page would reload it for good. A live stream is not asked this.
 - Menus stay inside the player and scroll. They may cover the progress bar, and
   are fitted on open and on resize only.
 - `zh-Hans` and `zh-Hant` match by their base language when a subtitle preference

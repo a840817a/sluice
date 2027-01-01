@@ -57,6 +57,7 @@ export default {
   // Playback errors and recovery
   stallRecovery: '播放卡住，正在嘗試恢復…',
   loadFailed: '影片載入失敗，請稍後再試。',
+  nothingToPlay: '這部影片沒有可以播放的內容。',
   noDrm: '這個瀏覽器不支援這個頻道的內容保護（DRM），請換一個瀏覽器或裝置。',
   licenseFailed: '無法取得播放授權，請稍後再試。',
   noAnswer: '連不上伺服器，請檢查網路後再試。',

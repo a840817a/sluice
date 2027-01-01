@@ -56,6 +56,7 @@ export default {
   // Playback errors and recovery
   stallRecovery: 'Playback stalled. Trying to recover…',
   loadFailed: 'The video failed to load. Please try again later.',
+  nothingToPlay: 'This video has nothing to play.',
   noDrm: 'This browser does not support the content protection (DRM) this channel uses. Please try another browser or device.',
   licenseFailed: 'Could not get the playback license. Please try again later.',
   noAnswer: 'Cannot reach the server. Check your network and try again.',

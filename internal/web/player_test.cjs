@@ -614,6 +614,50 @@ function holed(h, { audio, video, buffered }) {
   h.player.buffered = Object.fromEntries(Object.entries(buffered).map(([type, [start, end]]) => [type, [{ start, end }]]));
 }
 
+// A VOD of which the playing variant lists nothing, as Shaka gives one whose
+// segments it all dropped while parsing.
+const NOTHING_TO_PLAY = '這部影片沒有可以播放的內容。';
+const listsNothing = h => holed(h, { audio: [], video: [], buffered: {} });
+const errors = h => h.events.filter(e => e.type === 'error');
+
+test('a VOD whose playing variant lists no segment says at once that it has nothing to play, and is not reloaded', async t => {
+  const h = await harness(t);
+  listsNothing(h);
+  await h.playback.start();
+  assert.deepEqual(errors(h), [{ type: 'error', message: NOTHING_TO_PLAY, detail: '', retry: false }]);
+  assert.deepEqual([h.state().ready, h.events.some(e => e.type === 'loaded')], [false, false]);
+  assert.deepEqual(await reloadsWithin(h, 125), []);
+  assert.deepEqual([toasts(h).length, errors(h).length], [0, 1]);
+});
+
+test('a VOD with a segment in one list, and a live stream with none, get no error from the load', async t => {
+  const vod = await harness(t);
+  holed(vod, { audio: [], video: twoSeconds(0, 2), buffered: {} });
+  await vod.playback.start();
+  assert.deepEqual([vod.state().ready, errors(vod)], [true, []]);
+  const live = await harness(t, { live: true });
+  listsNothing(live);
+  await live.playback.start();
+  assert.deepEqual([live.state().ready, errors(live)], [true, []]);
+});
+
+test('a VOD that lists nothing once it is loaded again says so, and is not reloaded after that', async t => {
+  const h = await harness(t);
+  holed(h, { audio: twoSeconds(0, 100), video: twoSeconds(0, 100), buffered: { audio: [0, 56], video: [0, 56] } });
+  h.player.loadHandler = async attempt => { if (attempt === 2) listsNothing(h); };
+  await h.playback.start(); await h.clock.advance(1000);
+  assert.deepEqual(errors(h), []);
+  h.video.currentTime = 50;
+  assert.equal((await reloadsWithin(h, 12)).length, 1);
+  assert.deepEqual(errors(h), [{ type: 'error', message: NOTHING_TO_PLAY, detail: '', retry: false }]);
+  const toasted = toasts(h).length;
+  assert.deepEqual(await reloadsWithin(h, 125), []);
+  // Something other than the page's own controls makes the element play.
+  h.video.paused = false;
+  assert.deepEqual(await reloadsWithin(h, 125), [], 'with the element playing');
+  assert.deepEqual([h.player.loads.length, toasts(h).length, errors(h).length], [2, toasted, 1]);
+});
+
 test('a live stream whose audio is listed again only beyond the video it has buffered is sought there, and reloaded if it stands there too', async t => {
   const h = await harness(t, { live: true });
   // The audio's list and buffer have a hole from 56 to 216. The video is
@@ -2737,14 +2781,35 @@ test('the supply says where the lists go on after a hole ahead of the playhead',
   assert.equal(h.warned().length, 0, 'what is not there is no failure');
 });
 
+test('the supply says whether the playing variant has nothing to play', async t => {
+  const h = await supplyOf(t);
+  const none = () => ({ segmentIndex: references() }), one = () => ({ segmentIndex: references([0, 2]) });
+  for (const [what, variant, want] of [
+    ['a variant without any segmentIndex', { video: {}, audio: {} }, false],
+    ['both lists empty', { video: none(), audio: none() }, true],
+    ['the video empty, the audio with a segment', { video: none(), audio: one() }, false],
+    ['the audio empty, the video with a segment', { video: one(), audio: none() }, false],
+    ['only a video list, empty', { video: none() }, true],
+  ]) {
+    h.player.manifest = { variants: [{ id: 7, ...variant }] };
+    assert.equal(h.supply.playsNothing(), want, what);
+  }
+  h.player.manifest = null;
+  assert.equal(h.supply.playsNothing(), false, 'no manifest');
+  h.player.tracks = [{ id: 2, active: false }, { id: 3, active: true }];
+  h.player.manifest = { variants: [{ id: 2, video: none(), audio: none() }, { id: 3, video: one(), audio: one() }] };
+  assert.equal(h.supply.playsNothing(), false, 'the playing variant, not the first of the manifest');
+  assert.equal(h.warned().length, 0, 'what is not there is no failure');
+});
+
 test('a read of the supply that throws answers that it cannot say, and is reported once until a load starts over', async t => {
   const h = await supplyOf(t);
   h.video.buffered = { length: 1, start() { throw new Error('buffered'); } };
   h.player.tracksError = new Error('tracks');
-  const ask = () => [h.supply.ahead(), h.supply.audioEnd(10), h.supply.listedEnd(), h.supply.resumesAt()];
+  const ask = () => [h.supply.ahead(), h.supply.audioEnd(10), h.supply.listedEnd(), h.supply.resumesAt(), h.supply.playsNothing()];
   const said = () => h.warned().map(c => [c.arguments[0], c.arguments[1].message]);
-  const once = [['[buffered ahead failed]', 'buffered'], ['[audio end failed]', 'tracks'], ['[listed end failed]', 'tracks'], ['[resumes at failed]', 'tracks']];
-  for (let i = 0; i < 3; i++) assert.deepEqual(ask(), [0, null, null, null]);
+  const once = [['[buffered ahead failed]', 'buffered'], ['[audio end failed]', 'tracks'], ['[listed end failed]', 'tracks'], ['[resumes at failed]', 'tracks'], ['[plays nothing failed]', 'tracks']];
+  for (let i = 0; i < 3; i++) assert.deepEqual(ask(), [0, null, null, null, false]);
   assert.deepEqual(said(), once);
   h.supply.unloaded();
   ask(); ask();

@@ -1,8 +1,9 @@
 // What there is to play around the playhead: what is buffered ahead of it,
 // and what Shaka and the stream say of the rest. Each question is answered
 // from the player and the video as they are now. A read that throws is
-// answered as when there is nothing to say (0 for ahead, null for the others)
-// and reported on the console, once per question until unloaded() is called.
+// answered as when there is nothing to say (0 for ahead, false for
+// playsNothing, null for the others) and reported on the console, once per
+// question until unloaded() is called.
 
 // A list goes on only after a hole when its next segment, the first that ends
 // more than this after what the playhead has of it, also starts more than this
@@ -38,6 +39,14 @@ export function createSupply({ player, video }) {
         if (ranges.start(i) <= at + 0.1 && ranges.end(i) >= at) return ranges.end(i) - at;
       }
       return 0;
+    }),
+    // Looks at the segment lists of the playing variant's video and audio.
+    // true when it has at least one and every one it has holds no segment;
+    // false with no list and when no variant is playing.
+    playsNothing: () => answer('plays nothing', false, () => {
+      const variant = playing();
+      const lists = ['video', 'audio'].map(type => variant?.[type]?.segmentIndex).filter(Boolean);
+      return lists.length > 0 && lists.every(list => [...list].length === 0);
     }),
     // Where the playing audio runs out: where what is buffered of it ends, when
     // its next segment starts more than shortBy seconds later, or there is
