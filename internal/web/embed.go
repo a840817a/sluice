@@ -97,6 +97,12 @@ func (s *site) own(name string) bool {
 	return (strings.HasPrefix(name, s.bundle) || strings.HasPrefix(name, sharedDir)) && name != s.page
 }
 
+// serves reports whether the site's mount answers for name: a file of its
+// bundle, of shared/ or of vendor/.
+func (s *site) serves(name string) bool {
+	return strings.HasPrefix(name, s.bundle) || strings.HasPrefix(name, sharedDir) || strings.HasPrefix(name, vendorDir)
+}
+
 // url is the versioned URL of one of the site's own files: the version,
 // then the file's path below static/.
 func (s *site) url(name string) string {
@@ -137,7 +143,8 @@ func (s *site) pointAtVersion(names []string, bodies map[string][]byte) []byte {
 }
 
 // serve answers a request for what is at path below the site's mount. After a
-// version, path is relative to static/; without one, to the site's root.
+// version, path is relative to static/; without one, to the site's root. A
+// name the mount does not answer for (serves) is not found.
 func (s *site) serve(w http.ResponseWriter, r *http.Request, path string) {
 	path = strings.TrimPrefix(path, "/")
 	name, current := s.root+path, false
@@ -145,6 +152,10 @@ func (s *site) serve(w http.ResponseWriter, r *http.Request, path string) {
 	// file, and is told to ask again next time.
 	if version, rest, ok := strings.Cut(path, "/"); ok && strings.HasPrefix(version, "~") {
 		name, current = rest, version == "~"+s.version
+	}
+	if !s.serves(name) {
+		http.NotFound(w, r)
+		return
 	}
 	serveFile(w, r, name, s.public, current && s.own(name))
 }

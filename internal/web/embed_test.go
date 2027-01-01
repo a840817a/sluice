@@ -338,30 +338,50 @@ func TestSameFileByVersionedPlainAndStaleURL(t *testing.T) {
 	}
 }
 
-// Below a version a path is relative to static/, so under either mount it can
-// name a file the site does not own: its page, or a file of the other site.
-// Such a file is to be asked for again even under the current version, a
-// vendor file aside, which is kept for good by its name.
+// Below a version a path is relative to static/, so under the admin mount it
+// can name the admin page, which is in the site's bundle and is not one of its
+// own files. It is to be asked for again even under the current version.
 func TestCurrentVersionKeepsOnlyOwnFilesForGood(t *testing.T) {
-	cases := []struct {
-		c    siteCase
-		file string
-	}{
-		{siteCases()[0], "admin/index.html"},
-		{siteCases()[0], "player/page.js"},
-		{siteCases()[1], "player.html"},
-		{siteCases()[1], "admin/js/main.js"},
+	c := siteCases()[0]
+	rec := do(c.handler, http.MethodGet, c.versioned(c.pageName))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
 	}
-	for _, tc := range cases {
-		t.Run(tc.c.name+"/"+tc.file, func(t *testing.T) {
-			rec := do(tc.c.handler, http.MethodGet, tc.c.versioned(tc.file))
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d", rec.Code)
-			}
-			if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
-				t.Errorf("Cache-Control = %q, want no-cache", cc)
-			}
-		})
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", cc)
+	}
+}
+
+// A mount serves the files of its site's bundle, of shared/ and of vendor/.
+// A path that names another embedded file, the other site's or the player's
+// page, is not found: by the current version, by a stale one, or by none.
+func TestAMountServesItsBundleSharedAndVendorOnly(t *testing.T) {
+	adminCase, playerCase := siteCases()[0], siteCases()[1]
+	for _, tc := range []struct {
+		h    http.Handler
+		path string
+		want int
+	}{
+		{adminCase.handler, adminCase.versioned("player/page.js"), http.StatusNotFound},
+		{adminCase.handler, adminCase.versioned("player.html"), http.StatusNotFound},
+		{adminCase.handler, "/admin/" + staleVersion + "/player/page.js", http.StatusNotFound},
+		{playerCase.handler, playerCase.versioned("admin/js/main.js"), http.StatusNotFound},
+		{playerCase.handler, playerCase.versioned("admin/index.html"), http.StatusNotFound},
+		{playerCase.handler, playerCase.versioned("admin/admin.css"), http.StatusNotFound},
+		{playerCase.handler, playerCase.versioned("player.html"), http.StatusNotFound},
+		{playerCase.handler, "/player-assets/" + staleVersion + "/admin/js/main.js", http.StatusNotFound},
+		{playerCase.handler, "/player-assets/admin/js/main.js", http.StatusNotFound},
+		{playerCase.handler, "/player-assets/player.html", http.StatusNotFound},
+		{adminCase.handler, adminCase.versioned("admin/js/main.js"), http.StatusOK},
+		{adminCase.handler, adminCase.versioned("shared/lang.mjs"), http.StatusOK},
+		{adminCase.handler, adminCase.versioned(strings.TrimPrefix(vendorScript, "/player-assets/")), http.StatusOK},
+		{playerCase.handler, playerCase.versioned("player/page.js"), http.StatusOK},
+		{playerCase.handler, playerCase.versioned("shared/lang.mjs"), http.StatusOK},
+		{playerCase.handler, vendorScript, http.StatusOK},
+	} {
+		if rec := do(tc.h, http.MethodGet, tc.path); rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.path, rec.Code, tc.want)
+		}
 	}
 }
 

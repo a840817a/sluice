@@ -141,6 +141,9 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   still costs a request on each visit.
 - An old version in a URL still gets the current file, to be asked for again:
   a page left open across an upgrade keeps working.
+- A mount serves the files of its site's bundle, of `shared/` and of
+  `vendor/`, and answers 404 for any other embedded file: `/player-assets/`
+  for the admin's files and the player's page, `/admin/` for the player's.
 - A page preloads every module among its own files. A test follows the
   imports, so a module that nothing imports fails it.
 - A stored media file is given up when the client takes less than one write
