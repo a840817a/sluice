@@ -59,7 +59,9 @@ origin:
 worker:
   fetch_workers: 4                 # Parallel download workers per channel; a track whose
                                    # request gets no byte for 5 s then starts one request
-                                   # at a time until one of its requests succeeds
+                                   # at a time until one of its requests succeeds, and
+                                   # starts it while such tracks together have fewer than
+                                   # fetch_workers - 1 (at least 1) requests in progress
   max_retries_static: 5            # Max fetch retries (live and static alike)
   max_segment_bytes: 134217728     # Per-segment memory ceiling; 0 = 128 MiB default
   segment_timeout: "30s"           # Whole-download limit per segment, body included
