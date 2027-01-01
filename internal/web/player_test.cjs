@@ -5604,6 +5604,61 @@ test('an audio chosen while it plays and then loaded again does not cut the VOD,
   assert.deepEqual([better.player.range.end, playing(better), better.player.loads.length], [80, [2, 90], 3]);
 });
 
+test('the choice of another audio on a VOD that its load cut short asks for a reload', async t => {
+  const h = await unevenPref(t, [30, 60], { want: null });
+  h.player.playlists.video = 60;
+  await h.load();
+  assert.equal(h.player.range.end, 30);
+  assert.equal(h.pref.chooseAudio('no|such|track#1'), false);
+  assert.equal(h.pref.chooseAudio(idOf(h, '英文')), true, 'the track that plays');
+  assert.equal(h.pref.chooseAudio(idOf(h, '日文')), 'reload');
+  await h.load();
+  assert.equal(h.player.range.end, 60);
+  assert.equal(h.pref.chooseAudio(idOf(h, '英文')), true, 'the load was not cut');
+  for (const [name, audio, flags] of [['not cut', [60, 60], {}], ['live', [30, 60], { live: true }]]) {
+    const other = await unevenPref(t, audio, { want: null, flags });
+    other.player.playlists.video = 60;
+    await other.load();
+    assert.equal(other.pref.chooseAudio(idOf(other, '日文')), true, name);
+  }
+});
+
+test('whether a VOD is cut short is what the last load of the call says', async t => {
+  for (const [name, video, audio, loads, end, want] of [
+    ['whole on the second load', 60, [60, 20], 2, 60, true],
+    ['cut on the second load', 60, [30, 20], 2, 30, 'reload'],
+    ['cut on the third load', 60, [10, 40], 3, 40, 'reload'],
+    ['only the second load lists the longest playlist', 40, [60, 20], 2, 40, 'reload'],
+  ]) {
+    const h = await unevenPref(t, audio);
+    h.player.playlists.video = video;
+    await h.load();
+    assert.deepEqual([h.player.loads.length, h.player.range.end], [loads, end], name);
+    const other = h.pref.view().sections.find(section => section.key === 'audio').items.find(item => !item.checked);
+    assert.equal(h.pref.chooseAudio(other.id), want, name);
+  }
+});
+
+test('choosing another audio on a VOD that its load cut short loads it again at the same place, without a message', async t => {
+  for (const paused of [false, true]) {
+    const h = await uneven(t, [30, 60], { want: null, video: 60 }), what = paused ? 'paused' : 'playing';
+    await h.playback.start();
+    assert.equal(h.player.range.end, 30);
+    h.video.currentTime = 20;
+    if (paused) h.video.pause();
+    h.playback.chooseAudio(idOf(h, '日文'));
+    await h.clock.advance(1000);
+    assert.deepEqual([h.player.loads.length, h.player.loads.at(-1).start, h.player.range.end, playing(h), h.video.paused],
+      [2, 20, 60, [1, 90], paused], what);
+    assert.equal(toasts(h).length, 0, what);
+  }
+  const whole = await uneven(t, [60, 60], { want: null, video: 60 });
+  await whole.playback.start();
+  whole.playback.chooseAudio(idOf(whole, '日文'));
+  await whole.clock.advance(1000);
+  assert.deepEqual([whole.player.loads.length, playing(whole)], [1, [1, 90]]);
+});
+
 test('what live playlists list before a channel turned VOD does not count against the VOD', async t => {
   const h = await uneven(t, [80, 80]);
   await h.playback.start();

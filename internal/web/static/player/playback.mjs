@@ -889,12 +889,16 @@ export function createPlayback({ player, video, source, onEvent,
     publishQuality();
   }
   // key is an audio track's row key (see audioKeys). A pinned height is put back
-  // in case Shaka moved it with the audio.
+  // in case Shaka moved it with the audio. On the answer 'reload' the stream is
+  // loaded again at the same place, without a toast.
   function chooseAudio(key) {
-    if (disposed || !tracks.chooseAudio(key)) return;
+    if (disposed) return;
+    const taken = tracks.chooseAudio(key);
+    if (!taken) return;
     quality.tracksChanged();
     publishQuality();
     publishTracks();
+    if (taken === 'reload') recover({ preserveTime: video.currentTime, showAutoplayHint: true }, null, true);
   }
   // id is a text track's id, or null for off.
   function chooseText(id) {

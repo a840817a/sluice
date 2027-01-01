@@ -131,6 +131,9 @@ the Japanese. These terms are fixed:
   after ten minutes is forgotten (`linkwatch.mjs`). The stream is asked for
   again every 2 s. Only a standstill that the network does not
   explain is reloaded.
+- Choosing an audio other than the playing one on an HLS VOD whose load ended
+  more than 10 s before its longest playlist loads the stream again at the
+  same place, without a toast.
 - A VOD waits for 10 s ahead before it plays on, on a slow link too.
 - One segment may take as long as the link needs: the page sets no limit on a
   request, and the gateway none on a client that keeps taking data (either
