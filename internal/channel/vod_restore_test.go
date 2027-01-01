@@ -195,3 +195,76 @@ func TestVODPublicationsLogTheManifestWarnings(t *testing.T) {
 		t.Errorf("vod_warnings = %q, want the origin MPD not saved", got)
 	}
 }
+
+// An HLS channel restored in VOD names, per directory, the stored segments
+// that have no sidecar record, here in two directories; with none there is no
+// such line.
+func TestRestoredHLSVODRecordsSegmentsWithoutRestartMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		unrecorded bool
+	}{
+		{"one segment without a record", true},
+		{"every segment recorded", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dirs []string
+			rt, _ := restoredVOD(t, Config{SourceType: SourceHLS}, func(dataDir string) {
+				for _, repID := range []string{"v0", "v1"} {
+					loc := store.RepLocation{DataDir: dataDir, ChannelID: "ch", PeriodID: "p0", MediaType: "video", ASID: "0", RepID: repID}
+					dirs = append(dirs, loc.Dir())
+					seedRecorded(t, loc, tc.unrecorded)
+				}
+			})
+			if rt.Mode() != ModeVOD {
+				t.Fatalf("mode = %v, want VOD", rt.Mode())
+			}
+			var want []string
+			if tc.unrecorded {
+				for _, dir := range dirs {
+					want = append(want, "1 segment(s) in "+dir+" have no restart metadata and are left out of the VOD (first: segment 3)")
+				}
+			}
+			if got := buildStatus(rt).VODWarnings; !slices.Equal(got, want) {
+				t.Errorf("vod_warnings = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// seedRecorded stores MPEG-TS segments 1 and 2 at loc with their records and,
+// with unrecorded, segment 3 without one.
+func seedRecorded(t *testing.T, loc store.RepLocation, unrecorded bool) {
+	t.Helper()
+	for n := uint64(1); n <= 2; n++ {
+		if _, err := loc.WriteSegment(n, store.ExtTS, []byte("segment")); err != nil {
+			t.Fatal(err)
+		}
+		if err := loc.AppendRecord(store.SegmentMeta{SegNo: n, StartPTS: int64(n-1) * 90_000, EndPTS: int64(n) * 90_000, Timescale: 90_000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if unrecorded {
+		if _, err := loc.WriteSegment(3, store.ExtTS, []byte("segment")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A DASH source does not persist segment metadata, so a restore records no
+// line about a segment file without a record.
+func TestRestoredDASHVODSaysNothingOfRestartMetadata(t *testing.T) {
+	rt, _ := restoredVOD(t, Config{}, func(dataDir string) {
+		seedClearPeriod(t, dataDir, "ch", "p")
+		loc := store.RepLocation{DataDir: dataDir, ChannelID: "ch", PeriodID: "p", MediaType: "text", ASID: "2", RepID: "s"}
+		if _, err := loc.WriteSegment(1, store.ExtVTT, []byte("segment")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if rt.Mode() != ModeVOD {
+		t.Fatalf("mode = %v, want VOD", rt.Mode())
+	}
+	if got := buildStatus(rt).VODWarnings; len(got) != 0 {
+		t.Errorf("vod_warnings = %q, want none", got)
+	}
+}

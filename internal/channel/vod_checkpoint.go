@@ -2,6 +2,7 @@ package channel
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -57,7 +58,7 @@ func (v vodAsset) checkpointMedia(rt *channelRuntime) []string {
 					// status poll carries every warning, and a large stray
 					// history would otherwise flood it.
 					if len(unplaced) > 0 {
-						warnings = append(warnings, fmt.Sprintf("%d segment(s) in %s have no restart metadata and are left out of the VOD (first: segment %d)", len(unplaced), loc.Dir(), unplaced[0]))
+						warnings = append(warnings, unplacedWarning(loc, unplaced))
 					}
 				}
 			}
@@ -71,6 +72,44 @@ func (v vodAsset) checkpointMedia(rt *channelRuntime) []string {
 	for _, dir := range []string{v.dir(rt.ID), v.dataDir} {
 		if err := store.SyncDir(dir); err != nil {
 			warnings = append(warnings, fmt.Sprintf("sync %s: %v", dir, err))
+		}
+	}
+	return warnings
+}
+
+// unplacedWarning is the VOD warning about the segments unplaced, ascending and
+// not empty, of the representation at loc, which have no record.
+func unplacedWarning(loc store.RepLocation, unplaced []uint64) string {
+	return fmt.Sprintf("%d segment(s) in %s have no restart metadata and are left out of the VOD (first: segment %d)", len(unplaced), loc.Dir(), unplaced[0])
+}
+
+// unplacedWarnings asks, for a source that persists segment metadata,
+// store.RepLocation.Unplaced of each representation directory, and returns one
+// unplacedWarning per directory it names a segment of, in store.ScanChannel's
+// order. It writes nothing. An error from
+// the scan or from Unplaced is logged and adds no line.
+func (v vodAsset) unplacedWarnings(rt *channelRuntime) []string {
+	if !rt.Source.PersistsSegmentMeta() {
+		return nil
+	}
+	periods, err := store.ScanChannel(v.dataDir, rt.ID)
+	if err != nil {
+		slog.Warn("VOD restore: restart metadata not checked", "channel", rt.ID, "err", err)
+		return nil
+	}
+	var warnings []string
+	for _, p := range periods {
+		for _, as := range p.AdaptationSets {
+			for _, loc := range as.Reps {
+				unplaced, err := loc.Unplaced()
+				if err != nil {
+					slog.Warn("VOD restore: restart metadata not checked", "channel", rt.ID, "err", err)
+					continue
+				}
+				if len(unplaced) > 0 {
+					warnings = append(warnings, unplacedWarning(loc, unplaced))
+				}
+			}
 		}
 	}
 	return warnings

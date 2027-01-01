@@ -144,3 +144,39 @@ func TestRepFilesListsSegmentsOnly(t *testing.T) {
 		t.Errorf("RepFiles on a missing directory = %v, %v; want nothing", none, err)
 	}
 }
+
+// Unplaced reports the MPEG-TS segment files that have no record, ascending,
+// and not an fMP4 one, which a rebuild times itself.
+func TestUnplaced(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		files    map[uint64]string
+		recorded []uint64
+		want     []uint64
+	}{
+		{"MPEG-TS, some recorded", map[uint64]string{1: ExtTS, 2: ExtTS, 3: ExtTS, 10: ExtTS}, []uint64{2}, []uint64{1, 3, 10}},
+		{"fMP4 without a record", map[uint64]string{1: ExtFMP4, 2: ExtTS}, nil, []uint64{2}},
+		{"no segment files", nil, []uint64{1}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := RepLocation{DataDir: t.TempDir(), ChannelID: "ch", PeriodID: "0", MediaType: "video", ASID: "0", RepID: "r0"}
+			for n, ext := range tc.files {
+				if _, err := l.WriteSegment(n, ext, []byte("x")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, n := range tc.recorded {
+				if err := l.AppendRecord(SegmentMeta{SegNo: n}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := l.Unplaced()
+			if err != nil {
+				t.Fatalf("Unplaced: %v", err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("Unplaced = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -114,7 +114,7 @@ A channel the operator took offline: it has no runtime, so ingest, retention, re
 _Avoid_: Paused, disabled, offline (as a noun for the state)
 
 **VOD warning**:
-A line in the channel status that names a step of the VOD transition that failed, or something stored or declared by the source that the VOD does not play. It goes away when what it names is no longer so.
+A line in the channel status that names a step of the VOD transition that failed, or something stored or declared by the source that the VOD does not play. A line about what the VOD does not play goes away when that is no longer so. A line about a failed step stays until a later publication does the step, or until the channel is started again, as a gateway restart and the restart action do: starting it does not repeat the step and drops the line.
 _Avoid_: Error, VOD failed (the mode)
 
 **Ingest hold**:
