@@ -9,7 +9,7 @@ the [end of this page](#what-a-browser-or-a-cdn-may-keep). The files this page n
 ## Podman
 
 ```bash
-./deploy/install-quadlet.sh          # or: ./deploy/install-quadlet.sh 0.4.0
+./deploy/install-quadlet.sh          # or: ./deploy/install-quadlet.sh 0.5.0
 ```
 
 Installs [`deploy/sluice.container`](../../deploy/sluice.container) as a systemd
