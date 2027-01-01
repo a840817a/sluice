@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -238,6 +239,37 @@ func TestProxyPassesLicenseServerResponseThrough(t *testing.T) {
 	}
 	if got := w.Header().Get("X-License-Reason"); got != "no-subscription" {
 		t.Errorf("X-License-Reason = %q, want it passed through", got)
+	}
+}
+
+// The three CORS headers the gateway sets on its public routes are not copied
+// from the licence server's answer, whatever their spelling; the answer's
+// other Access-Control headers are.
+func TestProxyLeavesTheGatewaysCORSHeadersAlone(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["access-control-allow-origin"] = []string{"https://player.example"}
+		w.Header().Set("Access-Control-Allow-Methods", "POST")
+		w.Header().Set("Access-Control-Allow-Headers", "X-Upstream")
+		w.Header().Set("Access-Control-Expose-Headers", "X-License-Reason")
+		w.Header().Set("Access-Control-Max-Age", "600")
+	}))
+	t.Cleanup(up.Close)
+	p := NewProxy(up.URL, nil, false)
+
+	w := httptest.NewRecorder()
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	p.Handler()(w, httptest.NewRequest(http.MethodPost, "/license", strings.NewReader("c")))
+
+	for name, want := range map[string][]string{
+		"Access-Control-Allow-Origin":   {"*"},
+		"Access-Control-Allow-Methods":  nil,
+		"Access-Control-Allow-Headers":  nil,
+		"Access-Control-Expose-Headers": {"X-License-Reason"},
+		"Access-Control-Max-Age":        {"600"},
+	} {
+		if got := w.Header().Values(name); !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
 	}
 }
 
