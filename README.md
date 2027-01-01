@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sluice-mark-dark.svg">
+  <img src="docs/assets/sluice-mark.svg" alt="" width="56" height="56">
+</picture>
+
 # Sluice
 
 A DASH and HLS live stream gateway that ingests from an origin, caches segments locally, rewrites manifests and playlists with gateway URLs, and serves playback-ready streams to clients. Supports live-to-VOD transitions, multi-CDN fallback, DRM license proxying, AES-128 key brokering, and multi-channel management.

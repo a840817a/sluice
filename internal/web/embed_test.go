@@ -3,7 +3,11 @@ package web
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"image"
+	"image/color"
+	"image/png"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -679,14 +683,78 @@ func TestPointAtVersionRewritesOnlyOwnFiles(t *testing.T) {
 	}
 }
 
-// Each page declares an empty icon in its head, so a browser that shows it
-// does not ask for /favicon.ico, which the gateway has no route for.
-func TestPagesDeclareAnEmptyIcon(t *testing.T) {
+// markPath is the mark on a grid of 24: a square with corners of radius 6, a
+// slot of height 3 from the right edge below the top 6 and one from the left
+// edge above the bottom 6.
+const markPath = "M6 0h12a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6zM24 6H7.5a1.5 1.5 0 0 0 0 3H24zM0 15h16.5a1.5 1.5 0 0 1 0 3H0z"
+
+var (
+	iconLink  = regexp.MustCompile(`<link rel="icon"[^>]*>`)
+	iconPNG   = regexp.MustCompile(`^<link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,([^"]+)">$`)
+	iconSVG   = regexp.MustCompile(`^<link rel="icon" type="image/svg\+xml" href="data:image/svg\+xml,([^"]+)">$`)
+	iconPath  = regexp.MustCompile(`<path fill-rule='evenodd' d='([^']+)'/>`)
+	brandMark = regexp.MustCompile(`<span class="brand-mark" aria-hidden="true">\s*<svg width="28" height="28" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="([^"]+)"/></svg>`)
+)
+
+// The head of the admin page and of the player holds the same two icon
+// links: a PNG of 32 by 32 pixels, then an SVG. The PNG is opaque in the
+// accent colour at a point of each bar and of each side of the mark, and
+// transparent at a point of each slot and at two corners. The SVG's path and
+// the one the admin page draws in its top bar are markPath.
+func TestPagesDeclareTheMarkAsTheirIcon(t *testing.T) {
+	var links []string
 	for _, c := range siteCases() {
 		head, _, found := strings.Cut(pageBody(t, c), "</head>")
-		if !found || strings.Count(head, `<link rel="icon" href="data:,">`) != 1 {
-			t.Errorf("%s: the page's head does not hold the empty icon once", c.name)
+		got := iconLink.FindAllString(head, -1)
+		if !found || len(got) != 2 {
+			t.Fatalf("%s: the page's head holds %d icon links, want 2", c.name, len(got))
 		}
+		if links == nil {
+			links = got
+		} else if got[0] != links[0] || got[1] != links[1] {
+			t.Errorf("%s: the icon links differ from the admin page's", c.name)
+		}
+	}
+
+	m := iconPNG.FindStringSubmatch(links[0])
+	if m == nil {
+		t.Fatalf("the first icon link is not the PNG: %s", links[0])
+	}
+	raw, err := base64.StdEncoding.DecodeString(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 32 || b.Dy() != 32 {
+		t.Fatalf("the PNG is %d by %d", b.Dx(), b.Dy())
+	}
+	accent := color.NRGBA{R: 0x38, G: 0xbd, B: 0xf8, A: 0xff}
+	for _, p := range []image.Point{{16, 4}, {4, 10}, {16, 16}, {28, 22}, {16, 28}} {
+		if got := color.NRGBAModel.Convert(img.At(p.X, p.Y)); got != accent {
+			t.Errorf("PNG at %v = %v, want the accent colour", p, got)
+		}
+	}
+	for _, p := range []image.Point{{24, 10}, {8, 22}, {0, 0}, {31, 31}} {
+		if _, _, _, a := img.At(p.X, p.Y).RGBA(); a != 0 {
+			t.Errorf("PNG at %v has alpha %d, want 0", p, a)
+		}
+	}
+
+	m = iconSVG.FindStringSubmatch(links[1])
+	if m == nil {
+		t.Fatalf("the second icon link is not the SVG: %s", links[1])
+	}
+	svg, err := url.PathUnescape(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	inIcon := iconPath.FindStringSubmatch(svg)
+	inBar := brandMark.FindStringSubmatch(pageBody(t, siteCases()[0]))
+	if inIcon == nil || inBar == nil || inIcon[1] != markPath || inBar[1] != markPath {
+		t.Errorf("the icon's path or the top bar's is not markPath:\n%v\n%v", inIcon, inBar)
 	}
 }
 
