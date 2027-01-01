@@ -319,6 +319,14 @@ export function createPlayback({ player, video, source, onEvent,
     publishState();
   }
   function clearBusy() { buffering = false; clearWaiting(); }
+  // Whether what the player has just loaded is not live and supply.playsNothing()
+  // is true: the page then fails with the sentence nothingToPlay and no retry
+  // button. Both callers ask it before loadEnded, which sets loaded.
+  function nothingToPlay() {
+    if (playerIsLive() || !supply.playsNothing()) return false;
+    fail(t('nothingToPlay'), '', false);
+    return true;
+  }
   function fail(message, detail = '', retry = true) {
     failed = true;
     reloadHolds = false;
@@ -623,6 +631,7 @@ export function createPlayback({ player, video, source, onEvent,
       player.configure({ drm: { servers: sourceInfo.drmServers } });
       await tracks.load(() => loadWithRetry(preserveTime));
       checkAlive();
+      if (nothingToPlay()) return true;
       loadEnded(false);
       standstill.restart();
       if (wasLive && !live) {
@@ -804,6 +813,7 @@ export function createPlayback({ player, video, source, onEvent,
       installListeners();
       await tracks.load(() => loadWithRetry());
       checkAlive();
+      if (nothingToPlay()) return;
       ready = true;
       loadEnded(true);
       if (live) scheduleInitialResync();
