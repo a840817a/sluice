@@ -59,7 +59,10 @@ type OriginConfig struct {
 }
 
 type WorkerConfig struct {
-	// 每個 channel 的 fetch worker 數量
+	// 每個 channel 的 fetch worker 數量。某個 Representation 的請求 5 秒沒有收到
+	// 任何位元組後，到它有一個請求無誤結束為止：它沒有進行中的請求，而且這類
+	// Representation 合計進行中的請求少於 max(1, fetch_workers-1) 時，worker
+	// 才會再取它的下一個分段。
 	FetchWorkers int `yaml:"fetch_workers"`
 	// 分段下載失敗後的最多重試次數。名稱沿用歷史，實際上 live 與 static
 	// 兩種來源的 requeue 都套用這個上限。

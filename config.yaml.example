@@ -53,7 +53,9 @@ origin:
   #     不在這裡設定。
 
 worker:
-  # 每個 channel 的並行下載 worker 數量
+  # 每個 channel 的並行下載 worker 數量。某條軌的請求 5 秒沒有收到任何位元組後，
+  # 到它有一個請求成功為止，一次只開始一個請求；這類軌合計進行中的請求少於
+  # fetch_workers - 1（至少 1）時才會再開始。
   fetch_workers: 4
   # 分段下載失敗後的最大重試次數（live 與 static 來源皆適用）
   max_retries_static: 5

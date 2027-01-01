@@ -1573,6 +1573,49 @@ test('a stall that is not the end of a short audio is recovered as before', asyn
   }
 });
 
+test('a VOD that stands short of the end of its short audio, with more of that audio listed, is reloaded and not told the audio ran out', async t => {
+  const h = await harness(t);
+  const { createSupply } = await supplyModule;
+  // es is listed to 40 s and buffered to 36, the video is buffered to 60.
+  shortAudio(h.player, { stretched: false, ends: 40 });
+  h.player.buffered = { audio: [{ start: 0, end: 36 }], video: [{ start: 0, end: 60 }] };
+  await h.playback.start();
+  h.video.currentTime = 35.9; h.video.buffered = timeRanges([0, 36]);
+  const supply = createSupply({ player: h.player, video: h.video });
+  assert.equal(supply.audioEnd(10), null, 'the next segment of the audio is still to come');
+  h.video.emit('waiting');
+  const reloads = await reloadsWithin(h, 12, s => {
+    assert.equal(h.state().audioOver, false, `${s} s: not told`);
+    assert.equal(rebufferingGoal(h), 10, `${s} s: ten seconds ahead are still asked for`);
+  });
+  assert.deepEqual([reloads, h.player.loads.at(-1).start], [[8], 35.9], 'reloaded where it stood');
+  assert.equal(toasts(h)[0]?.message.startsWith('播放卡住，正在嘗試恢復…'), true);
+});
+
+test('a VOD whose playing variant has no audio stream of its own is reloaded when it stands, and not told the audio ran out', async t => {
+  const { createSupply } = await supplyModule;
+  // The shape of muxed HLS: the variant has its video alone. With one audio
+  // track listed and with two.
+  for (const languages of [['es'], ['es', 'en']]) {
+    const h = await harness(t), what = `audio tracks: ${languages.length}`;
+    h.player.audioTracks = languages.map(audioTrack);
+    h.player.tracks = [{ id: 7, active: true }];
+    h.player.manifest = { variants: [{ id: 7, audio: null, video: { segmentIndex: references([0, 36], [36, 100]) } }] };
+    h.player.buffered = { audio: [], video: [{ start: 0, end: 36 }] };
+    await h.playback.start();
+    h.video.currentTime = 35.9; h.video.buffered = timeRanges([0, 36]);
+    const supply = createSupply({ player: h.player, video: h.video });
+    assert.equal(supply.audioEnd(10), null, what);
+    h.video.emit('waiting');
+    const reloads = await reloadsWithin(h, 12, s => {
+      assert.equal(h.state().audioOver, false, `${what}, ${s} s: not told`);
+      assert.equal(rebufferingGoal(h), 10, `${what}, ${s} s`);
+    });
+    assert.deepEqual([reloads, h.player.loads.at(-1).start], [[8], 35.9], `${what}: reloaded where it stood`);
+    assert.equal(toasts(h)[0]?.message.startsWith('播放卡住，正在嘗試恢復…'), true, what);
+  }
+});
+
 test('AV resync waits for a playback-ready event or a hidden video', async t => {
   const h = await harness(t, { live: true });
   await h.playback.start(); h.video.currentTime = 40;

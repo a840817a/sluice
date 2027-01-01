@@ -4621,6 +4621,48 @@ test('a button that names an Export acts on that Export, in a channel or in the 
   assert.equal(acted.length, 4);
 });
 
+test('a poll whose disk answer carries the gateway\'s default history gives the forms that default and the cleanup setting', () => {
+  const given = [];
+  const { opts } = wiredPage({
+    './forms.js': { setHistoryDefault: (...a) => given.push(a) },
+  });
+  // A disk call that failed reaches render as null.
+  opts.render({ channels: {}, exports: [], disk: null });
+  assert.deepEqual(given, []);
+  opts.render({ channels: {}, exports: [], disk: diskAnswer([], { history_default: DEF_ALL, cleanup: 'on_expire' }) });
+  assert.deepEqual(plain(given), [plain([DEF_ALL, 'on_expire'])], 'the forms are given the default history and the cleanup setting');
+});
+
+test('a row\'s edit button opens the edit form for the channel of that row', () => {
+  const opened = [], deleted = [];
+  const { el } = wiredPage({
+    './forms.js': { openEdit: id => opened.push(id), deleteChannel: id => deleted.push(id) },
+  });
+  const channel = { dataset: { channelId: 'c1' } };
+  const btn = { dataset: { action: 'edit' }, closest: sel => (sel === '[data-channel-id]' ? channel : null) };
+  el('channelList').dispatch('click', { target: { closest: sel => (sel === '[data-action]' ? btn : null) } });
+  assert.deepEqual(opened, ['c1'], 'openEdit is called with the row\'s channel id');
+  assert.deepEqual(deleted, []);
+});
+
+test('an Export list that arrives is what the poll gives the Exports rendering, with the channels', async () => {
+  const lists = [];
+  const channels = { c: { config: {}, status: { running: false } } };
+  const jobs = [{ id: 'e1', channel_id: 'c' }];
+  const { opts } = wiredPage({
+    './api.js': {
+      listChannels: async () => channels,
+      listExports: async () => jobs,
+      getDisk: async () => diskAnswer([]),
+    },
+    './exports.js': { renderExports: (...a) => lists.push(a) },
+  });
+  opts.render(await opts.fetch({}));
+  assert.equal(lists.length, 1);
+  assert.equal(lists[0][0], jobs, 'renderExports is given the list that arrived');
+  assert.equal(lists[0][1], channels);
+});
+
 test('only a message, a notice and the status region are live: no element whose text follows a poll is', () => {
   const html = pageHTML();
   // The toast is the one aria-live; the low-space notice and the announcement

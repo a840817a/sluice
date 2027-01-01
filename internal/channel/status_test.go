@@ -1,11 +1,15 @@
 package channel
 
 import (
+	"maps"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/a840817a/sluice/internal/index"
 	"github.com/a840817a/sluice/internal/index/indextest"
+	"github.com/a840817a/sluice/internal/store"
 )
 
 // internal/channel has no tests of its own; everything it does is reached only
@@ -71,33 +75,80 @@ func byPeriod(s ChannelStatus) map[string]PeriodStats {
 	return out
 }
 
+// The counts of a period are the sums over its Representations, each status
+// apart: what a live channel's window has expired, and what a restored VOD
+// leaves committed.
 func TestBuildStatusCountsEveryPeriodAndRepresentation(t *testing.T) {
-	rt := completeRuntime(t, "ch1", Config{SourceURL: "http://example.com/live.mpd"}, withIndex(statusIndex(t)))
+	live := func(t *testing.T) *channelRuntime {
+		// A 1.5s window behind p0's live edge (3.0, where segment 2 ends)
+		// expires video segment 0, which ends at 1.0, but not segment 1,
+		// which ends at 2.0.
+		ci := index.NewChannelIndex(index.PublishImmediately, index.Retention{
+			Bounded: true,
+			Window:  index.Window{Depth: 1500 * time.Millisecond},
+		})
+		video := index.RepRef{PeriodID: "p0", ASID: "0", RepID: "v0", MediaType: index.MediaVideo}
+		audio := index.RepRef{PeriodID: "p0", ASID: "1", RepID: "a0", MediaType: index.MediaAudio}
+		next := index.RepRef{PeriodID: "p1", ASID: "0", RepID: "v0", MediaType: index.MediaVideo}
+		for _, s := range slices.Concat(indextest.Segs(video, seg(0), seg(1), seg(2)),
+			indextest.Segs(audio, seg(1), seg(2)), indextest.Segs(next, seg(1))) {
+			ci.Commit(s.Ref, s.State)
+		}
+		return completeRuntime(t, "ch1", Config{SourceURL: "http://example.com/live.mpd"}, withIndex(ci))
+	}
+	// The stored fixture has 4 video segments and a fifth audio segment past
+	// their end, which a VOD leaves committed. In p1 the first audio segment
+	// is missing, and the first video segment stays committed too.
+	vod := func(t *testing.T) *channelRuntime {
+		_, rt, _ := vodChannel(t, "ch1", func(dataDir string) {
+			seedClearPeriod(t, dataDir, "ch1", "p0")
+			seedClearPeriod(t, dataDir, "ch1", "p1")
+			if err := os.Remove(exportLoc(dataDir, "ch1", "p1", clearReps[1]).SegmentPath(1, store.ExtFMP4)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return rt
+	}
+	for _, tc := range []struct {
+		name      string
+		runtime   func(t *testing.T) *channelRuntime
+		sourceURL string
+		want      map[string]PeriodStats
+	}{
+		{"live", live, "http://example.com/live.mpd", map[string]PeriodStats{
+			// Video 2 published + 1 expired, audio 2 published.
+			"p0": {PeriodID: "p0", Published: 4, Expired: 1},
+			"p1": {PeriodID: "p1", Published: 1},
+		}},
+		{"vod", vod, "http://127.0.0.1:1/manifest.mpd", map[string]PeriodStats{
+			// Video 4 published, audio 4 published + 1 committed.
+			"p0": {PeriodID: "p0", Published: 8, Committed: 1},
+			// Video and audio 3 published + 1 committed each.
+			"p1": {PeriodID: "p1", Published: 6, Committed: 2},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := buildStatus(tc.runtime(t))
 
-	s := buildStatus(rt)
-
-	if s.ID != "ch1" {
-		t.Errorf("ID = %q, want ch1", s.ID)
-	}
-	if s.SourceURL != "http://example.com/live.mpd" {
-		t.Errorf("SourceURL = %q", s.SourceURL)
-	}
-	if !s.Running {
-		t.Error("Running = false, want true")
-	}
-	if len(s.Periods) != 2 {
-		t.Fatalf("got %d periods, want 2: %+v", len(s.Periods), s.Periods)
-	}
-
-	got := byPeriod(s)
-
-	// p0 aggregates both AdaptationSets: video 2 published + 1 committed,
-	// audio 2 published + 1 expired.
-	if p := got["p0"]; p.Published != 4 || p.Committed != 1 || p.Expired != 1 {
-		t.Errorf("p0 = %+v, want published=4 committed=1 expired=1", p)
-	}
-	if p := got["p1"]; p.Published != 0 || p.Committed != 1 || p.Expired != 0 {
-		t.Errorf("p1 = %+v, want published=0 committed=1 expired=0", p)
+			if s.ID != "ch1" {
+				t.Errorf("ID = %q, want ch1", s.ID)
+			}
+			if s.Mode != tc.name {
+				t.Errorf("Mode = %q, want %q", s.Mode, tc.name)
+			}
+			if s.SourceURL != tc.sourceURL {
+				t.Errorf("SourceURL = %q, want %q", s.SourceURL, tc.sourceURL)
+			}
+			if !s.Running {
+				t.Error("Running = false, want true")
+			}
+			if len(s.Periods) != 2 {
+				t.Fatalf("got %d periods, want 2: %+v", len(s.Periods), s.Periods)
+			}
+			if got := byPeriod(s); !maps.Equal(got, tc.want) {
+				t.Errorf("periods = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
