@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,10 +80,9 @@ type GeneratorConfig struct {
 	// Mode is what the manifest is: see OutputMode. The zero value is
 	// rejected, so a caller cannot get a mode by forgetting to set one.
 	Mode Mode
-	// FinalDuration is the mediaPresentationDuration announced by the origin
-	// static MPD at the moment of transition. When non-zero it takes precedence
-	// over the duration computed by scanning the index, giving a more accurate
-	// value when the final segments were not fully downloaded.
+	// FinalDuration is the mediaPresentationDuration the origin's static MPD
+	// announced at the transition. vodEnd returns it when vodPeriodLayout
+	// and vodDuration both give 0.
 	FinalDuration time.Duration
 	// StaticIngestStart is the wall-clock time when static ingestion began.
 	// ModeStaticIngesting uses it as AvailabilityStartTime so clients have a
@@ -211,7 +211,7 @@ func Generate(
 		// Static or post-transition VOD: set mediaPresentationDuration.
 		// For VOD mode, always prefer the index-scanned span (maxEndPTS-minStartPTS)
 		// because the origin's static MPD may only reflect the last live window (~30s).
-		// FinalDuration is used only as a fallback when the index is empty.
+		// vodEnd says when FinalDuration is used.
 		var dur time.Duration
 		switch cfg.Mode {
 		case ModeVOD:
@@ -965,6 +965,41 @@ func ServedVODCut(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig
 		}
 	}
 	return VODCut{}, false
+}
+
+// ServedVODUnplayed returns, in the order of orig.Periods, the ids of the
+// periods of which the VOD manifest Generate would build from orig, snap and
+// cfg lists a timed segment of a Representation that does not follow (audio or
+// video), and whose length, as periodSpan measures it, is 0: the media
+// measured ends at or before the Period anchor. It returns nil unless cfg.Mode
+// is ModeVOD.
+func ServedVODUnplayed(orig *imdp.ParsedMPD, snap index.Snapshot, cfg GeneratorConfig) []string {
+	if cfg.Mode != ModeVOD {
+		return nil
+	}
+	run := serveRun(orig, snap, cfg)
+	var ids []string
+	for _, sp := range servedOutline(orig, run) {
+		if listsTimedLeading(sp, run) && periodSpan(run, sp.period.ID) == 0 {
+			ids = append(ids, sp.period.ID)
+		}
+	}
+	return ids
+}
+
+// listsTimedLeading reports whether a manifest over run lists, in sp, a
+// segment that has timing of a Representation that does not follow.
+func listsTimedLeading(sp outlinePeriod, run servedRun) bool {
+	for _, set := range sp.sets {
+		for _, rep := range set.reps {
+			list := run.lists[repKey{sp.period.ID, set.as.ID, rep.ID}]
+			timedSegment := func(s index.SegmentState) bool { return s.Timescale != 0 && s.EndPTS != 0 }
+			if !list.follows && slices.ContainsFunc(list.segs, timedSegment) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // vodDuration is how long the segments the run lists last, those of Following

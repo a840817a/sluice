@@ -81,10 +81,11 @@ const (
 	manifestWarnings
 	// playbackWarnings are about what the VOD plays of its source: where a
 	// hole in the stored audio or video ends playback short of the rest,
-	// and which Representations the source declared it does not offer,
-	// having nothing of them stored. Every publication, and a restore,
-	// records them, so filling the hole or storing the Representation
-	// clears the line.
+	// which periods the DASH manifest plays nothing of, the audio and video
+	// it lists lying before the period's start, and which Representations
+	// the source declared it does not offer, having nothing of them stored.
+	// Every publication, and a restore, records them, so filling the hole or
+	// storing the Representation clears the line.
 	playbackWarnings
 	vodWarningGroups
 )

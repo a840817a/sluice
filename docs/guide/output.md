@@ -100,6 +100,15 @@ period starts or ends.
 The VOD of an HLS source in MPEG-TS is not cut to where its tracks overlap, because they do not say
 where they are beside one another.
 
+**A period that plays nothing.** A period starts no earlier than the `presentationTimeOffset`
+values its source declared allow. When those offsets put all the audio and video the DASH manifest
+lists of a period before its start (audio and video that declare an offset of 100 s while their
+media starts at 0, beside a subtitle track that declares none), a player presents none of that
+audio and video: the gateway's player page requests no segment and shows its spinner. The
+files stay on disk.
+
+> `DASH manifest plays nothing of period "p0": the offsets the source declared put all the audio and video it lists before the period's start`
+
 ### How much history it covers
 
 How much history the VOD covers is decided long before the transition, by the channel's `history` (default `all`) and, for `window`, `store.cleanup`: the rebuild can only find what is still on disk, so a `limited` channel's VOD starts where its trim left it.

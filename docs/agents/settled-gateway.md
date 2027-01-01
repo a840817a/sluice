@@ -86,7 +86,11 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   cases. SegmentList and SegmentBase inherit only the timescale and the
   presentation time offset.
 - A Period has one `presentationTimeOffset` anchor. Audio and video set it, and
-  subtitles and trick-mode tracks follow it.
+  subtitles and trick-mode tracks follow it. The anchor is not earlier than
+  the media time 0 of the stored Representation with the smallest offset, a
+  subtitle's included. When that leaves all the audio and video a VOD's DASH
+  manifest lists of a Period before its start, the VOD's manifests are served
+  as they are and a VOD warning names the Period.
 - What a manifest leaves out so that a player can play through is ADR-0020. A
   hole that fills after a player has passed it stays as it is: Shaka skips that
   one segment.
