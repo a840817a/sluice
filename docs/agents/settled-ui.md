@@ -25,6 +25,7 @@ the Japanese. These terms are fixed:
 | 新增, 儲存 | Add, Save | 追加, 保存 | Add something; save an edit |
 | 重試 | Retry | 再試行 | The action on a channel whose VOD failed |
 | 啟動失敗, 重啟失敗 | Start failed, Restart failed | 起動失敗, 再起動失敗 | A start that failed; a restart that failed |
+| 停止 | Stop | 停止 | Take a running channel offline; asks first |
 | 已停止 | Stopped | 停止済み | Stopped by the operator |
 | 未執行 | Not running | 未稼働 | Not running, for any reason (the group and the pill) |
 | 異常, 需要處理 | Problem, Needs attention | 異常, 要対応 | The tag; the group |
@@ -109,13 +110,17 @@ the Japanese. These terms are fixed:
 - The controls hide 3 s after playback starts. They are disabled until a channel
   has loaded and after a fatal error, except for mute, volume and fullscreen.
 - After a source outage the page waits with the spinner and does not reload: a
-  reload plays the last seconds again. A source that lists nothing more of
-  the audio while it goes on listing the video, or the reverse, is waited
-  for in the same way. When playback has stood for the patience on a live
-  stream with no more than a second of the video or of the audio buffered
-  ahead, and that track's list goes on only after a hole, the page seeks to
-  where the lists go on, without a toast. When it stands again with no such
-  hole ahead, the page reloads.
+  reload plays the last seconds again. A source that lists nothing more of the
+  audio while it goes on listing the video, or the reverse, is waited for in
+  the same way. When playback has stood for the patience on a live stream with
+  no more than a second of the video or of the audio buffered ahead, and that
+  track's list goes on only after a hole, the page seeks to where the lists go
+  on, without a toast. When it stands again with no such hole ahead, the page
+  reloads. The patience is `PATIENCE_MS` in `standstill.mjs` (8 s, 16 s, 30
+  s). The last two sentences are about a stream that `recoveryOptions` in
+  `playback.mjs` keeps at its place; for one it sends to the live edge, as it
+  does within 10 s of the edge and outside the seek range, `recoverStall`
+  tries a seek to the live edge once (`toEdge`) and otherwise reloads.
 - The spinner follows the playhead: it shows once playback that is meant to
   play has stood for 1 s, whatever the video reports, and goes when the
   playhead moves. Its line of text is empty except while a load is being
@@ -125,30 +130,39 @@ the Japanese. These terms are fixed:
   playhead moves or the viewer pauses. A look that finds a segment request
   still owed leaves the line as it is: empty when it was empty, the
   sentence when it had the sentence.
-- While a segment is on its way, or the server gives no answer, the page waits
-  with the spinner and neither reloads nor gives up: a reload shows a black
-  picture and throws away what has arrived. A request that has not ended
-  after ten minutes is forgotten (`linkwatch.mjs`). The stream is asked for
-  again every 2 s. Only a standstill that the network does not
-  explain is reloaded. The requests counted here are those Shaka makes
-  with its segment request type: a request for a manifest or a playlist is
-  not counted while it is on its way, when it fails or when it is answered
-  (`playback.mjs`). With the
-  server out of reach and no segment request made meanwhile, a live stream
+- While a segment is on its way, or the server gives no answer, and less is
+  buffered ahead than playback waits for (2 s on a live stream, on a VOD the
+  10 s or 0.5 s of the bullet on what a VOD waits for), the page waits with
+  the spinner and neither reloads nor gives up: a reload shows a black picture
+  and throws away what has arrived. A request that has not ended after ten
+  minutes is forgotten (`linkwatch.mjs`). When a segment request got no answer
+  after Shaka's own attempts (its critical errors 1002 and 1003), the stream
+  is asked for again on the delays of `STREAM_RETRY_MS` in `playback.mjs` (1
+  s, then 2 s). Only a standstill that the network does not explain is
+  reloaded. The requests counted here are those Shaka makes with its segment
+  request type: a request for a manifest or a playlist is not counted while it
+  is on its way, when it fails or when it is answered (`playback.mjs`). With
+  the server out of reach and no segment request made meanwhile, a live stream
   that stands where its lists end shows the sentence of a stream waiting for
   its source, by the rule above.
 - Choosing an audio other than the playing one on an HLS VOD whose load ended
   more than 10 s before its longest playlist loads the stream again at the
   same place, without a toast.
-- A VOD waits for 10 s ahead before it plays on, on a slow link too.
+- A VOD waits for 10 s ahead before it plays on, on a slow link too. While
+  its playing audio is buffered to where that audio runs out
+  (`supply.audioEnd`), it waits for 0.5 s instead.
 - One segment may take as long as the link needs: the page sets no limit on a
   request, and the gateway none on a client that keeps taking data (either
   alone changes nothing). Shaka's limits of 5 s without data and 10 s without
   an answer stay.
-- A failed load shows one of five sentences by kind (`loadFailure`), without a
-  retry button for Shaka errors 6000, 6001, 6002 and 6012.
+- When the first load of a page ends in an error of Shaka's, the page shows
+  one of five sentences by the error's kind (`loadFailure`), without a retry
+  button for Shaka errors 6000, 6001, 6002 and 6012. A reload whose load
+  fails is tried again, and after six attempts the page shows a sentence of
+  its own (`gaveUp`).
 - A stream that is not live and is loaded, at the start or by a reload, with a
-  playing variant whose audio and video lists hold no segment fails at once
+  playing variant (the video and audio Shaka plays together) whose audio and
+  video lists hold no segment fails at once
   with 這部影片沒有可以播放的內容。, without a retry button, and is not
   reloaded. Shaka requests nothing of such a stream and reports no error, so
   the page would reload it for good. A live stream is not asked this.

@@ -145,6 +145,12 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   with gzip to a client that accepts it, by one middleware. Media, keys and
   the export download are not. Precompressing the static files was rejected:
   a browser fetches each once per version.
+- A stored media file is given up when the client takes less than one write
+  (32 KiB) in 30 s, not when the whole file takes longer than 30 s. Other
+  responses keep the 30 s limit, and the export download has none.
+
+## Pages and their files
+
 - A page is fetched again on every visit and names its own files by URLs that
   carry the version of their content (`/admin/~<version>/…`,
   `/player-assets/~<version>/player/…`), which a browser keeps for good. The
@@ -158,9 +164,6 @@ for them as defensive code; tests use `completeRuntime` or `startForTest`.
   for the admin's files and the player's page, `/admin/` for the player's.
 - A page preloads every module among its own files. A test follows the
   imports, so a module that nothing imports fails it.
-- A stored media file is given up when the client takes less than one write
-  (32 KiB) in 30 s, not when the whole file takes longer than 30 s. Other
-  responses keep the 30 s limit, and the export download has none.
 
 ## Metrics
 
