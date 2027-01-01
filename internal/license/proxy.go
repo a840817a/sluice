@@ -43,6 +43,15 @@ func NewProxy(licenseServerURL string, headers map[string]string, forwardClientI
 	}
 }
 
+// gatewayCORS names the CORS headers that httpapi's corsMiddleware sets on
+// the licence routes. Handler does not copy them from the licence server's
+// answer: added to the gateway's own, they would give each two values.
+var gatewayCORS = map[string]bool{
+	"Access-Control-Allow-Origin":  true,
+	"Access-Control-Allow-Methods": true,
+	"Access-Control-Allow-Headers": true,
+}
+
 // Handler returns an http.HandlerFunc that proxies license requests.
 // The mount path is defined by gwurl.LicenseURL and registered in
 // internal/httpapi/routes.go; do not restate it here, so the two cannot drift.
@@ -112,8 +121,12 @@ func (p *Proxy) Handler() http.HandlerFunc {
 		}
 		defer resp.Body.Close()
 
-		// Pass through response headers and status.
+		// Pass through response headers and status, but for the three CORS
+		// headers the gateway sets on its public routes (gatewayCORS).
 		for k, vv := range resp.Header {
+			if gatewayCORS[http.CanonicalHeaderKey(k)] {
+				continue
+			}
 			for _, v := range vv {
 				w.Header().Add(k, v)
 			}
