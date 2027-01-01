@@ -88,6 +88,6 @@ rm aes.keyinfo
 mkdir -p sample_aes
 mp42hls --segment-duration 1 --encryption-mode SAMPLE-AES --encryption-key 00112233445566778899aabbccddeeff \
   --encryption-key-uri key.bin --index-filename sample_aes/playlist.m3u8 \
-  --segment-filename-template 'sample_aes/seg-%d.ts' h264_aac/ref.mp4
+  --segment-filename-template 'sample_aes/seg-%d.ts' --segment-url-template 'seg-%d.ts' h264_aac/ref.mp4
 rm -f iframes.m3u8
 ```
