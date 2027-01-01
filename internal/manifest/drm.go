@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/xml"
 	"fmt"
 	"math"
 	"strings"
@@ -216,7 +217,8 @@ func proRecords(raw []byte) ([]proRecord, bool) {
 }
 
 // replaceLAURL replaces the text of the first <LA_URL> element in UTF-16LE
-// XML. It works on the bytes, so the rest of the header keeps its own.
+// XML with newURL, escaped as XML text (xml.EscapeText). It works on the
+// bytes, so the rest of the header keeps its own.
 func replaceLAURL(header []byte, newURL string) []byte {
 	open, end := utf16LE("<LA_URL>"), utf16LE("</LA_URL>")
 	start := bytes.Index(header, open)
@@ -228,7 +230,9 @@ func replaceLAURL(header []byte, newURL string) []byte {
 	if n < 0 {
 		return header
 	}
-	return bytes.Join([][]byte{header[:start], utf16LE(newURL), header[start+n:]}, nil)
+	var text bytes.Buffer
+	xml.EscapeText(&text, []byte(newURL)) // a bytes.Buffer returns no write error
+	return bytes.Join([][]byte{header[:start], utf16LE(text.String()), header[start+n:]}, nil)
 }
 
 // utf16LE is s in UTF-16LE, without a byte order mark.

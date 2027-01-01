@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/xml"
 	"os"
 	"regexp"
 	"strings"
@@ -273,6 +274,39 @@ func TestRewriteLAURLKeepsThePlayReadyObjectWellFormed(t *testing.T) {
 		if got != base64.StdEncoding.EncodeToString(want) {
 			t.Errorf("RewriteLAURL(%q) = %s\nwant %s", url, got, base64.StdEncoding.EncodeToString(want))
 		}
+	}
+}
+
+// A URL with characters that XML reserves is written escaped: the header
+// still parses, and its LA_URL reads as the URL that was given.
+func TestRewriteLAURLEscapesTheURL(t *testing.T) {
+	const origin = "https://upstream.example/license"
+	const url = `https://gw.example.com/l?a=1&b=<2>&c="3"`
+	const escaped = `https://gw.example.com/l?a=1&amp;b=&lt;2&gt;&amp;c=&#34;3&#34;`
+	got, err := RewriteLAURL(base64.StdEncoding.EncodeToString(proObject(utf16LE(wrmHeader))), url)
+	if err != nil {
+		t.Fatalf("RewriteLAURL: %v", err)
+	}
+	want := proObject(utf16LE(strings.Replace(wrmHeader, origin, escaped, 1)))
+	if got != base64.StdEncoding.EncodeToString(want) {
+		t.Errorf("RewriteLAURL = %s\nwant %s", got, base64.StdEncoding.EncodeToString(want))
+	}
+	raw, err := base64.StdEncoding.DecodeString(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	units := make([]uint16, 0, len(raw)/2)
+	for b := raw[10:]; len(b) >= 2; b = b[2:] {
+		units = append(units, binary.LittleEndian.Uint16(b))
+	}
+	var header struct {
+		LAURL string `xml:"DATA>LA_URL"`
+	}
+	if err := xml.Unmarshal([]byte(string(utf16.Decode(units))), &header); err != nil {
+		t.Fatalf("the rewritten header does not parse: %v", err)
+	}
+	if header.LAURL != url {
+		t.Errorf("LA_URL reads as %q, want %q", header.LAURL, url)
 	}
 }
 
