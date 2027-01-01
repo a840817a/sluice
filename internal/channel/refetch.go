@@ -90,7 +90,7 @@ func (m *Manager) fetchBack(ctx context.Context, rt *channelRuntime, withheld []
 		}
 	}
 	if len(stored) < len(withheld) {
-		slog.Warn("withheld segments not all fetched into the VOD; the next start or a key a withheld segment needs tries again",
+		slog.Warn("withheld segments not all fetched into the VOD; the next start or the next keys added try again",
 			"channel", rt.ID, "missing", len(withheld)-len(stored))
 	}
 	if len(stored) == 0 {
