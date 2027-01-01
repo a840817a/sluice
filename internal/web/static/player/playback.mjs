@@ -725,9 +725,23 @@ export function createPlayback({ player, video, source, onEvent,
       toEdge = true;
       if (jumpToLiveEdge()) return;
     }
+    if (!opts.seekToLiveEdge && jumpToResumed()) return;
     standstill.reloading();
     resetRecovery(); // the last load succeeded
     recover(opts, t('stallRecovery'), true);
+  }
+  // Whether the stream is live and supply.resumesAt() gave a place, and the
+  // playhead was put there, within the seek range.
+  function jumpToResumed() {
+    if (!playerIsLive()) return false;
+    const target = supply.resumesAt();
+    if (target === null) return false;
+    try {
+      video.currentTime = liveSeekTarget(target);
+    } catch (_) { return false; }
+    syncLiveRate();
+    markWaiting();
+    return true;
   }
   // Whether there was an edge to go to.
   function jumpToLiveEdge() {

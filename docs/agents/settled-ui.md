@@ -111,7 +111,11 @@ the Japanese. These terms are fixed:
 - After a source outage the page waits with the spinner and does not reload: a
   reload plays the last seconds again. A source that lists nothing more of
   the audio while it goes on listing the video, or the reverse, is waited
-  for in the same way.
+  for in the same way. When playback has stood for the patience on a live
+  stream with no more than a second of the video or of the audio buffered
+  ahead, and that track's list goes on only after a hole, the page seeks to
+  where the lists go on, without a toast. When it stands again with no such
+  hole ahead, the page reloads.
 - The spinner follows the playhead: it shows once playback that is meant to
   play has stood for 1 s, whatever the video reports, and goes when the
   playhead moves. Its line of text is empty except while a load is being

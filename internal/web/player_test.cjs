@@ -604,6 +604,75 @@ test('a live stream of which the audio or the video lists nothing more while the
   }
 });
 
+// Segments of 2 s from `from` to `to`.
+const twoSeconds = (from, to) => Array.from({ length: (to - from) / 2 }, (_, i) => ({ getStartTime: () => from + i * 2, getEndTime: () => from + i * 2 + 2 }));
+// A session whose audio lists `audio` and whose video lists `video`, with
+// what is buffered of each as [start, end].
+function holed(h, { audio, video, buffered }) {
+  h.player.tracks = [{ id: 3, active: true }];
+  h.player.manifest = { variants: [{ id: 3, audio: { segmentIndex: audio }, video: { segmentIndex: video } }] };
+  h.player.buffered = Object.fromEntries(Object.entries(buffered).map(([type, [start, end]]) => [type, [{ start, end }]]));
+}
+
+test('a live stream whose audio is listed again only beyond the video it has buffered is sought there, and reloaded if it stands there too', async t => {
+  const h = await harness(t, { live: true });
+  // The audio's list and buffer have a hole from 56 to 216. The video is
+  // buffered to 146, 90 s after the playhead.
+  const at = (audio, audioBuffered, edge) => {
+    holed(h, { audio, video: twoSeconds(0, edge), buffered: { audio: audioBuffered, video: [18, 146] } });
+    h.player.range = { start: 0, end: edge - 2 };
+  };
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 55.5;
+  for (let edge = 180; edge < 224; edge += 2) { at(twoSeconds(0, 56), [18, 56], edge); await h.clock.advance(2000); }
+  assert.deepEqual([h.player.unloads, h.state().awaitsSource], [0, true], 'while the audio lists nothing more');
+  const back = [...twoSeconds(0, 56), ...twoSeconds(216, 218)];
+  at(back, [18, 56], 260);
+  // The last look that found the audio's list ended was one second earlier.
+  assert.deepEqual(await reloadsWithin(h, 6), []);
+  assert.equal(h.video.currentTime, 55.5, 'not before the patience is over');
+  assert.deepEqual(await reloadsWithin(h, 1), []);
+  // The seek range ends at 258, so the start of the returned audio is inside it
+  // and behind the live edge.
+  assert.deepEqual([h.video.currentTime, h.player.loads.length, toasts(h).length], [216, 1, 0]);
+  // Nothing arrives there.
+  assert.deepEqual(await reloadsWithin(h, 12), [8]);
+  assert.deepEqual([h.player.loads.length, h.player.loads.at(-1).start], [2, 216]);
+  assert.deepEqual(toasts(h).map(e => e.message), ['播放卡住，正在嘗試恢復…']);
+});
+
+test('a live stream is sought no further than its seek range reaches when its audio is listed again beyond it', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.player.range = { start: 0, end: 210 };
+  h.video.currentTime = 55.5;
+  holed(h, { audio: [...twoSeconds(0, 56), ...twoSeconds(216, 218)], video: twoSeconds(0, 226), buffered: { audio: [18, 56], video: [18, 146] } });
+  assert.deepEqual(await reloadsWithin(h, 9), []);
+  assert.deepEqual([h.video.currentTime, h.player.loads.length, toasts(h).length], [209.5, 1, 0]);
+});
+
+test('a VOD that stands before a hole in its audio is reloaded where it stands, not sought past the hole', async t => {
+  const h = await harness(t);
+  await h.playback.start(); await h.clock.advance(1000);
+  h.video.currentTime = 55.5;
+  holed(h, { audio: [...twoSeconds(0, 56), ...twoSeconds(80, 100)], video: twoSeconds(0, 100), buffered: { audio: [0, 56], video: [0, 100] } });
+  assert.deepEqual(await reloadsWithin(h, 12), [9]);
+  assert.deepEqual([h.player.loads.at(-1).start, h.video.currentTime, toasts(h).length], [55.5, 55.5, 1]);
+});
+
+test('a live stream that stands outside its seek range goes to the edge and is then reloaded, whatever hole lies ahead there', async t => {
+  const h = await harness(t, { live: true });
+  await h.playback.start(); await h.clock.advance(1000);
+  h.player.range = { start: 40, end: 100 };
+  h.video.currentTime = 20;
+  holed(h, { audio: [...twoSeconds(0, 56), ...twoSeconds(216, 218)], video: twoSeconds(0, 226), buffered: { audio: [0, 56], video: [0, 146] } });
+  assert.deepEqual(await reloadsWithin(h, 9), []);
+  assert.deepEqual([h.video.currentTime, toasts(h).length], [99.5, 0], 'at the edge');
+  assert.equal((await reloadsWithin(h, 10)).length, 1);
+  assert.ok(Math.abs(h.video.currentTime - 99.5) < 0.01);
+  assert.equal(toasts(h).length, 1);
+});
+
 test('a live stream that waits for its source says so, and not while it is paused, once more is listed, or while the network is waited for', async t => {
   const told = h => h.events.filter(e => e.type === 'state').at(-1).state.awaitsSource;
   const h = await harness(t, { live: true });
@@ -2612,14 +2681,70 @@ test('the supply reads the variant that is playing, not the first of the manifes
   assert.equal(h.supply.audioEnd(10), 30);
 });
 
+test('the supply says where the lists go on after a hole ahead of the playhead', async t => {
+  const h = await supplyOf(t);
+  const stream = pairs => ({ segmentIndex: references(...pairs) });
+  const whole = [[0, 10], [10, 100]];
+  const goesOnAt = start => [[0, 10], [start, 100]];
+  const resumes = (variant, buffered = [{ start: 0, end: 10 }]) => {
+    h.player.manifest = { variants: [{ id: 7, ...variant }] };
+    h.player.buffered = { video: buffered, audio: buffered };
+    return h.supply.resumesAt();
+  };
+  const both = (video, audio, buffered) => resumes({ video: stream(video), audio: stream(audio) }, buffered);
+  h.video.currentTime = 9.5;
+  for (const [what, video, audio, want] of [
+    ['a hole in the audio', whole, goesOnAt(30), 30],
+    ['a hole in the video', goesOnAt(30), whole, 30],
+    ['a hole in both, the audio later', goesOnAt(30), goesOnAt(40), 40],
+    ['a hole in both, the video later', goesOnAt(40), goesOnAt(30), 40],
+    ['no hole', whole, whole, null],
+    ['0.4 s on', whole, goesOnAt(10.4), null],
+    ['half a second on', whole, goesOnAt(10.5), null],
+    ['0.6 s on', whole, goesOnAt(10.6), 10.6],
+    ['a segment that starts before what is buffered ends and ends later, then a hole', whole, [[0, 9], [9, 20], [30, 100]], null],
+    ['a segment that ends 0.3 s after what is buffered, then a hole', whole, [[0, 10.3], [30, 100]], 30],
+    ['a segment that ends 0.6 s after what is buffered, then a hole', whole, [[0, 10.6], [30, 100]], null],
+  ]) assert.equal(both(video, audio), want, what);
+  assert.equal(both(whole, goesOnAt(30), [{ start: 0, end: 10 }, { start: 30, end: 40 }]), 30, 'what starts ahead of the playhead is not counted');
+  h.video.currentTime = 9;
+  assert.equal(both(whole, goesOnAt(30)), 30, 'a second buffered ahead of the playhead');
+  h.video.currentTime = 8.9;
+  assert.equal(both(whole, goesOnAt(30)), null, 'more than a second buffered ahead of the playhead');
+  assert.equal(both(goesOnAt(30), goesOnAt(40), [{ start: 0, end: 10 }]), null, 'more than a second of both');
+  h.player.buffered = { video: [{ start: 0, end: 9.5 }], audio: [{ start: 0, end: 10 }] };
+  h.player.manifest = { variants: [{ id: 7, video: stream(goesOnAt(30)), audio: stream(goesOnAt(40)) }] };
+  assert.equal(h.supply.resumesAt(), 30, 'more than a second of the audio alone: the video\'s hole is the one that counts');
+  h.video.currentTime = 9.5;
+  assert.equal(resumes({ video: {}, audio: stream(goesOnAt(30)) }), 30, 'a video without segmentIndex');
+  assert.equal(resumes({ video: stream(goesOnAt(30)), audio: {} }), 30, 'an audio without segmentIndex');
+  assert.equal(resumes({ audio: stream(goesOnAt(30)) }), 30, 'a variant without video');
+  h.video.currentTime = 50;
+  const behind = [[0, 10], [20, 30], [60, 100]];
+  assert.equal(both(behind, behind), 60, 'the playhead beyond what is buffered');
+  assert.equal(both(behind, behind, []), 60, 'nothing buffered');
+  const inside = [[0, 10], [48, 52], [52, 100]];
+  assert.equal(both(inside, inside, []), null, 'the playhead inside a listed segment, nothing buffered');
+  h.video.currentTime = 9.5;
+  const there = () => resumes({ audio: stream(goesOnAt(30)) });
+  h.player.tracks = [{ id: 7, active: false }];
+  assert.equal(there(), null, 'no active track');
+  h.player.tracks = [{ id: 9, active: true }];
+  assert.equal(there(), null, 'no variant with that id');
+  h.player.tracks = [{ id: 7, active: true }];
+  h.player.manifest = null;
+  assert.equal(h.supply.resumesAt(), null, 'no manifest');
+  assert.equal(h.warned().length, 0, 'what is not there is no failure');
+});
+
 test('a read of the supply that throws answers that it cannot say, and is reported once until a load starts over', async t => {
   const h = await supplyOf(t);
   h.video.buffered = { length: 1, start() { throw new Error('buffered'); } };
   h.player.tracksError = new Error('tracks');
-  const ask = () => [h.supply.ahead(), h.supply.audioEnd(10), h.supply.listedEnd()];
+  const ask = () => [h.supply.ahead(), h.supply.audioEnd(10), h.supply.listedEnd(), h.supply.resumesAt()];
   const said = () => h.warned().map(c => [c.arguments[0], c.arguments[1].message]);
-  const once = [['[buffered ahead failed]', 'buffered'], ['[audio end failed]', 'tracks'], ['[listed end failed]', 'tracks']];
-  for (let i = 0; i < 3; i++) assert.deepEqual(ask(), [0, null, null]);
+  const once = [['[buffered ahead failed]', 'buffered'], ['[audio end failed]', 'tracks'], ['[listed end failed]', 'tracks'], ['[resumes at failed]', 'tracks']];
+  for (let i = 0; i < 3; i++) assert.deepEqual(ask(), [0, null, null, null]);
   assert.deepEqual(said(), once);
   h.supply.unloaded();
   ask(); ask();
