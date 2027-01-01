@@ -1,5 +1,31 @@
 # Upgrade notes
 
+## From 0.4.0 to 0.5.0
+
+Replace the image and restart. 0.5.0 starts on the data directory and the `config.yaml` of 0.4.0:
+in a test with DASH and HLS channels that were live, VOD and stopped, each kept its state and
+served the segments it had stored, byte for byte. No setting, environment variable, route, API
+field or metric was renamed or removed.
+
+What answers differently:
+
+- `sluice_segments_published_total`, and `published` in a channel's status: 0.4.0 published a
+  segment of a live DASH source, and counted it, when it had passed the A/V barrier. 0.5.0 has no
+  barrier and does both when the segment is committed.
+- `/player-assets/*` answers 404 for a file of the admin page and for `player.html`. 0.4.0 served
+  them there, without a login.
+- The admin page and the player page name their own scripts and styles by a URL with a version in it
+  (`/player-assets/~<version>/…`, `/admin/~<version>/…`), and pages, scripts, MPDs, playlists and
+  JSON are sent with `Content-Encoding: gzip` to a client that accepts it. What a proxy or a CDN in
+  front may keep:
+  [deployment](deployment.md#what-a-browser-or-a-cdn-may-keep).
+- The license proxy leaves out the license server's `Access-Control-Allow-Origin`,
+  `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers`; the gateway's own are sent.
+- A trick-play track has no say in where a Period of a VOD starts or ends, and a subtitle or
+  trick-play track that runs past the audio and video does not lengthen the Period a manifest
+  states ([output](output.md)). A VOD of a source with such tracks can start, end or state its
+  duration elsewhere than it did under 0.4.0.
+
 ## From 0.3.0 or earlier to 0.4.0
 
 **Start 0.4.0 with an empty data directory, and create the channels again.** It does not read what
