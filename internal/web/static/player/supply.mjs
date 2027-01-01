@@ -4,6 +4,14 @@
 // answered as when there is nothing to say (0 for ahead, null for the others)
 // and reported on the console, once per question until unloaded() is called.
 
+// A list goes on only after a hole when its next segment, the first that ends
+// more than this after what the playhead has of it, also starts more than this
+// after it.
+const HOLE_S = 0.5;
+// A hole in a list is looked for when what the playhead has of that type ends
+// no more than this ahead of the playhead.
+const NEAR_S = 1;
+
 export function createSupply({ player, video }) {
   const reported = new Set(); // the questions whose read has thrown
 
@@ -78,6 +86,33 @@ export function createSupply({ player, video }) {
         if (end !== null && end <= Math.max(has, video.currentTime) + 0.5 && (first === null || end < first)) first = end;
       }
       return first;
+    }),
+    // Where the lists of the playing variant go on after a hole ahead. For its
+    // video and its audio: has is the later of the playhead and the end of the
+    // buffered range of that type that starts at or before the playhead, and
+    // the next segment is the first of the list that ends more than HOLE_S
+    // after has. Gives the latest start of a next segment that starts more
+    // than HOLE_S after has; null when there is none and when no variant is
+    // playing. A type without an index is skipped, and so is one whose has is
+    // more than NEAR_S ahead of the playhead.
+    resumesAt: () => answer('resumes at', null, () => {
+      const variant = playing();
+      if (!variant) return null;
+      const buffered = player.getBufferedInfo(), at = video.currentTime;
+      let latest = null;
+      for (const type of ['video', 'audio']) {
+        const segments = variant[type]?.segmentIndex;
+        if (!segments) continue;
+        const has = Math.max(at, buffered[type].findLast(r => r.start <= at)?.end ?? at);
+        if (has - at > NEAR_S) continue;
+        for (const segment of segments) {
+          if (segment.getEndTime() <= has + HOLE_S) continue;
+          const start = segment.getStartTime();
+          if (start > has + HOLE_S && (latest === null || start > latest)) latest = start;
+          break;
+        }
+      }
+      return latest;
     }),
     // A load starts over: a read that throws is reported again.
     unloaded() { reported.clear(); },

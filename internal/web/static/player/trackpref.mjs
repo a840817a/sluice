@@ -39,6 +39,10 @@ export function createTrackPreference({ player, storage, key, shortBy }) {
   let ownAudioFirst = false;
   let ownAudioTried = false;
   let longestPlaylist = null;
+  // Set at the end of load: the stream is not live and the longest playlist of
+  // the last loadOnce of that call listed more than shortBy seconds beyond
+  // vodEnd().
+  let cut = false;
 
   function read() {
     try { return parsePreference(storage.getItem(key)); } catch (_) { return {}; }
@@ -152,8 +156,9 @@ export function createTrackPreference({ player, storage, key, shortBy }) {
     }
   }
 
-  // id is a text track's id, or null for off. The answer, as chooseAudio's, is
-  // whether the choice was taken.
+  // id is a text track's id, or null for off. The answer is whether the choice
+  // was taken. chooseAudio's is false when it was not; 'reload' when it was,
+  // cut is set and the chosen track was not the active one; true otherwise.
   function chooseText(id) {
     if (!loaded) return false;
     const tracks = readText();
@@ -170,17 +175,21 @@ export function createTrackPreference({ player, storage, key, shortBy }) {
   return {
     // load runs attempt, which loads the source, with the remembered audio. An
     // HLS VOD which that one cuts short is loaded again with the stream's own
-    // audio first, unless that cuts it shorter still.
+    // audio first, unless that cuts it shorter still. Then sets cut.
     async load(attempt) {
-      const longest = await loadOnce(attempt);
-      if (!audio || ownAudioTried || player.isLive()) return;
-      const end = vodEnd();
-      if (longest - end <= shortBy) return;
-      ownAudioFirst = ownAudioTried = true;
-      await loadOnce(attempt);
-      if (vodEnd() >= end) return;
-      ownAudioFirst = false;
-      await loadOnce(attempt);
+      let longest = await loadOnce(attempt);
+      if (audio && !ownAudioTried && !player.isLive()) {
+        const end = vodEnd();
+        if (longest - end > shortBy) {
+          ownAudioFirst = ownAudioTried = true;
+          longest = await loadOnce(attempt);
+          if (vodEnd() < end) {
+            ownAudioFirst = false;
+            longest = await loadOnce(attempt);
+          }
+        }
+      }
+      cut = !player.isLive() && longest - vodEnd() > shortBy;
     },
     // Shaka's response filter.
     readPlaylist(type, response) {
@@ -207,12 +216,13 @@ export function createTrackPreference({ player, storage, key, shortBy }) {
       const tracks = readAudio();
       const track = tracks && tracks[audioKeys(tracks).indexOf(rowKey)];
       if (!track) return false;
+      const answer = cut && !track.active ? 'reload' : true;
       audio = wantOf(track);
       ownAudioFirst = ownAudioTried = false;
       save({ audio });
       preferAudio();
       selectAudio(track);
-      return true;
+      return answer;
     },
     chooseText,
     // toggleText is the C key: off when a track is on; else the remembered
