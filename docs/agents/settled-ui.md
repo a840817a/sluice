@@ -6,6 +6,26 @@ its text, and do not raise an item again without new evidence. The gateway side
 is in [`settled-gateway.md`](settled-gateway.md); how to look at the pages is in
 [`testing.md`](testing.md).
 
+## The mark
+
+- The mark is a square with rounded corners and two slots, one from the right
+  edge and one from the left, which leave the shape of an S. On a grid of 24
+  the corners have radius 6, the three bars are 6 high and the slots 3
+  (`markPath` in the tests named below). It is `--accent` (`#38bdf8`) on a
+  dark ground and `#0284c7` on a light one, and has no plate behind it.
+- The admin page's top bar and the login form draw it at 28 px beside the name
+  `SLUICE` in the mono font.
+- The admin page, the login form and the player declare it as their icon with
+  two links: a PNG of 32 px in `#38bdf8`, then an SVG that is `#0284c7`, and
+  `#38bdf8` under `prefers-color-scheme: dark`. Both are `data:` URLs; the
+  gateway has no route for `/favicon.ico`. The landing page does not show the
+  mark, and its one icon link is the empty one (`data:,`). Tests:
+  `TestPagesDeclareTheMarkAsTheirIcon` in `internal/web`,
+  `TestLoginPageDeclaresTheMarkAsItsIcon` and
+  `TestLandingPageDeclaresAnEmptyIcon` in `internal/httpapi`.
+- `README.md` shows the mark from `docs/assets/`, one file for each colour
+  scheme.
+
 ## Words
 
 The interface is in Traditional Chinese, English and Japanese. The Chinese is
