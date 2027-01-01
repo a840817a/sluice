@@ -302,6 +302,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-t="title">{{.Text.Title}}</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/admin/admin.css">
 </head>
 <body>
